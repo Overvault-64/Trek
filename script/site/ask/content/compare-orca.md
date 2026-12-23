@@ -24,7 +24,7 @@ Orca is a free, open-source agent IDE from Stably AI for macOS, Windows and Linu
 
 | | Trek | Orca |
 | --- | --- | --- |
-| Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Any CLI agent](https://orca.dev/docs/agents/supported), with [34 named in its README](https://github.com/stablyai/orca). [A chat view for 19 agents](https://orca.dev/docs/agents/supported), among them Claude, Codex, Gemini CLI and GitHub Copilot. Local models come through [a community plugin](https://orca.dev/plugins) |
+| Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Any CLI agent](https://orca.dev/docs/agents/supported), with [34 named in its README](https://github.com/stablyai/orca). [A chat view for 19 agents](https://orca.dev/docs/agents/supported), among them Claude, Codex, Gemini CLI and GitHub Copilot. Local models come through [a community plugin](https://orca.dev/plugins) |
 | Made by | Toby Dokyi, one developer | [Stably AI, the trading name of Lovecast Inc.](https://orca.dev) |
 | Licence | Open source, Apache-2.0 | [Open source, MIT](https://github.com/stablyai/orca/blob/main/LICENSE) |
 | Platforms | macOS 13 or later, Windows 11 x64, Linux (preview). An iPhone and iPad app | [macOS 13.4 or later, and Linux as AppImage, .deb or .rpm](https://orca.dev/docs/install). [Windows 10 and 11 x64, Windows 11 ARM64](https://orca.dev/download). [A mobile companion for iOS and Android, in beta](https://orca.dev/docs/mobile) |

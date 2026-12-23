@@ -691,7 +691,7 @@ details.facts-all > ul { padding-bottom: 24px; }
 .agent-tile .agent-mark { width: 64%; height: 64%; }
 .agent-tile:has(.claude-code) { --tile: #ce6041; color: white; }
 .agent-tile:has(.codex) { --tile: #f9fafc; color: #171b24; }
-.agent-tile:has(.cursor) { --tile: #252938; color: white; }
+.agent-tile:has(.grok-build) { --tile: #252938; color: white; }
 .agent-tile:has(.opencode, .grok) { --tile: #181921; color: white; }
 .agent-tile:has(.github-copilot, .qwen-code) { --tile: #6654ce; color: white; }
 .agent-tile:has(.kimi, .devin) { --tile: #2563c9; color: white; }
@@ -741,7 +741,7 @@ body:has(.summit) { background: linear-gradient(var(--win) 140px,var(--surface) 
   .agent-tile { transition: transform 280ms var(--spring); }
   .together .agent-mark { animation: settle 480ms var(--spring) backwards; }
   .together .codex { animation-delay: 70ms; }
-  .together .cursor { animation-delay: 140ms; }
+  .together .grok-build { animation-delay: 140ms; }
   @keyframes settle { from { transform: scale(.65); opacity: 0; } }
   @media (hover: hover) {
     .together a:hover .agent-tile:first-child { transform: translate(-16%, -6%) rotate(-12deg); }

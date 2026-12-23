@@ -32,7 +32,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=23e32ebb">
 <link rel="manifest" href="/site.webmanifest?v=02e339f4">
 <link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/ask/ask.css?v=8eab8062">
+<link rel="stylesheet" href="/assets/ask/ask.css?v=ff13349b">
 <script src="/assets/ask/pre.js?v=5e9f31db"></script>
 <script src="/assets/ask/ask.js?v=6b5b2e01" defer></script>
 <script type="application/ld+json">
@@ -71,7 +71,7 @@
     "Trek Desktop",
     "Trek for coding agents"
   ],
-  "description": "A free, open-source desktop app that runs coding agents side by side, from one inbox. It runs Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models. Each thread can run in its own git worktree.",
+  "description": "A free, open-source desktop app that runs coding agents side by side, from one inbox. It runs Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents, and API and local models. Each thread can run in its own git worktree.",
   "disambiguatingDescription": "The open-source desktop app for coding agents at trekdesktop.com, with its source at github.com/dokyit/Trek.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Windows, Linux",
@@ -379,7 +379,7 @@ npm install</code></pre>
 <div class="table-wide"><div class="table table-even"><table><thead><tr><th scope="col"></th><th scope="col">Trek</th><th scope="col">Conductor</th><th scope="col">Pane</th><th scope="col">claude --worktree</th></tr></thead><tbody>
 <tr><th scope="row">What it is</th><td data-h="Trek">Desktop app</td><td data-h="Conductor">Desktop app</td><td data-h="Pane">Desktop app</td><td data-h="claude --worktree">A flag of the Claude Code CLI</td></tr>
 <tr><th scope="row">Runs on</th><td data-h="Trek">macOS 13 or later, Windows 11 x64, Linux (preview)</td><td data-h="Conductor">macOS, and cloud workspaces on paid plans</td><td data-h="Pane">macOS, Windows, Linux</td><td data-h="claude --worktree">Wherever Claude Code runs</td></tr>
-<tr><th scope="row">Agents</th><td data-h="Trek">Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot, other ACP agents, API and local models</td><td data-h="Conductor">Claude Code, Codex, Cursor, OpenCode, Muse Code and Antigravity</td><td data-h="Pane">Claude Code, Codex and other CLI agents</td><td data-h="claude --worktree">Claude Code</td></tr>
+<tr><th scope="row">Agents</th><td data-h="Trek">Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot, other ACP agents, API and local models</td><td data-h="Conductor">Claude Code, Codex, Grok Build, OpenCode, Muse Code and Antigravity</td><td data-h="Pane">Claude Code, Codex and other CLI agents</td><td data-h="claude --worktree">Claude Code</td></tr>
 <tr><th scope="row">Where the worktree goes</th><td data-h="Trek">Trek’s data folder, on a <code>trek/</code> branch off your current branch</td><td data-h="Conductor"><code>~/conductor/workspaces/&lt;repo&gt;/&lt;name&gt;</code> by default, on a new branch off the base branch</td><td data-h="Pane"><code>&lt;repo&gt;/worktrees/&lt;name&gt;</code> by default, on a branch per pane</td><td data-h="claude --worktree"><code>.claude/worktrees/&lt;name&gt;</code>, branch <code>worktree-&lt;name&gt;</code>, off the remote’s default branch</td></tr>
 <tr><th scope="row">Ignored files copied</th><td data-h="Trek"><code>.env</code> and <code>.env.local</code> by default, list in Project Settings</td><td data-h="Conductor"><code>.worktreeinclude</code> if present, else its Files to copy setting, else <code>.env*</code></td><td data-h="Pane"><code>.env*</code>, agent folders and <code>node_modules</code> by default</td><td data-h="claude --worktree">Those <code>.worktreeinclude</code> names</td></tr>
 <tr><th scope="row">Setup script</th><td data-h="Trek">No. Use an Action or a <code>post-checkout</code> hook</td><td data-h="Conductor">Yes, saved in its settings, plus an archive script</td><td data-h="Pane">Yes, in its settings or <code>pane.json</code>, and it reads <code>conductor.json</code></td><td data-h="claude --worktree">No. A <code>WorktreeCreate</code> hook can replace how it makes one</td></tr>

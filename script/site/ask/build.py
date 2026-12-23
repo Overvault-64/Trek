@@ -70,7 +70,7 @@ def app_ld():
     d = {"@context": "https://schema.org", "@type": "SoftwareApplication", "@id": APP_ID, "name": "Trek",
          "alternateName": ["Trek ADE", "Trek Desktop", "Trek for coding agents"],
          "description": ("A free, open-source desktop app that runs coding agents side by side, from one inbox. It runs Claude Code, "
-                         "Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models. Each thread "
+                         "Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents, and API and local models. Each thread "
                          "can run in its own git worktree."),
          "disambiguatingDescription": "The open-source desktop app for coding agents at trekdesktop.com, with its source at github.com/dokyit/Trek.",
          "applicationCategory": "DeveloperApplication",

@@ -241,7 +241,7 @@ def compare_hub(reg):
     for slug, name, who, line in b.COMPARE:
         fm = b.front((CONTENT / f"compare-{slug}.md").read_text())
         rows.append((slug, fm))
-    trek = ("Trek", "Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models",
+    trek = ("Trek", "Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models",
             "macOS 13 or later, Windows 11 x64, Linux (preview), with an iPhone and iPad app", "Apache-2.0")
     head_row = "".join(f'<th scope="col">{h}</th>' for h in ('<span class="vh">App</span>', "Agents", "Platforms", "Licence"))
 
@@ -418,7 +418,7 @@ def sitemap(pages):
 
 LLMS_HEAD = """# Trek ADE
 
-> Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs your coding agents side by side, in one window with one inbox: Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and any agent from the ACP Registry, such as Gemini CLI, plus API keys and local models. Each thread can run in its own git worktree.
+> Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs your coding agents side by side, in one window with one inbox: Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and any agent from the ACP Registry, such as Gemini CLI, plus API keys and local models. Each thread can run in its own git worktree.
 
 Trek is built in Rust on GPUI. Its site is trekdesktop.com and its source is github.com/dokyit/Trek. There is no Trek account. Threads, keys and settings stay on your computer, each agent uses its own login, and prompts and code never pass through a server of Trek's.
 

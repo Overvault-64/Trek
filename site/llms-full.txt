@@ -25,7 +25,7 @@ Keep the same logins and subscriptions you use in the terminal.
 
 - OpenCode
 
-- Cursor
+- Grok Build
 
 - GitHub Copilot
 
@@ -432,7 +432,7 @@ What it is | Desktop app | Desktop app | Desktop app | A flag of the Claude Code
 
 Runs on | macOS 13 or later, Windows 11 x64, Linux (preview) | macOS, and cloud workspaces on paid plans | macOS, Windows, Linux | Wherever Claude Code runs
 
-Agents | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot, other ACP agents, API and local models | Claude Code, Codex, Cursor, OpenCode, Muse Code and Antigravity | Claude Code, Codex and other CLI agents | Claude Code
+Agents | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot, other ACP agents, API and local models | Claude Code, Codex, Grok Build, OpenCode, Muse Code and Antigravity | Claude Code, Codex and other CLI agents | Claude Code
 
 Where the worktree goes | Trek’s data folder, on a `trek/` branch off your current branch | `~/conductor/workspaces/<repo>/<name>` by default, on a new branch off the base branch | `<repo>/worktrees/<name>` by default, on a branch per pane | `.claude/worktrees/<name>`, branch `worktree-<name>`, off the remote’s default branch
 
@@ -1240,9 +1240,9 @@ App | Worktree made for you | Setup script | Ignored files copied | Ports per wo
 
 [Parallel Code](https://parallelcode.app/) | For every task | Yes, and a teardown script | Linked or copied, your choice | A block of 10 | Claude Code, Codex, OpenCode, Copilot, Antigravity, any terminal agent | macOS, Linux | MIT
 
-[Conductor](https://www.conductor.build/docs/concepts/git-worktrees) | For every workspace | Yes, and an archive script | Yes, a list or `.worktreeinclude` | A range of 10 | Claude Code, Codex, Cursor, OpenCode, Muse Code, Antigravity | macOS | Proprietary
+[Conductor](https://www.conductor.build/docs/concepts/git-worktrees) | For every workspace | Yes, and an archive script | Yes, a list or `.worktreeinclude` | A range of 10 | Claude Code, Codex, Grok Build, OpenCode, Muse Code, Antigravity | macOS | Proprietary
 
-[Emdash Classic](https://github.com/generalaction/emdash) | For every task, by default | Yes, with run and teardown scripts | Yes, preserve patterns such as `.env` | A range of 10 | Claude Code, Codex, Cursor, OpenCode, Amp, Devin, Qwen Code, Droid, Copilot and more | macOS, Windows, Linux | Apache-2.0
+[Emdash Classic](https://github.com/generalaction/emdash) | For every task, by default | Yes, with run and teardown scripts | Yes, preserve patterns such as `.env` | A range of 10 | Claude Code, Codex, Grok Build, OpenCode, Amp, Devin, Qwen Code, Droid, Copilot and more | macOS, Windows, Linux | Apache-2.0
 
 [Nimbalyst](https://nimbalyst.com/docs/developer-features/worktrees/) | When you pick New Worktree, in Developer Mode | Not stated | Not stated | Not stated | Claude, Codex, others in alpha | macOS, Windows, Linux | MIT
 
@@ -1252,11 +1252,11 @@ App | Worktree made for you | Setup script | Ignored files copied | Ports per wo
 
 [Paradev](https://docs.paradev.com/overview) | For every task, by default | Yes, and teardown | No, a setup command does it | Not assigned, it lists them | Any CLI agent | macOS, Linux (experimental) | MIT
 
-[Vibe Kanban](https://vibekanban.com/docs/getting-started) | For every workspace | Yes, and cleanup | Yes, a Copy Files list | Not assigned | Claude Code, Codex, Copilot, Gemini CLI, Amp, Cursor, OpenCode and more | macOS, Windows, Linux | Apache-2.0
+[Vibe Kanban](https://vibekanban.com/docs/getting-started) | For every workspace | Yes, and cleanup | Yes, a Copy Files list | Not assigned | Claude Code, Codex, Copilot, Gemini CLI, Amp, Grok Build, OpenCode and more | macOS, Windows, Linux | Apache-2.0
 
 [T3 Code](https://t3.codes/docs) | When you pick New worktree, or by default per project | Yes, in `t3.json` | Not stated | Lists them, doesn’t assign | Claude Code, Codex, OpenCode, Grok Build, Antigravity, any ACP agent | macOS, Windows, Linux | MIT
 
-[Traycer](https://docs.traycer.ai/concepts/worktrees) | When you pick New worktree for a workspace folder | Yes, and a teardown script | Not stated | Not stated | 22 agents, among them Claude Code, Codex, OpenCode, Cursor and Copilot | macOS, Windows, Linux | MIT
+[Traycer](https://docs.traycer.ai/concepts/worktrees) | When you pick New worktree for a workspace folder | Yes, and a teardown script | Not stated | Not stated | 22 agents, among them Claude Code, Codex, OpenCode, Grok Build and Copilot | macOS, Windows, Linux | MIT
 
 [Claude desktop app](https://code.claude.com/docs/en/desktop) | When Worktree is on, off by default | Not stated | Yes, `.worktreeinclude` | Preview servers move to a free port | Claude only | macOS, Windows, Linux (beta) | Not stated
 
@@ -1264,9 +1264,9 @@ App | Worktree made for you | Setup script | Ignored files copied | Ports per wo
 
 [GitHub Copilot app](https://docs.github.com/en/copilot/how-tos/github-copilot-app/agent-sessions) | When you pick New worktree | Not stated | Not stated | Not stated | Copilot | macOS, Windows, Linux | Not stated
 
-[Cursor](https://docs.grok.com/build/agents-window/configuration/worktrees) | When you start or move an agent into one | Yes, `.cursor/worktrees.json` | Through the setup script | Not stated | Cursor’s own agent | macOS, Windows, Linux | Not stated
+[Grok Build](https://docs.grok.com/build/agents-window/configuration/worktrees) | When you start or move an agent into one | Yes, `.cursor/worktrees.json` | Through the setup script | Not stated | Grok Build’s own agent | macOS, Windows, Linux | Not stated
 
-[Trek](https://trekdesktop.com/features/worktrees/) | When you pick New worktree, or by default per project | No, a project Action can run one | `.env` and `.env.local`, list editable | Not assigned | Claude Code, Codex, OpenCode, Droid, Cursor, Copilot and Kimi, Qwen Code, Grok, Devin, Antigravity CLI, Goose, Amp and Pi, any ACP agent, API and local models | macOS, Windows, Linux (preview) | Apache-2.0
+[Trek](https://trekdesktop.com/features/worktrees/) | When you pick New worktree, or by default per project | No, a project Action can run one | `.env` and `.env.local`, list editable | Not assigned | Claude Code, Codex, OpenCode, Droid, Grok Build, Copilot and Kimi, Qwen Code, Grok, Devin, Antigravity CLI, Goose, Amp and Pi, any ACP agent, API and local models | macOS, Windows, Linux (preview) | Apache-2.0
 
 ### Parallel Code
 
@@ -1280,7 +1280,7 @@ Its team [announced on 4 November 2026 that Conductor is joining Meta](https://w
 
 ### Emdash Classic
 
-[Emdash Classic](https://emdash.com/docs/tasks) makes a worktree on its own branch for every task by default, under `~/emdash/worktrees`. [Preserve patterns](https://emdash.com/docs/project-config) copy ignored files such as `.env` into each one. Setup, run and teardown scripts can live in a shared `.emdash.json`, and `EMDASH_PORT` holds the first of a range of 10 ports. It finds the agent CLIs you have installed, among them Claude Code, Codex, Cursor, OpenCode and Copilot, and runs on macOS, Windows and Linux. It is free under Apache-2.0. New development has moved to Emdash 2.0, which runs agents for teams in the cloud. The open-source app is now [Emdash Classic](https://emdash.com/classic) and still gets fixes.
+[Emdash Classic](https://emdash.com/docs/tasks) makes a worktree on its own branch for every task by default, under `~/emdash/worktrees`. [Preserve patterns](https://emdash.com/docs/project-config) copy ignored files such as `.env` into each one. Setup, run and teardown scripts can live in a shared `.emdash.json`, and `EMDASH_PORT` holds the first of a range of 10 ports. It finds the agent CLIs you have installed, among them Claude Code, Codex, Grok Build, OpenCode and Copilot, and runs on macOS, Windows and Linux. It is free under Apache-2.0. New development has moved to Emdash 2.0, which runs agents for teams in the cloud. The open-source app is now [Emdash Classic](https://emdash.com/classic) and still gets fixes.
 
 ### Nimbalyst
 
@@ -1308,11 +1308,11 @@ T3 Code runs a thread in the project’s checkout or, when you pick New worktree
 
 ### Traycer
 
-[Traycer](https://docs.traycer.ai/concepts/worktrees) asks, for each workspace folder, whether an agent runs in the folder itself, in a new worktree on a new branch, or in a worktree you already have. A [setup script](https://docs.traycer.ai/concepts/worktrees/scripts) in `.traycer/environment.json` runs in each new worktree, and a teardown script before one is removed. It runs [22 coding agents](https://docs.traycer.ai/agents-and-models/coding-agents), among them Claude Code, Codex and Cursor, on [macOS, Windows and Linux](https://docs.traycer.ai/install). It is [MIT](https://github.com/traycerai/traycer), and [free with your own agents](https://docs.traycer.ai/account/pricing), with a paid Sync plan for teams.
+[Traycer](https://docs.traycer.ai/concepts/worktrees) asks, for each workspace folder, whether an agent runs in the folder itself, in a new worktree on a new branch, or in a worktree you already have. A [setup script](https://docs.traycer.ai/concepts/worktrees/scripts) in `.traycer/environment.json` runs in each new worktree, and a teardown script before one is removed. It runs [22 coding agents](https://docs.traycer.ai/agents-and-models/coding-agents), among them Claude Code, Codex and Grok Build, on [macOS, Windows and Linux](https://docs.traycer.ai/install). It is [MIT](https://github.com/traycerai/traycer), and [free with your own agents](https://docs.traycer.ai/account/pricing), with a paid Sync plan for teams.
 
-### The Claude, ChatGPT, Copilot and Cursor apps
+### The Claude, ChatGPT, Copilot and Grok Build apps
 
-Each runs its maker’s own agent. The Claude desktop app and the ChatGPT desktop app, for Codex, are covered above. The GitHub Copilot app runs each session in a worktree on its own branch when you pick New worktree, from the base branch you choose. Cursor’s Agents Window makes a separate checkout when you start or move an agent into a worktree, and `.cursor/worktrees.json` holds setup commands, per OS if needed, such as `npm ci` and copying `.env`. A banner on Cursor’s site says [Cursor is now Grok Build](https://grok.com/product/build), and its docs now open on docs.grok.com.
+Each runs its maker’s own agent. The Claude desktop app and the ChatGPT desktop app, for Codex, are covered above. The GitHub Copilot app runs each session in a worktree on its own branch when you pick New worktree, from the base branch you choose. The Agents Window in [Grok Build](https://grok.com/product/build) makes a separate checkout when you start or move an agent into a worktree, and `.cursor/worktrees.json` holds setup commands, per OS if needed, such as `npm ci` and copying `.env`.
 
 ### Trek
 
@@ -1328,7 +1328,7 @@ Trek makes a worktree when you pick New worktree for a thread, or for every new 
 
 - To have the merge and cleanup checked for you, pick Trek. It merges a thread’s branch only when the project folder is on the base branch with no uncommitted changes, undoes a merge that conflicts and names the files, and never removes a worktree on its own. A thread can also use a model through an API key, or a local one such as Ollama.
 
-- On Windows, Emdash Classic, Pane, Orca, T3 Code, Traycer, Nimbalyst, Vibe Kanban, Trek and the Claude, ChatGPT, Copilot and Cursor apps all run. Conductor, Paradev and Parallel Code don’t yet. Worktrunk installs with winget.
+- On Windows, Emdash Classic, Pane, Orca, T3 Code, Traycer, Nimbalyst, Vibe Kanban, Trek and the Claude, ChatGPT, Copilot and Grok Build apps all run. Conductor, Paradev and Parallel Code don’t yet. Worktrunk installs with winget.
 
 - To run agents from different makers side by side, such as Claude Code on one bug and Codex on the other, use an app that runs both, such as Conductor, Emdash Classic, Nimbalyst, Orca, Pane, Parallel Code, Paradev, T3 Code, Traycer, Vibe Kanban or Trek, or make the worktrees with a terminal manager and start each agent yourself.
 
@@ -1468,9 +1468,7 @@ No. The flag belongs to Claude Code and starts Claude Code. Codex has its own `c
 
 - [Agent sessions in the GitHub Copilot app, GitHub Docs](https://docs.github.com/en/copilot/how-tos/github-copilot-app/agent-sessions)
 
-- [Agents Window worktrees, Cursor docs (Grok Build)](https://docs.grok.com/build/agents-window/configuration/worktrees)
-
-- [Download, Cursor](https://cursor.com/download)
+- [Agents Window worktrees, Grok Build docs](https://docs.grok.com/build/agents-window/configuration/worktrees)
 
 - [Server options, Vite](https://vite.dev/config/server-options)
 
@@ -1526,9 +1524,7 @@ No. The flag belongs to Claude Code and starts Claude Code. Codex has its own `c
 
 - [GitHub Copilot app available to all, GitHub changelog](https://github.blog/changelog/2026-07-06-github-copilot-app-available-to-all)
 
-- [Pricing, Grok Build, where cursor.com/pricing now opens](https://grok.com/pricing)
-
-- [Cursor blog](https://cursor.com/blog)
+- [Grok Build pricing](https://grok.com/pricing)
 
 - [Specify a project name, Docker docs](https://docs.docker.com/compose/how-tos/project-name/)
 
@@ -1593,21 +1589,21 @@ App | Agents | How it shows waiting sessions | Answer without opening the sessio
 
 [Orca](https://trekdesktop.com#orca) | [Any CLI agent, with Claude Code and Codex started with approvals bypassed by default](https://orca.dev/docs/agents/supported) | A question mark on each waiting agent, a Needs You count, and an inbox | [Selecting an entry opens it](https://orca.dev/docs/activity) | [The terminal title and agent hooks](https://orca.dev/docs/model/agents-sessions) | [macOS 13.4 or later, Windows, Linux](https://orca.dev/docs/install) | [MIT](https://github.com/stablyai/orca/blob/main/LICENSE)
 
-[Trek](https://trekdesktop.com/features/inbox/) | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot, ACP Registry agents, API and local models | An Inbox above the projects in the sidebar, with the reason in words | No, the row opens the thread, and ⌘⇧I, or Ctrl+Shift+I on Windows and Linux, goes to the next one | From the agent’s own protocol (Claude Code’s stream-json, Codex’s app-server, ACP), or Trek’s own loop for API and local models | macOS 13 or later, Windows 11 x64, Linux (preview) | Apache-2.0
+[Trek](https://trekdesktop.com/features/inbox/) | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot, ACP Registry agents, API and local models | An Inbox above the projects in the sidebar, with the reason in words | No, the row opens the thread, and ⌘⇧I, or Ctrl+Shift+I on Windows and Linux, goes to the next one | From the agent’s own protocol (Claude Code’s stream-json, Codex’s app-server, ACP), or Trek’s own loop for API and local models | macOS 13 or later, Windows 11 x64, Linux (preview) | Apache-2.0
 
 [Warp](https://trekdesktop.com#warp) | [Warp Agent, Claude Code, Codex, OpenCode and more](https://docs.warp.dev/agents/cli-agents/overview/) | A blocked icon on the tab and a notification mailbox | Clicking a notification opens the agent’s tab | [A Warp plugin for Claude Code and OpenCode, a config line for Codex](https://docs.warp.dev/agents/capabilities/agent-notifications/) | [macOS, Windows, Linux](https://docs.warp.dev/getting-started/quickstart/installation-and-setup/) | [AGPL-3.0, UI framework MIT](https://github.com/warpdotdev/warp)
 
-[AgentsRoom](https://trekdesktop.com#agentsroom) | [Claude Code, Codex, Cursor, GitHub Copilot and more](https://agentsroom.dev/) | A red pulsing dot on a blocked agent | Not stated | [It parses the agent’s terminal output](https://agentsroom.dev/features/agent-status-tracking) | macOS, Windows, Linux | [Proprietary](https://agentsroom.dev/terms)
+[AgentsRoom](https://trekdesktop.com#agentsroom) | [Claude Code, Codex, Grok Build, GitHub Copilot and more](https://agentsroom.dev/) | A red pulsing dot on a blocked agent | Not stated | [It parses the agent’s terminal output](https://agentsroom.dev/features/agent-status-tracking) | macOS, Windows, Linux | [Proprietary](https://agentsroom.dev/terms)
 
 [Claude desktop app](https://trekdesktop.com#claude-desktop) | Claude Code | A notification when a session finishes, and in a Project when a thread needs input | Not stated | Built in | [macOS 13 or later, Windows 10 or later, Linux (beta)](https://support.claude.com/en/articles/10065433-install-claude-desktop) | Proprietary
 
 [cmux](https://trekdesktop.com#cmux) | Any terminal agent | Rings around panes, sidebar badges, a notification panel | Not stated | [Terminal escape sequences, its CLI or agent hooks](https://cmux.com) | [macOS 14 or later](https://cmux.com/docs/getting-started) | [GPL-3.0-or-later](https://github.com/manaflow-ai/cmux/blob/main/LICENSE)
 
-[CodeAgentSwarm](https://trekdesktop.com#codeagentswarm) | [Claude Code, Codex, Antigravity CLI, OpenCode, Cursor Agent, GitHub Copilot CLI and six more](https://www.codeagentswarm.com/llms.txt) | [A waiting status on each terminal, and a notification](https://github.com/arturogj92/codeagentswarm-landing/blob/master/content/guides/en/claude-code-dashboard.ts) | Not stated | Not stated | macOS, Windows, Linux | Not stated
+[CodeAgentSwarm](https://trekdesktop.com#codeagentswarm) | [Claude Code, Codex, Antigravity CLI, OpenCode, Grok Build, GitHub Copilot CLI and six more](https://www.codeagentswarm.com/llms.txt) | [A waiting status on each terminal, and a notification](https://github.com/arturogj92/codeagentswarm-landing/blob/master/content/guides/en/claude-code-dashboard.ts) | Not stated | Not stated | macOS, Windows, Linux | Not stated
 
 [Codex in the ChatGPT desktop app](https://trekdesktop.com#codex-app) | Codex | An Activity view of chats waiting for your response, and permission notifications | Not stated | Built in | [macOS 14 or later](https://help.openai.com/en/articles/9395554-what-are-the-system-requirements-for-the-chatgpt-macos-app), [Windows](https://learn.chatgpt.com/docs/quickstart), [Linux (preview)](https://learn.chatgpt.com/docs/linux/linux-app) | [Not in OpenAI’s open-source list](https://learn.chatgpt.com/docs/open-source)
 
-[Conductor](https://trekdesktop.com#conductor) | [Claude Code, Codex, Cursor, OpenCode, Muse Code, Antigravity](https://www.conductor.build/docs/reference/harnesses) | A needs-input state in the sidebar, a macOS notification for tool permission | Not stated | Not stated | [macOS](https://www.conductor.build/docs/installation) | [Proprietary](https://www.conductor.build/terms)
+[Conductor](https://trekdesktop.com#conductor) | [Claude Code, Codex, Grok Build, OpenCode, Muse Code, Antigravity](https://www.conductor.build/docs/reference/harnesses) | A needs-input state in the sidebar, a macOS notification for tool permission | Not stated | Not stated | [macOS](https://www.conductor.build/docs/installation) | [Proprietary](https://www.conductor.build/terms)
 
 [Paradev (formerly Superset)](https://trekdesktop.com#paradev) | [Claude Code, Codex, OpenCode, Gemini CLI and other CLI agents](https://docs.paradev.com/agent-integration) | A Needs attention column, notifications, a Dock badge | Not stated | [Hooks and command wrappers it installs in each agent’s config](https://docs.paradev.com/agent-status) | [macOS, Linux (experimental), no Windows](https://docs.paradev.com/install) | [MIT](https://paradev.com/blog/paradev-is-now-mit)
 
@@ -1777,7 +1773,7 @@ tmux also has an `alert-bell` hook that can run a command, such as `notify-send`
 
 ## With Trek
 
-Trek runs each agent in a thread of its own, and the sidebar lists the threads that need you in an Inbox, above your projects. Threads waiting on an approval, a question, a plan to review or a secret it asked for come first, and each row’s second line says why, such as `Waiting: run cargo test?`. Trek knows a thread is waiting because it drives each agent through that agent’s own protocol. It talks to Claude Code through stream-json, to Codex through its app-server and to other agents through ACP. API and local models run in Trek’s own loop. It works the same for Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot, agents from the ACP Registry, and API or local models.
+Trek runs each agent in a thread of its own, and the sidebar lists the threads that need you in an Inbox, above your projects. Threads waiting on an approval, a question, a plan to review or a secret it asked for come first, and each row’s second line says why, such as `Waiting: run cargo test?`. Trek knows a thread is waiting because it drives each agent through that agent’s own protocol. It talks to Claude Code through stream-json, to Codex through its app-server and to other agents through ACP. API and local models run in Trek’s own loop. It works the same for Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot, agents from the ACP Registry, and API or local models.
 
 A thread waiting in the Inbox, and its approval card.
 
@@ -2022,7 +2018,7 @@ Check what an app does with prompts before you count on it. [Orca starts agents 
 
 ## With Trek on an iPhone
 
-Trek runs Claude Code, Codex, Cursor, GitHub Copilot and other agents in one desktop window. Your iPhone gets the same threads.
+Trek runs Claude Code, Codex, Grok Build, GitHub Copilot and other agents in one desktop window. Your iPhone gets the same threads.
 
 - On your computer, open Trek’s Settings › Phone & Machines and turn on Let your phone connect.
 
@@ -2268,7 +2264,7 @@ Playwright MCP keeps one browser profile per project. Chrome DevTools MCP keeps 
 
 ## With Trek
 
-Trek has a browser built in, in the right panel, and gives every agent it runs the tools to use it: Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models. There is nothing to install or add to each agent’s config.
+Trek has a browser built in, in the right panel, and gives every agent it runs the tools to use it: Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents, and API and local models. There is nothing to install or add to each agent’s config.
 
 - The agent opens your dev server’s page beside the chat, reads it as an outline, clicks, types and takes screenshots, and you watch it do so.
 
@@ -2829,7 +2825,7 @@ Yes. On a Mac, ⌥⌘Y allows and ⌥⌘N denies. On Windows and Linux it is Alt
 
 ### Does it work the same for every agent?
 
-Yes. Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models all raise the same card and the same Inbox row.
+Yes. Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents, and API and local models all raise the same card and the same Inbox row.
 
 ## Sources
 
@@ -2890,7 +2886,7 @@ Trek gives each agent session an MCP server called `trek-browser`, with 18 tools
 
 With Show the browser live on, which is the default, the Browser opens beside the chat as soon as the agent in the thread you’re watching starts to use it.
 
-Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models get these tools. Turn them off in Settings › Tools › Browser › Browser tools. A change applies to new sessions.
+Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents, and API and local models get these tools. Turn them off in Settings › Tools › Browser › Browser tools. A change applies to new sessions.
 
 ## What asks you first
 
@@ -3037,7 +3033,7 @@ Yes. Its screenshot tool can zoom into one area of the window it works in, or of
 
 ### Which agents can use it?
 
-Every agent Trek runs, once the setting is on. That means Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models. It follows the thread’s hand-holding level.
+Every agent Trek runs, once the setting is on. That means Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents, and API and local models. It follows the thread’s hand-holding level.
 
 ## Sources
 
@@ -3130,7 +3126,7 @@ Handoffs in a row with no message from you | 3
 
 ## Who can be asked
 
-Any agent and model you have set up in Trek, which means Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents, and API and local models. Each runs on your own sign-in or key, so its answer counts against that agent’s plan or that key’s usage.
+Any agent and model you have set up in Trek, which means Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents, and API and local models. Each runs on your own sign-in or key, so its answer counts against that agent’s plan or that key’s usage.
 
 Google’s agents on a personal Google plan are the exception. These are Gemini CLI signed in with a Google account, and Antigravity CLI, and they run only in threads you drive yourself. [Gemini CLI’s terms](https://geminicli.com/docs/resources/tos-privacy/) say that using its Google sign-in through third-party tools breaks them. In a thread you drive, Trek runs Google’s own CLI through its ACP mode, which signs in itself, and Trek never reads the token. [Antigravity’s terms](https://antigravity.google/terms/), read on 4 December 2026, allow calling the unmodified CLI as a subagent, but Trek still treats both the same. It leaves them out of Consult and refuses to delegate to them.
 
@@ -3412,17 +3408,17 @@ Trek and its agents’ processes once every thread had been quiet for more than 
 
 Agents | Platforms | Licence
 
-[Trek](https://github.com/dokyit/Trek) | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | macOS 13 or later, Windows 11 x64, Linux (preview), with an iPhone and iPad app | Apache-2.0
+[Trek](https://github.com/dokyit/Trek) | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | macOS 13 or later, Windows 11 x64, Linux (preview), with an iPhone and iPad app | Apache-2.0
 
 [Claude desktop app and agent view](https://trekdesktop.com/compare/claude-code/) | Claude Code only | macOS, Windows, Linux (beta). Agent view in a terminal | Claude Code all rights reserved. App licence not stated
 
 [Codex app (ChatGPT desktop)](https://trekdesktop.com/compare/codex-app/) | Codex only | macOS 14 or later, Windows, Linux (preview) | App not listed as open source. Codex CLI Apache-2.0
 
-[Conductor](https://trekdesktop.com/compare/conductor/) | Claude Code, Codex, Cursor, OpenCode, Muse Code, Antigravity | macOS, with an iOS app | Proprietary
+[Conductor](https://trekdesktop.com/compare/conductor/) | Claude Code, Codex, Grok Build, OpenCode, Muse Code, Antigravity | macOS, with an iOS app | Proprietary
 
-[Paradev (was Superset)](https://trekdesktop.com/compare/superset/) | Claude Code, Codex, OpenCode, Gemini CLI, Copilot, Cursor Agent and others, 22 built in, plus custom CLI agents | macOS. Linux AppImage experimental. No Windows yet | MIT, since 4 November 2026
+[Paradev (was Superset)](https://trekdesktop.com/compare/superset/) | Claude Code, Codex, OpenCode, Gemini CLI, Copilot, Grok Build and others, 22 built in, plus custom CLI agents | macOS. Linux AppImage experimental. No Windows yet | MIT, since 4 November 2026
 
-[Nimbalyst](https://trekdesktop.com/compare/nimbalyst/) | Claude Agent, Codex, Claude Code CLI (opt-in), and in alpha OpenCode, Copilot, Grok Build, Cursor Agent and Gemini. LM Studio for local models | macOS 13 or later, Windows, Linux, an iOS app | MIT
+[Nimbalyst](https://trekdesktop.com/compare/nimbalyst/) | Claude Agent, Codex, Claude Code CLI (opt-in), and in alpha OpenCode, Copilot, Grok Build and Gemini. LM Studio for local models | macOS 13 or later, Windows, Linux, an iOS app | MIT
 
 [T3 Code](https://trekdesktop.com/compare/t3-code/) | Claude Code, Codex, Grok Build, OpenCode, ACP agents | macOS, Windows, Linux, web, iOS and Android | MIT
 
@@ -3430,7 +3426,7 @@ Agents | Platforms | Licence
 
 [cmux / tmux](https://trekdesktop.com/compare/cmux-tmux/) | Any agent that runs in a terminal | cmux on macOS 14 or later, with an iPhone and iPad app. tmux on Linux, macOS, the BSDs and Solaris | cmux GPL-3.0-or-later, server parts BUSL-1.1. tmux ISC
 
-[Vibe Kanban](https://trekdesktop.com/compare/vibe-kanban/) | Claude Code, Codex, Gemini CLI, GitHub Copilot, Amp, Cursor, OpenCode, Droid, Qwen Code, ACP agents | macOS, Windows, Linux, in a browser or a desktop window | Apache-2.0
+[Vibe Kanban](https://trekdesktop.com/compare/vibe-kanban/) | Claude Code, Codex, Gemini CLI, GitHub Copilot, Amp, Grok Build, OpenCode, Droid, Qwen Code, ACP agents | macOS, Windows, Linux, in a browser or a desktop window | Apache-2.0
 
 ---
 
@@ -3485,7 +3481,7 @@ Runs with your computer off | No. Your own computers only | Yes. Cloud sessions
 
 Trek | The Claude desktop app and agent view
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude sessions only. Other tools join as MCP servers](https://code.claude.com/docs/en/agents). [A model picker in each session](https://code.claude.com/docs/en/desktop#start-a-session)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude sessions only. Other tools join as MCP servers](https://code.claude.com/docs/en/agents). [A model picker in each session](https://code.claude.com/docs/en/desktop#start-a-session)
 
 Made by | Toby Dokyi, one developer | [Anthropic](https://github.com/anthropics/claude-code/blob/main/LICENSE.md)
 
@@ -3565,7 +3561,7 @@ Agent CLIs each app names on its own pages, counted from the table on each compa
 
 ### Why, with sources
 
-- Claude Code runs beside Codex, OpenCode, Droid, Cursor, GitHub Copilot and ACP agents such as Gemini CLI, and beside API keys and local models from Ollama or LM Studio. The desktop app and agent view run Claude sessions only.
+- Claude Code runs beside Codex, OpenCode, Droid, Grok Build, GitHub Copilot and ACP agents such as Gemini CLI, and beside API keys and local models from Ollama or LM Studio. The desktop app and agent view run Claude sessions only.
 
 - Two threads from different agents sit side by side, each with its own agent and model. [The desktop app’s split view pairs two Claude sessions](https://code.claude.com/docs/en/desktop#work-in-parallel-with-sessions).
 
@@ -3583,7 +3579,7 @@ Each runs several Claude Code sessions at once and shows which ones wait on you.
 
 [Agent view is a terminal screen in the Claude Code CLI, in research preview](https://code.claude.com/docs/en/agent-view). It groups background sessions by state, puts the ones that need you at the top, and moves each session into its own worktree before it edits. Its sessions run on your machine and stop if it shuts down. The desktop app has its own sidebar of sessions, and [can show two in a split view](https://code.claude.com/docs/en/desktop#work-in-parallel-with-sessions).
 
-Other tools reach a Claude Code session only as MCP servers. In Trek, Claude Code is one of the agent CLIs it drives, beside Codex, OpenCode, Droid and Cursor, with Gemini CLI and others from the ACP Registry. Each thread picks its own agent and model.
+Other tools reach a Claude Code session only as MCP servers. In Trek, Claude Code is one of the agent CLIs it drives, beside Codex, OpenCode, Droid and Grok Build, with Gemini CLI and others from the ACP Registry. Each thread picks its own agent and model.
 
 The desktop app can run a session in Anthropic’s cloud, where it keeps going with your computer off. It can also run one over SSH on a remote machine, or in WSL 2 on Windows. Trek has no cloud. Its agents run on machines you own, and one Trek can drive another.
 
@@ -3692,7 +3688,7 @@ Runs with your computer off | No. Your own computers only | Yes. Cloud tasks
 
 Trek | Codex app
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Codex, with a model and reasoning control for OpenAI’s models](https://learn.chatgpt.com/docs/models). Also [through Amazon Bedrock](https://learn.chatgpt.com/docs/amazon-bedrock) or [Google Cloud](https://learn.chatgpt.com/docs/enterprise/connect-to-vertex-ai), and [on a custom provider you add to its config file](https://learn.chatgpt.com/docs/config-file/config-advanced#custom-model-providers). [It imports settings and skills from Claude Code, Claude Cowork and Cursor](https://learn.chatgpt.com/docs/import)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Codex, with a model and reasoning control for OpenAI’s models](https://learn.chatgpt.com/docs/models). Also [through Amazon Bedrock](https://learn.chatgpt.com/docs/amazon-bedrock) or [Google Cloud](https://learn.chatgpt.com/docs/enterprise/connect-to-vertex-ai), and [on a custom provider you add to its config file](https://learn.chatgpt.com/docs/config-file/config-advanced#custom-model-providers). [It imports settings and skills from Claude Code, Claude Cowork and Grok Build](https://learn.chatgpt.com/docs/import)
 
 Made by | Toby Dokyi, one developer | [OpenAI](https://learn.chatgpt.com/docs/glossary)
 
@@ -3770,7 +3766,7 @@ Agent CLIs each app names on its own pages, counted from the table on each compa
 
 ### Why, with sources
 
-- Besides Codex, it runs Claude Code, OpenCode, Droid, Cursor and GitHub Copilot, ACP agents such as Gemini CLI, API keys, and local models in Ollama or LM Studio. The Codex app runs one agent, Codex, and takes [other providers through its config file](https://learn.chatgpt.com/docs/config-file/config-advanced#custom-model-providers).
+- Besides Codex, it runs Claude Code, OpenCode, Droid, Grok Build and GitHub Copilot, ACP agents such as Gemini CLI, API keys, and local models in Ollama or LM Studio. The Codex app runs one agent, Codex, and takes [other providers through its config file](https://learn.chatgpt.com/docs/config-file/config-advanced#custom-model-providers).
 
 - Trek runs on macOS 13. [The ChatGPT macOS app needs macOS 14](https://help.openai.com/en/articles/9275200-downloading-the-chatgpt-macos-app).
 
@@ -3788,7 +3784,7 @@ Codex runs with the sign-in you already have in either app. Each shows what chan
 
 ## Where they differ
 
-The Codex app runs Codex. Other agents come in only as an import of their setup. Trek drives Codex alongside Claude Code, OpenCode, Droid and Cursor. Gemini CLI and other agents come from the ACP Registry, and Trek installs those itself.
+The Codex app runs Codex. Other agents come in only as an import of their setup. Trek drives Codex alongside Claude Code, OpenCode, Droid and Grok Build. Gemini CLI and other agents come from the ACP Registry, and Trek installs those itself.
 
 Codex can also work away from your computer, in OpenAI’s cloud or on an SSH host. Trek’s agents run only on computers you own, and a second computer needs Trek on it too.
 
@@ -3929,7 +3925,7 @@ Runs with your computer off | No. Your own computers only | Yes. Paid cloud work
 
 Trek | Conductor
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, Cursor, OpenCode, Muse Code and Antigravity](https://www.conductor.build/docs/reference/harnesses). Other CLIs in an [experimental terminal mode](https://www.conductor.build/docs/reference/big-terminal-mode)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, Grok Build, OpenCode, Muse Code and Antigravity](https://www.conductor.build/docs/reference/harnesses). Other CLIs in an [experimental terminal mode](https://www.conductor.build/docs/reference/big-terminal-mode)
 
 Made by | Toby Dokyi, one developer | [Meta. Its site’s footer reads “Conductor from Meta”](https://www.conductor.build/announcement). [Conductor’s team joined Meta in November 2026](https://www.conductor.build/changelog/0.93.0-conductor-is-joining-meta)
 
@@ -4027,7 +4023,7 @@ Agents run on your own computer in either app, with the logins you already have,
 
 In Conductor each task gets a workspace with its own worktree, branch, terminal and diff, set up by a script you write once. A Trek thread works in the project folder unless you start it in a new worktree.
 
-[Conductor bundles Claude Code, Codex, OpenCode and Muse Code. Antigravity installs from its settings, and Cursor runs through the Cursor API](https://www.conductor.build/docs/reference/harnesses). [It can use your own Claude Code or Codex instead](https://www.conductor.build/docs/troubleshooting/issues). Trek starts the agent CLIs you have, and also runs API keys and local models.
+[Conductor bundles Claude Code, Codex, OpenCode and Muse Code. Antigravity installs from its settings, and Grok Build runs through an API](https://www.conductor.build/docs/reference/harnesses). [It can use your own Claude Code or Codex instead](https://www.conductor.build/docs/troubleshooting/issues). Trek starts the agent CLIs you have, and also runs API keys and local models.
 
 Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](https://trekdesktop.com/support/#trek-plus) adds more computers and phone features. [Conductor alternatives](https://trekdesktop.com/guides/conductor-alternatives/) sets both phone apps beside those of Pane, Paseo, T3 Code and Orca.
 
@@ -4158,7 +4154,7 @@ Runs with your computer off | No. Your own computers only | Yes. On paid plans
 
 Trek | Paradev
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [22 built-in CLI agents, including Claude Code, Codex, OpenCode, Gemini CLI, Copilot and Cursor Agent](https://docs.paradev.com/agent-integration), plus [custom ones](https://docs.paradev.com/supported-agents). [A chat view for Claude Code, Codex, OpenCode, Antigravity and Pi](https://docs.paradev.com/chat), and [a terminal for the rest](https://paradev.com/)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [22 built-in CLI agents, including Claude Code, Codex, OpenCode, Gemini CLI, Copilot and Grok Build](https://docs.paradev.com/agent-integration), plus [custom ones](https://docs.paradev.com/supported-agents). [A chat view for Claude Code, Codex, OpenCode, Antigravity and Pi](https://docs.paradev.com/chat), and [a terminal for the rest](https://paradev.com/)
 
 Made by | Toby Dokyi, one developer | [Superset Inc., the company behind Paradev](https://paradev.com/)
 
@@ -4383,7 +4379,7 @@ Runs with your computer off | No. Your own computers only | Not stated
 
 Trek | Nimbalyst
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Agent, its own built-in Claude coding agent, and OpenAI Codex, with the Claude Code CLI as an opt-in. In alpha, OpenCode, GitHub Copilot, Grok Build, Cursor Agent, and Gemini, which it reaches through Antigravity](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/). [Claude Agent and Codex are built in, with no CLI to install](https://nimbalyst.com/docs/getting-started/quickstart/). [Anthropic, OpenAI or LM Studio models too, which its docs say are not coding agents](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/), and [since 0.86.4 any OpenAI-compatible endpoint for chat](https://github.com/Nimbalyst/nimbalyst/releases/tag/v0.86.4)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Agent, its own built-in Claude coding agent, and OpenAI Codex, with the Claude Code CLI as an opt-in. In alpha, OpenCode, GitHub Copilot, Grok Build and Gemini, which it reaches through Antigravity](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/). [Claude Agent and Codex are built in, with no CLI to install](https://nimbalyst.com/docs/getting-started/quickstart/). [Anthropic, OpenAI or LM Studio models too, which its docs say are not coding agents](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/), and [since 0.86.4 any OpenAI-compatible endpoint for chat](https://github.com/Nimbalyst/nimbalyst/releases/tag/v0.86.4)
 
 Made by | Toby Dokyi, one developer | [Nimbalyst Inc., founded by Karl Wirth and Greg Hinkle](https://nimbalyst.com/llms.txt)
 
@@ -4449,7 +4445,7 @@ Agent CLIs each app names on its own pages, counted from the table on each compa
 
 ### Why, with sources
 
-- Trek runs OpenCode, Droid, Cursor, GitHub Copilot and Gemini CLI. [Nimbalyst has OpenCode, Copilot, Cursor Agent and Gemini in alpha](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/), and its list has no Droid.
+- Trek runs OpenCode, Droid, Grok Build, GitHub Copilot and Gemini CLI. [Nimbalyst has OpenCode, Copilot, Grok Build and Gemini in alpha](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/), and its list has no Droid.
 
 - A whole turn can be undone, and in a git repository its files go back too. In Editor mode, Trek’s editor view of a file, you can also keep or undo single hunks. [Nimbalyst keeps or reverts single changes](https://nimbalyst.com/docs/visual-editors-powered-by-ai/markdown-wysiwyg/ai-editing-red-green-diff-approval/).
 
@@ -4598,7 +4594,7 @@ Runs with your computer off | No. Your own computers only | Partly. On a server 
 
 Trek | T3 Code
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and any ACP agent](https://t3.codes/docs), with [GitHub Copilot from the ACP Registry](https://t3.codes/docs/install). [Its Cursor integration is now Grok Build](https://t3.codes/docs/cursor). [API keys and OpenRouter, yes. Local models, no](https://t3.codes/docs/faq)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and any ACP agent](https://t3.codes/docs), with [GitHub Copilot from the ACP Registry](https://t3.codes/docs/install). [API keys and OpenRouter, yes. Local models, no](https://t3.codes/docs/faq)
 
 Made by | Toby Dokyi, one developer | [T3 Tools Inc.](https://github.com/pingdotgg/t3code/blob/main/LICENSE)
 
@@ -4614,7 +4610,7 @@ Worktrees | [Local or a new worktree, per thread](https://trekdesktop.com/featur
 
 Review and undo | Each turn’s diff, with line comments to the agent. Undo any turn. In a git repo, its file changes are undone too | [Turn, uncommitted and branch diffs, with line comments for the agent](https://t3.codes/docs/diffs). [Edit from here rewinds the chat, and can revert files in worktree threads that no other session shares](https://t3.codes/docs/composer)
 
-Pull requests | Commit and push. Open a pull request or merge from a worktree thread. A card follows its checks | [Commit, push and open a pull request with one button](https://github.com/pingdotgg/t3code). [GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin and TanStack Source, and an agent that can watch a pull request and wake on failed checks](https://t3.codes/docs/source-control)
+Pull requests | Commit and push. Open a pull request or merge from a worktree thread. A card follows its checks | [Commit, push and open a pull request with one button](https://github.com/pingdotgg/t3code). [GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Grok Origin and TanStack Source, and an agent that can watch a pull request and wake on failed checks](https://t3.codes/docs/source-control)
 
 Waiting on you | [One inbox](https://trekdesktop.com/features/inbox/), each row saying what it needs | [A thread returns to the top of Active when it finishes, fails or needs input](https://t3.codes/docs/thread-sidebar). [Push alerts on iOS and Android](https://t3.codes/docs/mobile-notifications)
 
@@ -4698,9 +4694,9 @@ Trek is one desktop app, written in Rust on GPUI, with an iPhone and iPad app th
 
 [Its desktop app downloads its runtime to ~/.t3/runtime](https://t3.codes/docs/remote-access) on a Linux or Apple Silicon Mac host, starts or reuses a server, and forwards the ports for you. Trek reaches another computer only when Trek runs there too.
 
-### Does T3 Code still support Cursor?
+### How does T3 Code run Grok Build?
 
-Through Grok Build, which [runs locally on the Cursor SDK bundled with T3 Code](https://t3.codes/docs/providers-grok) and still reads CURSOR_API_KEY.
+T3 Code [runs Grok Build locally through its bundled SDK](https://t3.codes/docs/providers-grok). Sign in through the browser or set CURSOR_API_KEY.
 
 ### Can I move from T3 Code to Trek?
 
@@ -4725,8 +4721,6 @@ Yes. [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/
 - [Docs](https://t3.codes/docs)
 
 - [Install](https://t3.codes/docs/install)
-
-- [Cursor](https://t3.codes/docs/cursor)
 
 - [Grok Build](https://t3.codes/docs/providers-grok)
 
@@ -4813,7 +4807,7 @@ Runs with your computer off | No. Your own computers only | Yes. A cloud VM on y
 
 Trek | Orca
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Any CLI agent](https://orca.dev/docs/agents/supported), with [34 named in its README](https://github.com/stablyai/orca). [A chat view for 19 agents](https://orca.dev/docs/agents/supported), among them Claude, Codex, Gemini CLI and GitHub Copilot. Local models come through [a community plugin](https://orca.dev/plugins)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Any CLI agent](https://orca.dev/docs/agents/supported), with [34 named in its README](https://github.com/stablyai/orca). [A chat view for 19 agents](https://orca.dev/docs/agents/supported), among them Claude, Codex, Gemini CLI and GitHub Copilot. Local models come through [a community plugin](https://orca.dev/plugins)
 
 Made by | Toby Dokyi, one developer | [Stably AI, the trading name of Lovecast Inc.](https://orca.dev)
 
@@ -5048,7 +5042,7 @@ Because cmux and tmux are terminals, many rows below read “Whatever the agent 
 
 Trek | cmux | tmux
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Any agent that runs in a terminal, such as Claude Code, Codex, OpenCode and Gemini CLI. In NEXT, ACP agents can run as chats too](https://cmux.com). NEXT also takes [your own API keys](https://cmux.com/docs/nightly/next/own-keys) and [local model servers](https://cmux.com/docs/nightly/next/open-models) | [Any program that runs in a terminal](https://github.com/tmux/tmux/blob/master/tmux.1). Its docs don’t mention coding agents
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Any agent that runs in a terminal, such as Claude Code, Codex, OpenCode and Gemini CLI. In NEXT, ACP agents can run as chats too](https://cmux.com). NEXT also takes [your own API keys](https://cmux.com/docs/nightly/next/own-keys) and [local model servers](https://cmux.com/docs/nightly/next/open-models) | [Any program that runs in a terminal](https://github.com/tmux/tmux/blob/master/tmux.1). Its docs don’t mention coding agents
 
 Made by | Toby Dokyi, one developer | [Manaflow, Inc.](https://github.com/manaflow-ai/cmux/blob/main/LICENSE) | [Its contributors. Its licence names no company](https://github.com/tmux/tmux/blob/master/COPYING)
 
@@ -5251,7 +5245,7 @@ Runs with your computer off | No. Your own computers only | Partly. On a server 
 
 Trek | Vibe Kanban
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Amp, Cursor Agent CLI, OpenCode, Factory Droid, Claude Code Router and Qwen Code](https://vibekanban.com/docs/supported-coding-agents), and [agents from the ACP registry](https://github.com/BloopAI/vibe-kanban/releases/tag/v0.1.46.1794744340)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, GitHub Copilot CLI, Gemini CLI, Amp, Grok Build CLI, OpenCode, Factory Droid, Claude Code Router and Qwen Code](https://vibekanban.com/docs/supported-coding-agents), and [agents from the ACP registry](https://github.com/BloopAI/vibe-kanban/releases/tag/v0.1.46.1794744340)
 
 Made by | Toby Dokyi, one developer | [Bloop, which shut down on 10 April 2026](https://www.vibekanban.com/blog/shutdown). [One maintainer keeps it going](https://github.com/BloopAI/vibe-kanban/issues/3444)
 
@@ -5438,7 +5432,7 @@ Ties are listed in alphabetical order. The scale counts what each app does, not 
 
 An app is in if it has a window of its own and its main job is running several coding agents, judged from its public docs on 4 December 2026. That takes in terminals built around agents, such as cmux and Warp, and the Claude and ChatGPT desktop apps, which each run several sessions of their maker’s agent.
 
-Four were left out. [Claude Squad is a terminal app that manages several agents in separate workspaces](https://github.com/smtg-ai/claude-squad), so it has no window of its own. [CodeAgentSwarm](https://www.codeagentswarm.com/llms.txt) is out because its own pages don’t state enough to score it, such as how review works or whether it needs an account. Cursor’s docs at [cursor.com/docs](https://cursor.com/docs) now redirect to [docs.grok.com/build](https://docs.grok.com/build), so Cursor’s desktop app isn’t scored yet. [Paseo](https://paseo.sh/) fits the rule but isn’t scored yet either. [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/#paseo) covers it.
+Four were left out. [Claude Squad is a terminal app that manages several agents in separate workspaces](https://github.com/smtg-ai/claude-squad), so it has no window of its own. [CodeAgentSwarm](https://www.codeagentswarm.com/llms.txt) is out because its own pages don’t state enough to score it, such as how review works or whether it needs an account. We haven’t scored the [Grok Build desktop app](https://docs.grok.com/build) yet. [Paseo](https://paseo.sh/) fits the rule but isn’t scored yet either. [T3 Code alternatives](https://trekdesktop.com/guides/t3-code-alternatives/#paseo) covers it.
 
 ## The scores
 
@@ -5496,7 +5490,7 @@ Best for worktree setup with ports.
 
 ### 3. Pane, 13 points
 
-[Pane, by Dcouple, is a free, terminal-first agent manager for Windows, macOS and Linux](https://runpane.com/). It runs Claude Code, Codex, Cursor, OpenCode, Gemini and any other terminal agent.
+[Pane, by Dcouple, is a free, terminal-first agent manager for Windows, macOS and Linux](https://runpane.com/). It runs Claude Code, Codex, Grok Build, OpenCode, Gemini and any other terminal agent.
 
 It lost one point, on review, as [its diff viewer](https://runpane.com/) has no line comments or undo stated. [Each pane gets its own worktree and branch, with setup scripts run](https://runpane.com/), [.env files copied in](https://github.com/greenfield-inc/Pane#:~:text=Auto%20Secrets%20Copy) and [its own port range](https://github.com/greenfield-inc/Pane#:~:text=Isolated%20Ports). [An Approvals view lists everything waiting on you, by project](https://github.com/greenfield-inc/Pane), each as a card with the agent’s question. It is [AGPL-3.0 with an attribution term](https://github.com/greenfield-inc/Pane/blob/main/LICENSE), and [says it needs no account](https://runpane.com/).
 
@@ -5546,7 +5540,7 @@ Best for planning in documents and mockups beside the agents.
 
 Paradev, [called Superset until 26 October](https://paradev.com/blog/a-new-name), is a desktop app where [every task gets its own git worktree and branch](https://docs.paradev.com/overview), with [setup scripts](https://docs.paradev.com/setup-teardown-scripts). It has been [MIT since 4 November](https://paradev.com/blog/paradev-is-now-mit) and [is free for one user](https://paradev.com/pricing).
 
-[Its agents page lists 22, among them Claude Code, Codex, Gemini CLI, Copilot and Cursor Agent](https://docs.paradev.com/agent-integration). [It runs on macOS, with an experimental Linux AppImage and no Windows build yet](https://docs.paradev.com/install) (1). That page doesn’t say whether a Paradev account is needed (1). [A board’s Needs attention column](https://docs.paradev.com/workspaces) doesn’t say why (1). [Its changes tab can discard, and its chat has undo per turn](https://paradev.com/changelog), and [pull request line comments go to the agent](https://docs.paradev.com/pull-requests).
+[Its agents page lists 22, among them Claude Code, Codex, Gemini CLI, Copilot and Grok Build](https://docs.paradev.com/agent-integration). [It runs on macOS, with an experimental Linux AppImage and no Windows build yet](https://docs.paradev.com/install) (1). That page doesn’t say whether a Paradev account is needed (1). [A board’s Needs attention column](https://docs.paradev.com/workspaces) doesn’t say why (1). [Its changes tab can discard, and its chat has undo per turn](https://paradev.com/changelog), and [pull request line comments go to the agent](https://docs.paradev.com/pull-requests).
 
 Best for a board of worktree tasks on a Mac.
 
@@ -5655,8 +5649,6 @@ Orca, Emdash Classic, Pane, T3 Code, Trek, AgentsRoom, Vibe Kanban, Nimbalyst, W
 - [Claude Squad README](https://github.com/smtg-ai/claude-squad)
 
 - [CodeAgentSwarm llms.txt](https://www.codeagentswarm.com/llms.txt)
-
-- [Cursor docs](https://cursor.com/docs)
 
 - [Grok Build docs](https://docs.grok.com/build)
 
@@ -6216,7 +6208,7 @@ Orca [starts agents with their permission prompts bypassed](https://orca.dev/doc
 
 ## Trek, for one inbox on a phone
 
-We make Trek. It is a free desktop app that runs Claude Code, Codex, Cursor, GitHub Copilot and other agents, and models from Ollama or LM Studio. On the phone, the threads waiting on you sit at the top, and each one says why in words.
+We make Trek. It is a free desktop app that runs Claude Code, Codex, Grok Build, GitHub Copilot and other agents, and models from Ollama or LM Studio. On the phone, the threads waiting on you sit at the top, and each one says why in words.
 
 You can allow or deny a command, answer a question, approve a plan and send the next message. [Trek for iPhone and iPad](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022) does all of that free with one paired computer. [Trek Plus](https://trekdesktop.com/support/#trek-plus) adds more computers and starting new threads from the phone.
 

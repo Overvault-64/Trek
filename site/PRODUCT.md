@@ -16,7 +16,7 @@ Cloudflare Pages at trekdesktop.com.
 
 ## Users
 
-Developers who already use coding agents (Claude Code, Codex, OpenCode, Cursor, Copilot, API and
+Developers who already use coding agents (Claude Code, Codex, OpenCode, Grok Build, Copilot, API and
 local models) and have more than one piece of work going at a time. They arrive from GitHub, a post
 or a search, at a desk, on a Mac or a Windows PC, and decide within a minute whether to download.
 (inferred)

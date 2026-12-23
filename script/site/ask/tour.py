@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 GLYPHS = Path(__file__).resolve().parents[3] / "ios/Trek/Assets.xcassets/Glyphs"
-NAMES = ["Claude Code", "Codex", "OpenCode", "Cursor", "GitHub Copilot",
+NAMES = ["Claude Code", "Codex", "OpenCode", "Grok Build", "GitHub Copilot",
          "Kimi", "Qwen Code", "Grok", "Devin", "Goose", "Amp", "Pi"]
 FAQ = [
     ("What does ADE mean?", "ADE is short for agentic development environment, an app where you direct coding agents and review their work. Trek ADE is the app’s full name, Trek for short."),
@@ -16,7 +16,8 @@ FAQ = [
 
 def mark(name):
     slug = name.lower().replace(" ", "-")
-    svg = (GLYPHS / f"glyph-{slug}.imageset/{slug}.svg").read_text().strip()
+    glyph = "cursor" if name == "Grok Build" else slug
+    svg = (GLYPHS / f"glyph-{glyph}.imageset/{glyph}.svg").read_text().strip()
     return svg.replace('<svg ', f'<svg class="agent-mark {slug}" aria-hidden="true" fill="currentColor" ', 1)
 
 
@@ -215,7 +216,7 @@ LEDE = "Trek is a free, open-source desktop app for Claude Code, Codex and more.
 def home(rows, installer, sponsors_enabled, version=""):
     catalog = "".join(f'<h3>{row["name"]}</h3><ul>{row["items"]}</ul>' for row in rows if row["name"] != "Away from your desk")
     logos = ''.join(f'<li><span class="agent-tile">{mark(n)}</span>{n}</li>' for n in NAMES)
-    trio = ''.join(f'<span class="agent-tile">{mark(n)}</span>' for n in ("Claude Code", "Codex", "Cursor"))
+    trio = ''.join(f'<span class="agent-tile">{mark(n)}</span>' for n in ("Claude Code", "Codex", "Grok Build"))
     faq = ''.join(f'<details><summary>{q}</summary><p>{a}</p></details>' for q,a in FAQ)
     return f'''<div class="summit">
     <section class="intro" id="top">

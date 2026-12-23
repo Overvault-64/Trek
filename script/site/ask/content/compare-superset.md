@@ -5,7 +5,7 @@ who: "Paradev, formerly Superset"
 line: "Superset is now Paradev, an open-source Mac app with a worktree for every task. Trek runs on Windows too."
 product: "Paradev (was Superset)"
 about: "Paradev = https://paradev.com/"
-agents: "Claude Code, Codex, OpenCode, Gemini CLI, Copilot, Cursor Agent and others, 22 built in, plus custom CLI agents"
+agents: "Claude Code, Codex, OpenCode, Gemini CLI, Copilot, Grok Build and others, 22 built in, plus custom CLI agents"
 platforms: "macOS. Linux AppImage experimental. No Windows yet"
 licence: "MIT, since 4 November 2026"
 date: "2026-12-04"
@@ -24,7 +24,7 @@ slug: /compare/superset/
 
 | | Trek | Paradev |
 | --- | --- | --- |
-| Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [22 built-in CLI agents, including Claude Code, Codex, OpenCode, Gemini CLI, Copilot and Cursor Agent](https://docs.paradev.com/agent-integration), plus [custom ones](https://docs.paradev.com/supported-agents). [A chat view for Claude Code, Codex, OpenCode, Antigravity and Pi](https://docs.paradev.com/chat), and [a terminal for the rest](https://paradev.com/) |
+| Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [22 built-in CLI agents, including Claude Code, Codex, OpenCode, Gemini CLI, Copilot and Grok Build](https://docs.paradev.com/agent-integration), plus [custom ones](https://docs.paradev.com/supported-agents). [A chat view for Claude Code, Codex, OpenCode, Antigravity and Pi](https://docs.paradev.com/chat), and [a terminal for the rest](https://paradev.com/) |
 | Made by | Toby Dokyi, one developer | [Superset Inc., the company behind Paradev](https://paradev.com/) |
 | Licence | Open source, Apache-2.0 | [Open source, MIT, since 4 November 2026. Before that, Elastic License 2.0](https://paradev.com/blog/paradev-is-now-mit). [Source on GitHub](https://github.com/ParadevAI/Paradev) |
 | Platforms | macOS 13 or later, Windows 11 x64, Linux (preview). An iPhone and iPad app | [macOS, Apple Silicon or Intel](https://docs.paradev.com/install). [A Linux x64 AppImage that is experimental and untested. Windows is planned with no date](https://docs.paradev.com/faq). [iPhone, iPad and Android apps on Pro](https://paradev.com/) |

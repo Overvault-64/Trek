@@ -24,7 +24,7 @@ T3 Code is a free, open-source app from T3 Tools that runs the coding agents on 
 
 | | Trek | T3 Code |
 | --- | --- | --- |
-| Agents it runs | Claude Code, Codex, OpenCode, Droid, Cursor, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and any ACP agent](https://t3.codes/docs), with [GitHub Copilot from the ACP Registry](https://t3.codes/docs/install). [Its Cursor integration is now Grok Build](https://t3.codes/docs/cursor). [API keys and OpenRouter, yes. Local models, no](https://t3.codes/docs/faq) |
+| Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Code, Codex, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and any ACP agent](https://t3.codes/docs), with [GitHub Copilot from the ACP Registry](https://t3.codes/docs/install). [API keys and OpenRouter, yes. Local models, no](https://t3.codes/docs/faq) |
 | Made by | Toby Dokyi, one developer | [T3 Tools Inc.](https://github.com/pingdotgg/t3code/blob/main/LICENSE) |
 | Licence | Open source, Apache-2.0 | [Open source, MIT](https://github.com/pingdotgg/t3code/blob/main/LICENSE) |
 | Platforms | macOS 13 or later, Windows 11 x64, Linux (preview). An iPhone and iPad app | [macOS, Windows 10 and 11, Linux, and apps for iPhone, iPad and Android](https://t3.codes/download). [A web app](https://t3.codes/docs) |
@@ -32,7 +32,7 @@ T3 Code is a free, open-source app from T3 Tools that runs the coding agents on 
 | Where agents run | Your computer, or another one running Trek | [Wherever its server runs, on a desktop, a server or a VPS](https://t3.codes/docs/faq), including [SSH hosts](https://t3.codes/docs/remote-access) and [WSL](https://t3.codes/docs/install) |
 | Worktrees | [Local or a new worktree, per thread](/features/worktrees/). Copies in ignored `.env` and `.env.local` | [Run a thread in the project’s checkout, or in a new worktree](https://t3.codes/docs), with [scripts that run on worktree create](https://t3.codes/docs/t3-json) |
 | Review and undo | Each turn’s diff, with line comments to the agent. Undo any turn. In a git repo, its file changes are undone too | [Turn, uncommitted and branch diffs, with line comments for the agent](https://t3.codes/docs/diffs). [Edit from here rewinds the chat, and can revert files in worktree threads that no other session shares](https://t3.codes/docs/composer) |
-| Pull requests | Commit and push. Open a pull request or merge from a worktree thread. A card follows its checks | [Commit, push and open a pull request with one button](https://github.com/pingdotgg/t3code). [GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin and TanStack Source, and an agent that can watch a pull request and wake on failed checks](https://t3.codes/docs/source-control) |
+| Pull requests | Commit and push. Open a pull request or merge from a worktree thread. A card follows its checks | [Commit, push and open a pull request with one button](https://github.com/pingdotgg/t3code). [GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Grok Origin and TanStack Source, and an agent that can watch a pull request and wake on failed checks](https://t3.codes/docs/source-control) |
 | Waiting on you | [One inbox](/features/inbox/), each row saying what it needs | [A thread returns to the top of Active when it finishes, fails or needs input](https://t3.codes/docs/thread-sidebar). [Push alerts on iOS and Android](https://t3.codes/docs/mobile-notifications) |
 | Terminal, browser, editor | A terminal, an editor and a [browser agents can drive](/features/browser/) | [Terminals on the host machine](https://t3.codes/docs/terminal), [a browser agents can drive](https://t3.codes/docs/browser), and [files you can edit beside the conversation](https://t3.codes/docs/diffs) |
 
@@ -71,9 +71,9 @@ Trek is one desktop app, written in Rust on GPUI, with an iPhone and iPad app th
 
 [Its desktop app downloads its runtime to ~/.t3/runtime](https://t3.codes/docs/remote-access) on a Linux or Apple Silicon Mac host, starts or reuses a server, and forwards the ports for you. Trek reaches another computer only when Trek runs there too.
 
-### Does T3 Code still support Cursor?
+### How does T3 Code run Grok Build?
 
-Through Grok Build, which [runs locally on the Cursor SDK bundled with T3 Code](https://t3.codes/docs/providers-grok) and still reads CURSOR_API_KEY.
+T3 Code [runs Grok Build locally through its bundled SDK](https://t3.codes/docs/providers-grok). Sign in through the browser or set CURSOR_API_KEY.
 
 ### Can I move from T3 Code to Trek?
 
@@ -92,7 +92,6 @@ Yes. [T3 Code alternatives](/guides/t3-code-alternatives/) says who should stay 
 - Electron version (desktop package.json): https://github.com/pingdotgg/t3code/blob/main/apps/desktop/package.json
 - Docs: https://t3.codes/docs
 - Install: https://t3.codes/docs/install
-- Cursor: https://t3.codes/docs/cursor
 - Grok Build: https://t3.codes/docs/providers-grok
 - FAQ: https://t3.codes/docs/faq
 - Download: https://t3.codes/download
