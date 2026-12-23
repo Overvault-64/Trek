@@ -34,7 +34,8 @@ pub(super) struct QueueEdit {
 pub(super) fn first_line(text: &str, images: usize) -> String {
     let (text, _) = trek_core::orchestrate::split_consult(text);
     let (text, _) = trek_core::restate::split_restate(text);
-    let (text, files) = trek_core::media::split_attached(text, std::path::Path::exists);
+    let topic = trek_core::quotes::topic(text);
+    let (text, files) = trek_core::media::split_attached(&topic, std::path::Path::exists);
     if let Some(line) = text.lines().find(|l| !l.trim().is_empty()) {
         return line.trim().to_string();
     }

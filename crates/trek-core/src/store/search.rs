@@ -106,7 +106,7 @@ END;
 
 /// Bump when `ITEM_TRIGGERS` (or `body`) changes: the triggers are made again, and the rows
 /// it changes for indexed again.
-const ITEM_TRIGGERS_VERSION: i64 = 2;
+const ITEM_TRIGGERS_VERSION: i64 = 3;
 
 /// What's indexed of an `items` row whose data is `data` (`new.data` in a trigger): a message's
 /// text, a user's message as they wrote it (`restate::as_written`: not what Trek added for the
@@ -116,8 +116,31 @@ const ITEM_TRIGGERS_VERSION: i64 = 2;
 fn body(data: &str) -> String {
     let text = format!("json_extract({data}, '$.text')");
     let added = format!("instr({text}, char(10) || char(10) || '<trek-')");
+    // Quotes precede the message. Consume one complete envelope per step, keeping
+    // the "> " lines but skipping source/context. Use only built-in SQLite functions:
+    // an older Trek can still write through these triggers. Bound input before walking it.
+    let user = format!(
+        "substr(CASE WHEN {added} > 0 THEN substr({text}, 1, {added} - 1) ELSE {text} END, 1, {MAX_INDEXED_CHARS})"
+    );
+    let open = "'<conversation-quote>' || char(10)";
+    let close = "char(10) || '</conversation-quote>'";
+    let start = "instr(rest, char(10) || '> ')";
+    let end = format!("instr(rest, {close})");
+    // A long selection may reach the indexing limit before its closing line.
+    let more = format!(
+        "instr(rest, {open}) = 1 AND {start} > 0 AND ({end} > {start} OR ({end} = 0 AND length(rest) = {MAX_INDEXED_CHARS}))"
+    );
     format!(
-        "substr(CASE WHEN json_extract({data}, '$.kind') = 'user' AND {added} > 0 THEN substr({text}, 1, {added} - 1) ELSE {text} END, 1, {MAX_INDEXED_CHARS})"
+        "CASE WHEN json_extract({data}, '$.kind') != 'user' THEN substr({text}, 1, {MAX_INDEXED_CHARS})
+         WHEN instr({text}, {open}) != 1 THEN {user}
+         ELSE (WITH RECURSIVE quotes(rest, shown) AS (
+            VALUES ({user}, '')
+            UNION ALL
+            SELECT CASE WHEN {end} = 0 THEN '' ELSE substr(rest, {end} + length({close}) + 2) END,
+                   shown || CASE WHEN {end} = 0 THEN substr(rest, {start} + 1)
+                       ELSE substr(rest, {start} + 1, {end} - {start} - 1) END || char(10) || char(10)
+            FROM quotes WHERE {more}
+         ) SELECT rtrim(shown || rest, char(10)) FROM quotes WHERE NOT ({more})) END"
     )
 }
 
@@ -128,7 +151,9 @@ fn ensure_item_triggers(conn: &Connection) -> rusqlite::Result<()> {
         return Ok(());
     }
     conn.execute_batch(&ITEM_TRIGGERS.replace("{new_body}", &body("new.data")))?;
-    let added = format!("instr(i.data, '<trek-') > 0 AND json_extract({DATA}, '$.kind') = 'user'");
+    let added = format!(
+        "(instr(i.data, '<trek-') > 0 OR instr(i.data, '<conversation-quote>') > 0) AND json_extract({DATA}, '$.kind') = 'user'"
+    );
     conn.execute(
         &format!("DELETE FROM item_search WHERE rowid IN (SELECT pk FROM items i WHERE {added})"),
         [],
@@ -138,6 +163,14 @@ fn ensure_item_triggers(conn: &Connection) -> rusqlite::Result<()> {
             "INSERT INTO item_search (rowid, body) SELECT pk, {} FROM items i WHERE {added}",
             body(DATA)
         ),
+        [],
+    )?;
+    // Let the usual importer refresh older transcripts that indexed the wrappers.
+    conn.execute(
+        "DELETE FROM import_indexed WHERE thread_id IN (
+            SELECT d.thread_id FROM import_docs d JOIN import_search s ON d.pk = s.rowid
+            WHERE import_search MATCH '\"conversation quote\"' AND instr(s.body, '<conversation-quote>') = 1
+        )",
         [],
     )?;
     set_state(conn, "item_triggers", ITEM_TRIGGERS_VERSION)
@@ -403,22 +436,31 @@ pub struct ImportedToIndex {
 }
 
 /// Messages of a transcript worth searching: (position, the indexed start of the text).
-fn messages(items: &[Item]) -> impl Iterator<Item = (usize, &str)> {
+fn messages(items: &[Item]) -> impl Iterator<Item = (usize, std::borrow::Cow<'_, str>)> {
     items
         .iter()
         .enumerate()
         .filter_map(|(pos, item)| match item {
             Item::User { text, .. } | Item::Assistant { text } if !text.trim().is_empty() => {
                 let text = if matches!(item, Item::User { .. }) {
-                    crate::restate::as_written(text)
+                    crate::quotes::readable(crate::restate::as_written(text))
                 } else {
-                    text
+                    std::borrow::Cow::Borrowed(text.as_str())
                 };
                 let end = text
                     .char_indices()
                     .nth(MAX_INDEXED_CHARS)
                     .map_or(text.len(), |(i, _)| i);
-                Some((pos, &text[..end]))
+                Some((
+                    pos,
+                    match text {
+                        std::borrow::Cow::Borrowed(t) => std::borrow::Cow::Borrowed(&t[..end]),
+                        std::borrow::Cow::Owned(mut t) => {
+                            t.truncate(end);
+                            std::borrow::Cow::Owned(t)
+                        }
+                    },
+                ))
             }
             _ => None,
         })
@@ -938,6 +980,40 @@ mod tests {
     }
 
     #[test]
+    fn quoted_words_are_searchable_but_their_envelopes_and_context_are_not() {
+        let s = Store::in_memory().unwrap();
+        let t = thread(&s, "Search");
+        let msg = "<conversation-quote>\n> old passage\n</conversation-quote>\n\n<conversation-quote>\n>From: assistant\n>Before: irrelevant\n>After: context\n> new passage\n> next line\n</conversation-quote>\n\nQuestion";
+        let mut tr = Transcript::default();
+        tr.push(user(msg));
+        s.save_transcript(&t.id, &mut tr).unwrap();
+        for q in ["passage", "question"] {
+            let hits = s.search(q, 5).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert!(!hits[0].snippet.contains("conversation-quote"));
+            assert_eq!(
+                s.messages_found(&t.id, q, 1).unwrap(),
+                [crate::quotes::readable(msg).into_owned()]
+            );
+        }
+        for q in ["irrelevant", "conversation-quote", "assistant"] {
+            assert!(s.search(q, 5).unwrap().is_empty());
+        }
+        assert_eq!(
+            messages(&[user(msg)]).next().unwrap().1,
+            crate::quotes::readable(msg)
+        );
+        let long = format!(
+            "<conversation-quote>\n>From: assistant\n> excerpt {}\n</conversation-quote>",
+            "x".repeat(MAX_INDEXED_CHARS)
+        );
+        tr.push(user(&long));
+        s.save_transcript(&t.id, &mut tr).unwrap();
+        assert!(s.search("conversation-quote", 5).unwrap().is_empty());
+        assert_eq!(s.search("excerpt", 5).unwrap().len(), 1);
+    }
+
+    #[test]
     fn messages_are_found_as_written_not_by_what_trek_added() {
         let s = Store::in_memory().unwrap();
         let t = thread(&s, "Chat");
@@ -984,7 +1060,7 @@ mod tests {
         // Imported transcripts are read the same way.
         assert_eq!(
             messages(&[user(&asked)]).next().map(|(_, t)| t),
-            Some("Speed up the tarmac loader")
+            Some("Speed up the tarmac loader".into())
         );
     }
 

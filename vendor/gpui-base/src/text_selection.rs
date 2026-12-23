@@ -2373,6 +2373,38 @@ impl TextSelection {
         Some((first?, bottom))
     }
 
+    /// The selected bytes of each plain run, with its layout in window coordinates.
+    /// Rich documents report their own source ranges through TextViewState.
+    pub fn selected_plain_ranges(
+        window: &Window,
+        cx: &mut App,
+    ) -> Vec<(Bounds<Pixels>, Range<usize>)> {
+        let mut ranges = Vec::new();
+        let Some(state) = live_text_selection_state(window, cx) else {
+            return ranges;
+        };
+        for registration in state.read(cx).participants.values() {
+            let Some(participant) = registration.participant.upgrade() else {
+                continue;
+            };
+            let participant = participant.read(cx);
+            if participant.copy.is_some() {
+                continue;
+            }
+            let Some(points) = participant.snapshot.and_then(|s| s.window_points()) else {
+                continue;
+            };
+            for run in &participant.runs {
+                if let Some(range) = selection_range_for_run(run, points.anchor, points.cursor)
+                    && !run.text[range.clone()].trim().is_empty()
+                {
+                    ranges.push((run.bounds(), range));
+                }
+            }
+        }
+        ranges
+    }
+
     /// Move the active end of a desktop selection by a grapheme or a visual
     /// line. Only a caller that owns the clicked text should handle these keys.
     pub fn extend_by_key(key: &str, window: &Window, cx: &mut App) -> bool {

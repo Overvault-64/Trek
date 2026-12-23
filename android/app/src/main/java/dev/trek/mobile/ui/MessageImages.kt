@@ -81,10 +81,19 @@ val LocalMessagePictures = staticCompositionLocalOf<MessagePictures?> { null }
 @Composable
 fun UserMessage(item: Item) {
     // As written: what Trek added for the agent (a consult, a restatement) is a line under it.
-    val (said, files) = remember(item.text) { MessageFiles.split(MessageText.of(item.text.orEmpty()).said) }
+    val parts = remember(item.text) { MessageText.of(item.text.orEmpty()) }
+    val (said, files) = remember(parts.said) { MessageFiles.split(parts.said) }
     val images = item.images ?: 0
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (said.isNotEmpty() || images > 0 || files.isEmpty()) UserBubble(said, images, item.id)
+        parts.quotes.forEach { quote ->
+            Text(
+                "“$quote”", color = Trek.colors.text, style = TrekType.inter(14f, FontWeight.Medium),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 48.dp).border(0.5.dp, Trek.colors.border, RoundedCornerShape(Trek.corner(10f)))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+        if (said.isNotEmpty() || images > 0 || (files.isEmpty() && parts.quotes.isEmpty())) UserBubble(said, images, item.id)
         if (files.isNotEmpty()) MessageFileChips(files)
     }
 }

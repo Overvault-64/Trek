@@ -11229,8 +11229,9 @@ impl Workspace {
         };
         let request = items.iter().find_map(|i| match i {
             Item::User { text, .. } if !text.trim().is_empty() => Some(
-                trek_core::bots::muse_control::said_by_muse(text)
-                    .unwrap_or_else(|| trek_core::restate::as_written(text).to_string()),
+                trek_core::bots::muse_control::said_by_muse(text).unwrap_or_else(|| {
+                    trek_core::quotes::topic(trek_core::restate::as_written(text)).into_owned()
+                }),
             ),
             _ => None,
         })?;
