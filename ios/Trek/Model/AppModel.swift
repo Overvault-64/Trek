@@ -599,6 +599,8 @@ final class AppModel {
         // Their text is kept on disk (a machine paired again finds it); photos and files aren't.
         for (id, c) in composers where link.owns(id) { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = composers.filter { !link.owns($0.key) }
+        botChatFeeds = botChatFeeds.filter { !link.owns($0.key) }
+        botsFeeds[link.id] = nil
         sending = sending.filter { !link.owns($0.key) }
         offDisk = offDisk.filter { !link.owns($0) }
         sideChats = sideChats.filter { !link.owns($0.key) }
@@ -669,6 +671,8 @@ final class AppModel {
         views = [:]
         for c in composers.values { c.onDraft = nil; for f in c.files { f.discard() } }
         composers = [:]
+        botChatFeeds = [:]
+        botsFeeds = [:]
         sending = [:]
         offDisk = []
         sideChats = [:]

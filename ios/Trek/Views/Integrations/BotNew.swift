@@ -280,7 +280,9 @@ struct NewBotView: View {
             switch result {
             case .success(let after):
                 model.show("Made \(hire.name)")
-                made(after, after.bots.first { !before.contains($0.id) }?.id)
+                // Other clients can add bots during this request too.
+                let added = after.bots.filter { !before.contains($0.id) }
+                made(after, added.count == 1 ? added.first?.id : nil)
             case .failure(let no):
                 // Nothing was made: what was written stays.
                 error = no.message

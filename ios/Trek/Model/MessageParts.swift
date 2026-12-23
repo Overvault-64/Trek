@@ -95,11 +95,15 @@ nonisolated struct MessageParts: Equatable {
     static func parse(_ text: String) -> MessageParts {
         var parts = MessageParts(said: text)
         var rest = Substring(text)
-        // As the computer's Bots page reads it: after "You are …", what follows the first "Now: ".
-        if text.hasPrefix(botOpen), let now = text.range(of: botNow),
-           let marker = text[..<now.lowerBound].range(of: ", a bot the user set up in Trek.") {
-            parts.bot = String(text[..<marker.lowerBound].dropFirst(botOpen.count))
-            rest = text[now.upperBound...]
+        // The Mac ends its instructions with the memory reminder (bots/memory.rs).
+        // Both the instructions and the user's own words can contain another “Now:”.
+        if text.hasPrefix(botOpen), let marker = text.prefix(while: { !$0.isNewline }).range(of: ", a bot the user set up in Trek.") {
+            let body = text[marker.upperBound...]
+            let reminder = "Trek keeps it on this computer and gives it to you next time."
+            if let now = body.range(of: reminder + botNow) ?? body.range(of: botNow) {
+                parts.bot = String(text[..<marker.lowerBound].dropFirst(botOpen.count))
+                rest = text[now.upperBound...]
+            }
         }
         // In the order the Mac takes them off: the consult, then the restate, then the side bar's.
         if let (before, consult) = splitConsult(rest) {

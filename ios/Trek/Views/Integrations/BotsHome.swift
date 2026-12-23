@@ -73,6 +73,7 @@ struct BotsHome: View {
             } else if order.sorted.count == 1, list.muse == nil, let only = order.sorted.first {
                 // One bot: its chat is the screen, and "New bot" is in its bar and its page.
                 BotChatScreen(link: link, feed: feed, botId: only.id, add: { adding = .new })
+                    .id(only.id)
             } else {
                 many(list, order)
             }

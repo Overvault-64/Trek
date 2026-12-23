@@ -11,6 +11,8 @@ struct ThreadSettingsBar: View {
     var consult: Binding<ConsultRequest?>? = nil
     /// Bumped to open the consult sheet (the line over the composer was tapped).
     var consultRequest = 0
+    /// In a bot chat only the limit bar and a pending consult can request these sheets.
+    var showsChips = true
     @State private var consulting = false
     @Environment(AppModel.self) private var model
     @State private var confirmingFull = false
@@ -31,22 +33,10 @@ struct ThreadSettingsBar: View {
     }
 
     var body: some View {
-        // All three in the width, never cut off at the screen's edge: the words go from the
-        // plan chip, then the access chip, before the row has to scroll.
-        GlassEffectContainer(spacing: GlassLook.gap) {
-            ViewThatFits(in: .horizontal) {
-                row(words: 4)
-                row(words: 3)
-                row(words: 2)
-                row(words: 1)
-                row(words: 0)
-                ScrollView(.horizontal, showsIndicators: false) { row(words: 0) }
-                    .scrollClipDisabled()
-            }
+        Group {
+            if showsChips { chips }
+            else { Color.clear.frame(width: 0, height: 0) }
         }
-        .animation(.glass(motion), value: plan)
-        .animation(.glass(motion), value: access)
-        .animation(.glass(motion), value: consult?.wrappedValue != nil)
         .onAppear { if Launch.sheet == "model" { picking = true } }
         .onChange(of: pickRequest) { picking = true }
         .onChange(of: consultRequest) { consulting = true }
@@ -88,6 +78,25 @@ struct ThreadSettingsBar: View {
                 .grows(from: .model, in: growing)
         }
 
+    }
+
+    private var chips: some View {
+        // All three in the width, never cut off at the screen's edge: the words go from the
+        // plan chip, then the access chip, before the row has to scroll.
+        GlassEffectContainer(spacing: GlassLook.gap) {
+            ViewThatFits(in: .horizontal) {
+                row(words: 4)
+                row(words: 3)
+                row(words: 2)
+                row(words: 1)
+                row(words: 0)
+                ScrollView(.horizontal, showsIndicators: false) { row(words: 0) }
+                    .scrollClipDisabled()
+            }
+        }
+        .animation(.glass(motion), value: plan)
+        .animation(.glass(motion), value: access)
+        .animation(.glass(motion), value: consult?.wrappedValue != nil)
     }
 
     /// The chips; `words`: 4 all labelled, 3 the plan chip an icon, 2 the access chip's label

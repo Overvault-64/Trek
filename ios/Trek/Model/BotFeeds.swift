@@ -39,7 +39,7 @@ nonisolated struct BotTranscript: Hashable {
     var pending: [BotPending] = []
     /// The messages and unsent entries that own copies were let go for, so the same words sent
     /// twice wait for two of them.
-    private var claimed: Set<String> = []
+    fileprivate var claimed: Set<String> = []
 
     init(conversation: String? = nil, conversations: [BotConversation] = []) {
         (self.conversation, self.conversations) = (conversation, conversations)
@@ -190,6 +190,7 @@ final class BotChatFeed {
     // fetch the messages afresh on return. A late refusal belongs to the original chat.
     private struct Outbox {
         var pending: [BotPending] = []
+        var claimed: Set<String> = []
         var stuck: [BotUnsent] = []
         var taken: Set<String> = []
     }
@@ -208,6 +209,7 @@ final class BotChatFeed {
     @ObservationIgnored private var inFront = false
     /// The newest message the computer was told is seen.
     @ObservationIgnored private var seenUpTo: String?
+    @ObservationIgnored private var marking: String?
 
     init(link: HostLink, botId: String) {
         self.link = link
@@ -289,11 +291,13 @@ final class BotChatFeed {
     private func switchTo(_ conversation: String?) {
         opened += 1
         if let current = chat.conversation, !chat.pending.isEmpty || !stuck.isEmpty || !taken.isEmpty {
-            away[current] = Outbox(pending: chat.pending, stuck: stuck, taken: taken)
+            away[current] = Outbox(pending: chat.pending, claimed: chat.claimed, stuck: stuck, taken: taken)
         }
         let local = conversation.flatMap { away.removeValue(forKey: $0) } ?? Outbox()
         chat = BotTranscript(conversation: conversation, conversations: chat.conversations)
-        (chat.pending, stuck, taken) = (local.pending, local.stuck, local.taken)
+        (chat.pending, chat.claimed) = (local.pending, local.claimed)
+        (stuck, taken) = (local.stuck, local.taken)
+        marking = nil
         (loaded, failure, fetchingEarlier, seenUpTo) = (false, nil, false, nil)
     }
 
@@ -313,10 +317,14 @@ final class BotChatFeed {
             case .failure(let no):
                 let failed = BotUnsent(id: "here-\(UUID().uuidString)", text: text, why: no.message, at: at)
                 if let conversation, conversation != chat.conversation {
-                    away[conversation]?.pending.removeAll { $0.id == copy }
-                    away[conversation, default: Outbox()].stuck.append(failed)
+                    guard var box = away[conversation], let i = box.pending.firstIndex(where: { $0.id == copy }) else { return }
+                    box.pending.remove(at: i)
+                    box.stuck.append(failed)
+                    away[conversation] = box
                     return
                 }
+                // A poll may already have matched this send, even if its reply timed out.
+                guard chat.pending.contains(where: { $0.id == copy }) else { return }
                 chat.drop(copy)
                 stuck.append(failed)
                 refused(no.message)
@@ -352,8 +360,13 @@ final class BotChatFeed {
     private func seen(_ model: AppModel) {
         guard inFront, loaded else { return }
         let newest = chat.messages.last?.id
-        guard newest != seenUpTo || !taken.isEmpty else { return }
-        seenUpTo = newest
-        model.botSeen(botId, conversation: chat.conversation, taken: taken.sorted(), on: link)
+        guard (newest != seenUpTo && newest != marking) || !taken.isEmpty else { return }
+        let asked = opened
+        marking = newest
+        model.botSeen(botId, conversation: chat.conversation, taken: taken.sorted(), on: link) { [weak self] accepted in
+            guard let self, asked == opened, marking == newest else { return }
+            marking = nil
+            if accepted { seenUpTo = newest }
+        }
     }
 }

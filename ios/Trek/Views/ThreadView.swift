@@ -1470,6 +1470,12 @@ private struct ComposerArea: View {
                              felt = Felt(feedback: .impact(weight: .medium))
                              model.interrupt(threadID)
                          })
+                    .background {
+                        if asks != nil, let thread {
+                            ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
+                                              consult: $c.consult, consultRequest: composer.consultRequest, showsChips: false)
+                        }
+                    }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { restHeight = $0 }
             // Over the requests: one coming up comes from behind the composer, not across it.

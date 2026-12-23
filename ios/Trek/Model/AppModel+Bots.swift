@@ -50,9 +50,12 @@ extension AppModel {
 
     /// Its chat is open and in front. `taken`: the unsent entries dealt with here, which the
     /// computer keeps until a phone names them.
-    func botSeen(_ botId: String, conversation: String? = nil, taken: [String] = [], on link: HostLink) {
-        guard link.botChats else { return }
-        request(.botSeen(botId: botId, conversation: conversation, taken: taken), on: link)
+    func botSeen(_ botId: String, conversation: String? = nil, taken: [String] = [], on link: HostLink,
+                 done: @escaping (Bool) -> Void = { _ in }) {
+        guard link.botChats else { return done(false) }
+        request(.botSeen(botId: botId, conversation: conversation, taken: taken), on: link) { reply in
+            if case .ack = reply { done(true) } else { done(false) }
+        }
     }
 
     func botPage(_ botId: String, on link: HostLink, done: @escaping (Result<BotPage, BotRefusal>) -> Void) {
@@ -78,8 +81,10 @@ extension AppModel {
     /// The bot whose chat thread `tid` is, once its computer's bots are known: a thread opened
     /// from an alert or from the list of threads is that bot's chat too.
     func botOwning(_ tid: String) -> (link: HostLink, feed: BotsFeed, botId: String)? {
-        guard let link = link(for: tid), link.botChats, let feed = botsFeeds[link.id], feed.link === link,
-              let bot = feed.list?.owner(ofThread: link.bare(tid)) else { return nil }
+        guard let link = link(for: tid), link.botChats else { return nil }
+        // Reading the observable list here also tracks its first arrival.
+        let feed = botsFeed(on: link)
+        guard let bot = feed.list?.owner(ofThread: link.bare(tid)) else { return nil }
         return (link, feed, bot.id)
     }
 
@@ -107,7 +112,7 @@ extension AppModel {
         return composer(conversation.map { "\(key) chat \($0)" } ?? key)
     }
 
-    private static func botKey(_ botId: String, on link: HostLink) -> String { "bot \(link.id) \(botId)" }
+    private static func botKey(_ botId: String, on link: HostLink) -> String { link.qualified("bot \(botId)") }
 
     /// What a computer from before `bot_chats` is told instead of being asked.
     private func withoutBotChats(_ link: HostLink) -> BotRefusal? {

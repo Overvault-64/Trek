@@ -225,8 +225,11 @@ struct BotChatsTests {
         let sent = DemoBotChats.firstMessage("Fern", role: "Research", standing: "Watch prices.", ask: "What changed?\n\nNow: and since when?")
         let parts = MessageParts.of(sent)
         #expect(parts.bot == "Fern")
-        // From the first "Now: " on, as the computer's own page reads it.
         #expect(parts.said == "What changed?\n\nNow: and since when?")
+        let instructions = "Some rules.\n\nNow: do not display this.\n\nTrek keeps it on this computer and gives it to you next time."
+        let ask = "What changed?\n\nNow: and since when?"
+        let withMemory = DemoBotChats.firstMessage("Fern", role: "Research", standing: instructions, ask: ask)
+        #expect(MessageParts.of(withMemory).said == ask)
         // Any other message is as it was written.
         #expect(MessageParts.of("You are right.\n\nGo on.").bot == nil)
         let prompt = "You are reviewing a draft.\n\nNow: tell me what changed."
@@ -448,6 +451,10 @@ struct BotChatsTests {
         #expect(BotTalkRows.day(ago(3 * 24 * 60), now: tuesday, calendar: utc) == "Saturday")
         #expect(BotTalkRows.day(ago(40 * 24 * 60), now: tuesday, calendar: utc).contains("November"))
         #expect(Set(rows.map(\.id)).count == rows.count)
+        // An older failed message can bring yesterday and today back after the newest message.
+        let older = BotUnsent(id: "here-2", text: "Early", why: "Paused", at: ago(24 * 60 + 30))
+        let repeated = BotTalkRows.of(chat, undelivered: [older], as: "Research", now: tuesday, calendar: utc)
+        #expect(Set(repeated.map(\.id)).count == repeated.count)
     }
 
     @Test func theFirstLeadTheMacListsStandsAtTheTop() {
@@ -613,6 +620,57 @@ struct BotChatsTests {
         try answer(link, backend, first)
         #expect(feed.undelivered.map(\.text) == ["For the first chat"] && feed.chat.pending.isEmpty)
         #expect(model.botComposer("b7", on: link, conversation: "first").draft == "One more thing")
+    }
+
+    @Test func aRepeatedMessageIsMatchedOnlyOnceAcrossChats() throws {
+        let (model, link, backend) = paired()
+        let feed = BotChatFeed(link: link, botId: "b7")
+        feed.ask(model)
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"first","messages":[]}"#)
+        feed.send("Hi", name: "Research", model)
+        let sent = try #require(backend.sent.last?.id)
+        feed.send("Hi", name: "Research", model)
+        let once = #"{"type":"bot_chat","bot_id":"b7","conversation":"first","messages":[{"id":"1-0","from":"you","text":"Hi","at":1}]}"#
+        feed.ask(model)
+        try answer(link, backend, once)
+        #expect(feed.chat.pending.count == 1)
+        feed.open("second", model)
+        try answer(link, backend, #"{"type":"bot_chat","bot_id":"b7","conversation":"second","messages":[]}"#)
+        // The chat already showed the first send before the reply failed.
+        link.reply(sent, try decode(#"{"type":"error","re":"x","code":"conflict","message":"Paused"}"#))
+        feed.open("first", model)
+        try answer(link, backend, once)
+        #expect(feed.chat.pending.count == 1 && feed.undelivered.isEmpty)
+    }
+
+    @Test func aChatIsMarkedSeenAgainAfterARefusal() throws {
+        let (model, link, backend) = paired()
+        let feed = BotChatFeed(link: link, botId: "b7")
+        let page = #"{"type":"bot_chat","bot_id":"b7","conversation":"first","messages":[{"id":"1-0","from":"bot","text":"Hi","at":1}]}"#
+        feed.front(true, model)
+        feed.ask(model)
+        try answer(link, backend, page)
+        #expect(backend.kinds.last == "bot_seen")
+        try answer(link, backend, #"{"type":"error","re":"x","code":"conflict","message":"Try again"}"#)
+        feed.ask(model)
+        try answer(link, backend, page)
+        #expect(backend.kinds.last == "bot_seen")
+        try answer(link, backend, #"{"type":"ack","re":"x"}"#)
+        feed.ask(model)
+        try answer(link, backend, page)
+        #expect(backend.kinds.last == "bot_chat")
+    }
+
+    @Test func forgettingAComputerForgetsItsBotDrafts() {
+        let (model, link, _) = paired()
+        let draft = model.botComposer("b7", on: link, conversation: "first")
+        draft.draft = "For this computer"
+        let feed = model.botChatFeed("b7", on: link)
+        model.detach(link)
+        model.drafts.forget(host: link.id)
+        draft.draft = "Late edit"
+        #expect(model.botComposer("b7", on: link, conversation: "first").draft.isEmpty)
+        #expect(model.botChatFeed("b7", on: link) !== feed)
     }
 
     /// The Mac's key for a chat is good until Trek quits there.

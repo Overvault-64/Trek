@@ -38,6 +38,9 @@ struct BotChatScreen: View {
         content
             // The list isn't on screen under a chat: the chat keeps it asked for.
             .task { await feed.run(model) }
+            .onChange(of: bot?.threadId) { _, thread in
+                if thread != nil { started = nil }
+            }
             .onAppear {
                 model.botFoots.insert("chat")
                 if Launch.botShows == "page", !Self.shown {
@@ -60,7 +63,7 @@ struct BotChatScreen: View {
                 BotTalk(seat: seat, bot: bot, platform: feed.list?.platform(bot.platform),
                         feed: model.botChatFeed(botId, on: link))
                     .id(botId)
-            } else if let thread = started ?? bot.threadId.map({ link.qualified($0) }) {
+            } else if let thread = bot.threadId.map({ link.qualified($0) }) ?? started {
                 ThreadView(threadID: thread, bot: seat)
             } else {
                 BotFirstWords(seat: seat, bot: bot, composer: model.botComposer(botId, on: link)) { started = $0 }
@@ -284,7 +287,7 @@ struct BotFirstWords: View {
     /// The thread the words started.
     var started: (String) -> Void
     @Environment(AppModel.self) private var model
-    @State private var sending = false
+    private var sending: Bool { composer.uploading }
     @State private var why: String?
 
     var body: some View {
@@ -326,12 +329,18 @@ struct BotFirstWords: View {
     private func send() {
         let text = composer.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
-        (sending, why) = (true, nil)
+        (composer.uploading, why) = (true, nil)
         model.sendToBot(bot.id, name: bot.name, text: text, on: seat.link) { result in
-            sending = false
+            composer.uploading = false
             switch result {
             case .success(let thread):
-                composer.cleared(after: text)
+                if composer.draft.trimmingCharacters(in: .whitespacesAndNewlines) == text {
+                    composer.cleared(after: text)
+                } else if let thread, !composer.draft.isEmpty {
+                    // The first reply can arrive after the chat was reopened and edited.
+                    model.composer(thread).restore(text: composer.draft, photos: [])
+                    composer.put("")
+                }
                 seat.feed.ask(model, after: true)
                 if let thread { started(thread) }
             case .failure(let no):

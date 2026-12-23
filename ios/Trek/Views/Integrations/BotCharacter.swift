@@ -158,7 +158,7 @@ struct BotFigure: View {
         let eyes = drawn.key.pose == .open && blinks ? clock.eyes[seed].flatMap { store.pictures[key($0)] } : nil
         return BotPortrait(picture: drawn.picture.image, eyes: eyes,
                            breath: lively && live ? BotBreath.of(drawn.key.pose) : nil,
-                           waves: waves && drawn.key.pose == .needsYou,
+                           waves: live && waves && drawn.key.pose == .needsYou,
                            turned: seed & 1 == 1)
             .frame(width: size, height: size)
     }

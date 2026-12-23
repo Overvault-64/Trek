@@ -8,7 +8,7 @@ import SwiftUI
 
 nonisolated enum BotTalkRow: Hashable, Identifiable {
     /// "Today", "Yesterday", a day.
-    case day(String, at: Int64)
+    case day(String, before: String)
     /// `stamp`: what's under it (who sent it as the bot, and when).
     case message(BotMessage, stamp: String?)
     /// The user's own copy of words on their way.
@@ -18,7 +18,7 @@ nonisolated enum BotTalkRow: Hashable, Identifiable {
 
     var id: String {
         switch self {
-        case .day(_, let at): "day \(at)"
+        case .day(_, let next): "day \(next)"
         case .message(let message, _): "message \(message.id)"
         case .pending(let copy): "pending \(copy.id)"
         case .undelivered(let entry): "undelivered \(entry.id)"
@@ -35,22 +35,23 @@ enum BotTalkRows {
         func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
         var rows: [BotTalkRow] = []
         var last: Date?
-        func enter(_ at: Int64) {
+        func enter(_ at: Int64, before row: BotTalkRow) {
             let start = calendar.startOfDay(for: date(at))
             guard start != last else { return }
             last = start
-            rows.append(.day(day(at, now: now, calendar: calendar), at: Int64(start.timeIntervalSince1970 * 1000)))
+            rows.append(.day(day(at, now: now, calendar: calendar), before: row.id))
         }
         for (i, message) in chat.messages.enumerated() {
-            enter(message.at)
             let ends = i == chat.messages.count - 1 || !calendar.isDate(date(message.at), inSameDayAs: date(chat.messages[i + 1].at))
             let stamp: String? = message.from == .you ? "You, as \(bot) · \(When.hour(message.at))" : ends ? When.hour(message.at) : nil
-            rows.append(.message(message, stamp: stamp))
+            let row = BotTalkRow.message(message, stamp: stamp)
+            enter(message.at, before: row)
+            rows.append(row)
         }
         let waiting = chat.pending.map { (at: $0.at, row: BotTalkRow.pending($0)) }
             + undelivered.map { (at: $0.at, row: BotTalkRow.undelivered($0)) }
         for entry in waiting.sorted(by: { $0.at < $1.at }) {
-            enter(entry.at)
+            enter(entry.at, before: entry.row)
             rows.append(entry.row)
         }
         return rows
