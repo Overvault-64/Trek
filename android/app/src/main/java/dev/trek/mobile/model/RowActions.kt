@@ -182,9 +182,10 @@ data class MessageText(
     val ask: Boolean = false,
     /** The context it carried from the editor, as chips' labels ("main.rs", "Terminal"). */
     val context: List<String> = emptyList(),
+    val bot: String? = null,
 ) {
     /** Anything to say under the bubble. */
-    val hasNotes: Boolean get() = consult != null || restate || ask || context.isNotEmpty()
+    val hasNotes: Boolean get() = bot != null || consult != null || restate || ask || context.isNotEmpty()
 
     /** One model asked for advice: `codex/gpt-5.6-sol/high`. */
     data class Consultant(val agent: String, val model: String, val effort: String) {
@@ -228,8 +229,20 @@ data class MessageText(
 
         fun of(text: String): MessageText {
             // Nothing Trek adds: the whole message is what was said (the common case).
-            if (!text.contains("\n\n<trek-")) return MessageText(text)
+            if (!text.contains("\n\n<trek-") && !text.startsWith("You are ")) return MessageText(text)
             var rest = text
+            var bot: String? = null
+            val marker = ", a bot the user set up in Trek."
+            if (text.startsWith("You are ") && marker in text.substringBefore('\n')) {
+                val body = text.substringAfter(marker)
+                val split = "\n\nNow: "
+                val reminder = "Trek keeps it on this computer and gives it to you next time." + split
+                if (split in body) {
+                    bot = text.removePrefix("You are ").substringBefore(marker)
+                    rest = body.substringAfter(if (reminder in body) reminder else split)
+                }
+            }
+            if (bot == null && !text.contains("\n\n<trek-")) return MessageText(text)
             var consult: Consult? = null
             var restate = false
             var ask = false
@@ -243,7 +256,7 @@ data class MessageText(
                 context = contextLabels(rest.substring(at + "\n\n<trek-context>\n".length))
                 rest = rest.substring(0, at)
             }
-            return MessageText(rest.trimEnd(), consult, restate, ask, context)
+            return MessageText(rest.trimEnd(), consult, restate, ask, context, bot)
         }
 
         /** The text before a trailing `\n\n<open>…<close>` block, or null when it has none. */

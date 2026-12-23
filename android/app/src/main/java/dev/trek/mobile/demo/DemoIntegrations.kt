@@ -1,7 +1,7 @@
 package dev.trek.mobile.demo
 
 import dev.trek.mobile.net.RequestFailed
-import dev.trek.mobile.proto.AddBots
+import dev.trek.mobile.proto.*
 import dev.trek.mobile.proto.BotAccount
 import dev.trek.mobile.proto.BotAction
 import dev.trek.mobile.proto.BotAgent
@@ -40,14 +40,90 @@ class DemoIntegrations(private val now: Long) {
     private var allowAsks = 0
     val connections = DemoConnections()
 
+    private val minute = 60_000L
     private val bots = mutableListOf(
-        BotRow("bot-routine", "Morning brief", "grok-bot", state = BotState.connected, words = "Finished", on = true,
-            answer = "Three things today. **This is plain text**, including <script> and https://example.com."),
-        BotRow("bot-lead", "Lead", "trek", "Plans the week", BotState.connected, "Next run: weekdays 08:30", on = true, can_pause = true),
-        BotRow("bot-tg", "Trek on Telegram", "telegram", "@trek_home_bot", BotState.needs_you, "A message waits for you", on = true, can_pause = true),
-        BotRow("bot-manus", "Research", "manus", state = BotState.needs_key, words = "Needs its key again", on = true, can_pause = true),
-        BotRow("bot-scout", "Scout", "trek", "Watches the issue tracker", BotState.paused, "Paused", on = false, can_pause = true),
+        BotRow("bot-lead", "Lead", "trek", "Plans the week", BotState.connected, "Next run: weekdays 08:30", true, true,
+            last = BotLast("Three ran this morning. Hazel has a question for you, and Dawn’s brief is ready.", now - 70 * minute),
+            look = BotLook("bear", true), lead = true, schedule = "Weekdays at 08:30"),
+        BotRow("bot-moss", "Moss", "trek", "Tidies the Downloads folder", BotState.paused, "Paused", false, true,
+            last = BotLast("Cleared 14 old downloads", now - 5760 * minute), look = BotLook("bunny", true, "resting")),
+        BotRow("bot-routine", "Dawn", "grok-bot", "Morning brief", BotState.connected, "Finished", true, true,
+            answer = "Three things today. **This is plain text**, including <script> and https://example.com.",
+            last = BotLast("Three things today. The printer’s invoice is due on Friday.", now - 71 * minute),
+            unread = 1, look = BotLook("axolotl", true)),
+        BotRow("bot-tg", "Trek on Telegram", "telegram", "@trek_home_bot", BotState.working, "Working", true, true,
+            last = BotLast("Is the invoice out yet?", now - minute, name = "Ana"), unread = 1,
+            look = BotLook("yeti", true, "thinking"), since = now - minute),
+        BotRow("bot-manus", "Market notes", "manus", state = BotState.needs_key, words = "Needs its key again", on = true, can_pause = true),
+        BotRow("bot-hazel", "Hazel", "trek", "Watches the issue tracker", BotState.needs_you, "Needs you", true, true,
+            last = BotLast("May I close the two reports that say the same thing?", now - 5 * minute), unread = 1,
+            thread_id = "t-hazel", look = BotLook("fox", true, "alert"), schedule = "Every day at 09:30"),
+        BotRow("bot-fern", "Fern", "trek", "Research", BotState.working, "Working", true, true,
+            last = BotLast("I’ll read all three and line them up by seats, storage and price.", now - 4 * minute),
+            thread_id = "t-fern", look = BotLook("frog", true, "working"), doing = "Reading the third page", since = now - 4 * minute),
+        BotRow("bot-numbers", "The shop’s weekly numbers, with last year’s beside them", "api", "numbers.example",
+            BotState.error, "Stopped: the address didn’t answer", true, true,
+            last = BotLast("Week 50 is in: 412 orders, 6% over last year.", now - 11520 * minute), look = BotLook("dragon", true, "sad")),
     )
+
+    private val variant = DemoSwitches.bots
+    init {
+        when (variant) {
+            "empty" -> bots.clear()
+            "only" -> bots.removeAll { it.id != "bot-fern" }
+            "many" -> {
+                val names = "Ivy Reed Sage Wren Olive Jasper Pearl Cedar Flint Maple Lark Heath Juniper Birch Clover Robin".split(" ")
+                val animals = "kitten bunny axolotl yeti frog bear dragon fox".split(" ")
+                val jobs = listOf("Sorts the receipts", "Reads the release notes", "Keeps the reading list", "Checks the calendar")
+                val said = listOf("Nothing new since Monday.", "Filed 9 receipts under December.", "Two meetings moved to Thursday.",
+                    "The notes for version 3.2 are ready to read.")
+                names.forEachIndexed { i, name ->
+                    val paused = i % 5 == 4
+                    bots += BotRow("bot-more-$i", name, "trek", jobs[i % jobs.size],
+                        if (paused) BotState.paused else BotState.connected, if (paused) "Paused" else "Finished", !paused, true,
+                        last = BotLast(said[i % said.size], now - (i + 2) * 420 * minute),
+                        look = BotLook(animals[i % animals.size], i % 3 == 0, if (paused) "resting" else "idle"))
+                }
+            }
+        }
+    }
+
+    private val chat = mutableMapOf("bot-tg" to mutableListOf(
+        BotMessage("1", "person", "Can we move the fitting to Thursday?", now - 1500 * minute, "Ana"),
+        BotMessage("2", "bot", "Thursday is free from ten. I’ve held ten o’clock for you.", now - 1499 * minute, files = listOf("thursday.ics")),
+        BotMessage("3", "you", "I’ll bring the fabric samples.", now - 1480 * minute),
+        BotMessage("4", "person", "Is the invoice out yet?", now - minute, "Ana"),
+    ))
+    fun started(bot: String, thread: String) = set(bot) { it.copy(thread_id = thread) }
+
+    fun send(m: BotSend): ServerMessage {
+        if (m.bot == "bot-tg" && m.conversation != "ana") throw RequestFailed("Choose a chat first.", "not_found")
+        val at = System.currentTimeMillis()
+        chat.getOrPut(m.bot) { mutableListOf() }.add(BotMessage("sent-$at", "you", m.text, at))
+        set(m.bot) { it.copy(last = BotLast(m.text, at, mine = true), state = BotState.connected, words = "Connected") }
+        return ServerMessage.Ack(null, null, null, kotlinx.serialization.json.JsonObject(emptyMap()))
+    }
+
+    private fun details(id: String): BotDetails {
+        val b = bots.first { it.id == id }
+        val fern = id == "bot-fern"
+        if (b.platform != "trek") {
+            val last = b.last?.at ?: now - 180 * minute
+            return BotDetails(id, did = listOf(BotDid(last, "A message came in"),
+                BotDid(last - 1020 * minute, "Answered in a chat"),
+                BotDid(last - 12960 * minute, "It took too long to answer", failed = true)))
+        }
+        return BotDetails(id, "Look up the sources and say where you found them.",
+            threads = if (fern) listOf(
+                BotThread("t-fern", "Compare three plans", now - 4 * minute),
+                BotThread("t-reading", "Weekly reading list", now - 1440 * minute, "8 links, 2 worth your time"),
+                BotThread("t-draft", "Summed up the standards draft", now - 5760 * minute, "12 pages into one"),
+                BotThread("t-release", "Release notes", now - 8800 * minute, "Read the notes"),
+            ) else listOfNotNull(b.thread_id?.let { BotThread(it, b.detail ?: b.name, b.last?.at ?: now, b.words) }),
+            schedule = if (fern) "Mondays at 09:00" else b.schedule, next_run = if (fern) now + 7200 * minute else null,
+            may = BotMay("before every edit and command", listOf("Browser", "Drive")),
+            memory = listOf(BotMemory("Keep the list short.", now, true), BotMemory("Include links.", now), BotMemory("Check the date.", now)))
+    }
 
     private var muse = MuseRow(
         id = "bot-muse", name = "Muse", state = MuseState.connected, words = "Connected", may = "Ask me first",
@@ -69,20 +145,33 @@ class DemoIntegrations(private val now: Long) {
     )
 
     private val roles = listOf(
-        BotRole("lead", "Lead", "Plans the work and hands it out", "Lead", 1, "Keep a plan for the week and say each morning what's next."),
-        BotRole("writer", "Writer", "Drafts posts, notes and replies", "Writer", 2, "Draft in my voice: short sentences, no jargon."),
-        BotRole("study", "Study partner", "Quizzes you and keeps your notes", "Study partner", 3),
+        BotRole("lead", "Lead", "Plans the work and hands it out", "Alder", 6, "Keep a plan for the week and say each morning what's next."),
+        BotRole("writer", "Writer", "Drafts posts, notes and replies", "Linden", 2, "Draft in my voice: short sentences, no jargon."),
+        BotRole("study", "Study partner", "Quizzes you and keeps your notes", "Laurel", 3),
         BotRole("own", "Your own", "Start from nothing", "", 4),
     )
 
     fun botsList() = BotsList(
         bots.toList(), platforms, roles, listOf(BotAgent("claude", "Claude Code"), BotAgent("codex", "Codex")),
-        museJson = wireJson.encodeToJsonElement(muse),
+        museJson = if (variant in setOf("only", "empty")) null else wireJson.encodeToJsonElement(muse),
     )
 
     /** The answer to a message about bots, or null for any other. */
     fun answer(m: ClientMessage): ServerMessage? = when (m) {
         is GetBots -> reply("bots", botsList())
+        is ReadBotPage -> reply("bot_page", details(m.bot))
+        is ReadBotChat -> {
+            val b = bots.first { it.id == m.bot }
+            val conversations = if (b.id == "bot-tg") listOf(BotConversation("ana", "Ana", now)) else emptyList()
+            reply("bot_chat", BotChat(b.id, conversations.firstOrNull()?.id,
+                chat[b.id]?.toList() ?: listOfNotNull(b.last?.let { BotMessage("1", "bot", it.text, it.at) }),
+                working = b.state == BotState.working, conversations = conversations,
+                cant_send = if (!b.on) "This bot is paused: resume it to send." else null))
+        }
+        is BotSeen -> {
+            set(m.bot) { it.copy(unread = 0) }
+            ServerMessage.Ack(null, null, null, kotlinx.serialization.json.JsonObject(emptyMap()))
+        }
         is DoBotAction -> {
             act(m.action)
             reply("bots", botsList())

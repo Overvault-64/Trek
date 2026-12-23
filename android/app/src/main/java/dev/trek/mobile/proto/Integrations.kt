@@ -55,6 +55,16 @@ data class BotRow(
     val avatar: String? = null,
     /** Checked on the computer; shown as it is, never as Markdown or a link. */
     val answer: String? = null,
+    val last: BotLast? = null,
+    val unread: Int = 0,
+    val thread_id: String? = null,
+    val about_thread_id: String? = null,
+    val look: BotLook? = null,
+    val lead: Boolean = false,
+    val schedule: String? = null,
+    val next_run: Long? = null,
+    val doing: String? = null,
+    val since: Long? = null,
 )
 
 @Serializable

@@ -53,7 +53,7 @@ sealed interface Screen {
     data class ScanAgain(val name: String) : Screen
     data object EnterCode : Screen
     data object NewThread : Screen
-    data class Thread(val key: String) : Screen
+    data class Thread(val key: String, val plain: Boolean = false) : Screen
     /** A screen pushed by name ([Places]), with an optional argument (an id). */
     data class Place(val route: String, val arg: String? = null) : Screen
 }
@@ -152,7 +152,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
 
     @Composable
     fun ScreenBody(screen: Screen) = when (screen) {
-        is Screen.Thread -> ThreadScreen(model, screen.key, onBack = ::popScreen, onOpen = { pushScreen(Screen.Thread(it)) })
+        is Screen.Thread -> dev.trek.mobile.ui.integrations.LinkedThread(model, nav, screen)
         is Screen.Place -> PlaceBody(model, screen, nav)
         Screen.Home -> if (welcome) {
             WelcomeScreen(onScan = { pushScreen(Screen.Scan) }, onType = { pushScreen(Screen.EnterCode) }, onDemo = { model.startDemo(); tab = Tab.Threads })
@@ -195,10 +195,10 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
                 // feedback; the other pages opened over a tab go on under them. Usage and a note stand
                 // on the window's ground, the grouped pages on the lists'.
                 val over = open.lastOrNull()?.route
-                val grouped = if (over == null) tab == Tab.Settings else over != Places.USAGE && over != Places.NOTE
+                val grouped = if (over == null) tab == Tab.Settings else over !in setOf(Places.USAGE, Places.NOTE, Places.BOTS)
                 val ground = if (grouped) Trek.colors.sidebar else Trek.colors.window
-                if (over == null || over == Places.USAGE || over == Places.FEEDBACK) BottomFade(ground) { bars.room }
-                CompositionLocalProvider(LocalGlassGround provides ground) {
+                if (over == null || over == Places.USAGE || over == Places.FEEDBACK || over == Places.BOTS) BottomFade(ground) { bars.room }
+                if (over !in setOf(Places.BOT_CHAT, Places.BOT_NEW)) CompositionLocalProvider(LocalGlassGround provides ground) {
                     TabBar(bars, tabs, tab, kept.takeIf { it in tabs } ?: Tab.Threads, needsYou, onTab = { if (it == tab) pages.getValue(tab).clear() else tab = it })
                     // A note's format bar is there: New thread stays out of its way.
                     if (bars.starts && !note) NewThreadPill(bars, working, waiting, awayWords(ui.hosts), onClick = { pushScreen(Screen.NewThread) }, onOpen = { pushScreen(Screen.Thread(it)) })
@@ -278,7 +278,7 @@ private val Screen.isSheet get() = this is Screen.NewThread || this is Screen.Ne
 
 /** A screen's name for its saved state. */
 private fun screenKey(s: Screen) = when (s) {
-    is Screen.Thread -> "Thread:" + s.key
+    is Screen.Thread -> (if (s.plain) "PlainThread:" else "Thread:") + s.key
     is Screen.ScanAgain -> "ScanAgain:" + s.name
     is Screen.NewStudy -> "NewStudy:" + s.kind + "/" + s.hostId
     is Screen.Place -> "Place:" + s.route + (s.arg?.let { "/$it" } ?: "")
@@ -297,6 +297,7 @@ internal val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scr
                 "NewThread" -> Screen.NewThread
                 else -> when {
                     it.startsWith("Thread:") -> Screen.Thread(it.removePrefix("Thread:"))
+                    it.startsWith("PlainThread:") -> Screen.Thread(it.removePrefix("PlainThread:"))
                     it.startsWith("ScanAgain:") -> Screen.ScanAgain(it.removePrefix("ScanAgain:"))
                     it.startsWith("NewStudy:") -> it.removePrefix("NewStudy:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (k, h) -> Screen.NewStudy(k, h) }
                     it.startsWith("Place:") -> it.removePrefix("Place:").split('/', limit = 2).let { p -> Screen.Place(p[0], p.getOrNull(1)) }

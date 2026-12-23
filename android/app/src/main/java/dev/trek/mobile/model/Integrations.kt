@@ -58,6 +58,18 @@ class Integrations(
     private val state: () -> ConnectionState? = { null },
     private val serves: (String) -> Boolean = { false },
 ) {
+    // A first send may be acknowledged before the list has caught up.
+    private val _started = MutableStateFlow(emptyMap<String, String>())
+    val started = _started.asStateFlow()
+    fun rememberThread(bot: String, thread: String) = _started.update { it + (bot to thread) }
+    fun forgetThread(bot: String) = _started.update { it - bot }
+
+    private val _talk = MutableStateFlow(emptyMap<BotTarget, TalkDraft>())
+    val talk = _talk.asStateFlow()
+    fun keep(target: BotTarget, draft: TalkDraft) = _talk.update {
+        if (draft == TalkDraft()) it - target else it + (target to draft)
+    }
+
     private val _bots = MutableStateFlow(Asked<BotsList>())
     val bots: StateFlow<Asked<BotsList>> = _bots.asStateFlow()
     private val _connections = MutableStateFlow(Asked<ConnectionsList>())

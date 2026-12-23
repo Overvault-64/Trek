@@ -662,6 +662,13 @@ class AppModel(
         carry(hostId, conn, message, timeoutMs)
     }
 
+    suspend fun sendToBot(hostId: String, message: dev.trek.mobile.proto.BotSend): String? {
+        val conn = connections[hostId] ?: throw RequestFailed("That computer isn't paired any more.")
+        val ack = carry(hostId, conn, message, 60_000) as? ServerMessage.Ack
+            ?: throw RequestFailed("The computer didn't confirm the message.", RequestFailed.UNSURE)
+        return ack.threadId
+    }
+
     private val integrations = java.util.concurrent.ConcurrentHashMap<String, Integrations>()
 
     /** A computer's Bots and Connections, shared by the pages about them. */

@@ -102,7 +102,7 @@ class DemoHost(
             listener.onState(ConnectionState.Searching("Connecting…"))
             delay(150)
             listener.onState(ConnectionState.Connected(ADDRESS))
-            listener.onWelcome(HostInfo(id, name, VERSION), ADDRESS, emptyList(), FEATURES)
+            listener.onWelcome(HostInfo(id, name, VERSION), ADDRESS, emptyList(), if (DemoSwitches.bots == "old") FEATURES - "bot_chats" else FEATURES)
             synchronized(lock) {
                 // Sub-agents' threads aren't listed: they come as unlisted rows, as a computer sends them.
                 // Side chats are in neither: their thread's sheet finds them.
@@ -191,6 +191,16 @@ class DemoHost(
             reply
         }
         is ClientMessage.TranscriptBefore -> ServerMessage.TranscriptPage(null, m.threadId, emptyList(), false)
+        is dev.trek.mobile.proto.BotSend -> {
+            val bot = integrations.botsList().bots.firstOrNull { it.id == m.bot }
+                ?: throw RequestFailed("No such bot", "not_found")
+            if (!bot.on) throw RequestFailed("Resume this bot to send.", "conflict")
+            if (bot.platform == "trek") {
+                val reply = newThread(ClientMessage.NewThread("", "claude-code", null, m.text, false))
+                integrations.started(m.bot, (reply as ServerMessage.Ack).threadId!!)
+                reply
+            } else integrations.send(m)
+        }
         is ClientMessage.Send -> {
             val t = thread(m.threadId) ?: throw RequestFailed("That thread isn't here any more.", "not_found")
             // Files that went up first: mentioned after the words, as a computer does.
@@ -776,6 +786,7 @@ class DemoHost(
         const val PC = "demo-pc"
         const val PC_NAME = "Studio PC"
         val FEATURES = listOf(
+            "bot_chats",
             "queue_action", "consult", "search", "sub_agents", "sub_agent_view", "snooze", "mark_unread", "delete", "regenerate_title", "bots", "study",
             "card_actions", "uploads", "attachment", "basecamp_v2", "use_reset", "media", "note_images", "note_files",
             "diff_viewed", "secret_answer", "server_answer", "connections", "rules", "side_chat", "switch_preview",

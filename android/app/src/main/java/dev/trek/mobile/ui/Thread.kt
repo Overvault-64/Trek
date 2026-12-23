@@ -33,6 +33,8 @@ import dev.trek.mobile.model.SideCommand
 import dev.trek.mobile.model.MessageText
 import dev.trek.mobile.model.RestateCheck
 import dev.trek.mobile.proto.Uploads
+import dev.trek.mobile.proto.botClock
+import dev.trek.mobile.proto.botTime
 import androidx.compose.runtime.CompositionLocalProvider
 import dev.trek.mobile.proto.RunState
 import dev.trek.mobile.ui.theme.activity
@@ -112,7 +114,9 @@ import dev.trek.mobile.ui.cards.TranscriptCard
  * at the bottom, and loads earlier pages when you reach the top.
  */
 @Composable
-fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (String) -> Unit = {}, side: SideChatHost? = null) {
+fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (String) -> Unit = {}, side: SideChatHost? = null,
+    chatBot: dev.trek.mobile.proto.BotRow? = null,
+    botHeader: (@Composable () -> Unit)? = null) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val state by model.thread(key).collectAsStateWithLifecycle()
     val row = ui.threads.firstOrNull { it.key == key } ?: ui.unlisted[key]
@@ -129,7 +133,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     var usageOpen by rememberSaveable(key) { mutableStateOf(false) }
     // Said in the sheet while it's up.
     if (!usageOpen) CollectToasts(model.notices, snack)
-    val agent = row?.thread?.agent?.name?.ifEmpty { null } ?: "The agent"
+    val agent = chatBot?.name ?: row?.thread?.agent?.name?.ifEmpty { null } ?: "The agent"
     // A sub-agent's request is read from its own transcript and answered here, as on the computer.
     val host = ui.hosts.firstOrNull { it.hostId == row?.hostId }
     val kidKey = row?.thread?.needs_thread
@@ -203,6 +207,17 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
     val items = ServerAskWords.shown(SecretWords.shown(state.store.items.filter { !it.isPendingRequest }, ownSecret), ownServer)
     // The agent's steps fold into one row per run, as on the iPhone.
     val blocks = remember(items) { Block.build(items) }
+    val chatDays = remember(items, chatBot?.id) {
+        if (chatBot == null) emptyMap() else buildMap {
+            val now = System.currentTimeMillis()
+            var previous: String? = null
+            for (message in items) if (message.kind == "user" && message.at != null) {
+                val day = botTime(message.at, now, day = true)
+                if (day != previous) put(message.id, day)
+                previous = day
+            }
+        }
+    }
     // A run the reader opened or closed stays so; otherwise only the last one opens, while it works.
     var toggled by remember(key) { mutableStateOf(mapOf<String, Boolean>()) }
     val list = rememberLazyListState()
@@ -358,7 +373,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         contentPadding = PaddingValues(
                             start = 20.dp, end = 20.dp, bottom = 16.dp,
                             top = statusTop + BarHeight + 12.dp +
-                                if (strip) 42.dp else 0.dp,
+                                if (botHeader != null) 52.dp else if (strip) 42.dp else 0.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
@@ -379,6 +394,10 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         }
                         val lastRun = blocks.lastOrNull { it is Block.Steps }?.id
                         items(blocks, key = { it.id }) { b ->
+                            chatDays[b.id]?.let { day ->
+                                Text(day, Modifier.fillMaxWidth().padding(bottom = 12.dp), style = TrekType.caption,
+                                    color = c.muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            }
                             when (b) {
                                 is Block.Steps -> StepsRow(
                                     b, open = toggled[b.id] ?: (working && b.id == lastRun),
@@ -400,14 +419,16 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                         val parts = remember(b.item.text) { MessageText.of(b.item.text.orEmpty()) }
                                         // Trek waking the agent with what came back has nothing to act on.
                                         if (!TurnRows.isWake(b.item.text)) MessageNotes(parts, ui.agents[row?.hostId].orEmpty())
-                                        if (!TurnRows.isWake(b.item.text)) MessageActions(
+                                        if (chatBot != null) b.item.at?.let { Text(botClock(it), color = c.muted, style = TrekType.caption) }
+                                        else if (!TurnRows.isWake(b.item.text)) MessageActions(
                                             b.item.id, parts.said, b.item.at, latest = b.id == lastUser, busy = working,
                                             aside = b.item.aside == true, act = ::perform,
                                         )
                                     }
                                     // The turn's footer: copy, when and how long, then undo, retry and fork.
                                     b.item.kind == "turn_end" -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        TurnActions(
+                                        if (chatBot != null) b.item.at?.let { Text(botClock(it), color = c.muted, style = TrekType.caption) }
+                                        else TurnActions(
                                             b.id, b.item.took_secs, b.item.at, latest = b.id == lastTurn, busy = working, models = retryModels, act = ::perform,
                                         )
                                         if (b.id == lastTurn && goAhead != null) {
@@ -428,7 +449,9 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                             val t = r.thread
                             if (working || t.runningSubAgents.isNotEmpty()) item(key = "working") {
                                 val opens = serves("sub_agents")
-                                WorkingFooter(
+                                if (chatBot != null && t.runningSubAgents.isEmpty()) {
+                                    dev.trek.mobile.ui.integrations.BotLine(chatBot, System.currentTimeMillis())
+                                } else WorkingFooter(
                                     t, working,
                                     onOpen = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true)?.invoke() },
                                     opens = { s -> opener(s.asLink(), s.thread_id, s.call_id, orSheet = true) != null },
@@ -569,7 +592,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                         val plan by p.accounts.state.collectAsStateWithLifecycle()
                         ChatGPTPlanRow(plan.limited, Modifier.padding(horizontal = 6.dp), compact = true)
                     }
-                    row?.let { r ->
+                    if (botHeader == null) row?.let { r ->
                         ThreadChips(
                             r.thread, agents, fullAccessAllowed = r.hostId in ui.fullAccess, canConsult = canConsult,
                             consult = consult, onConsult = { consult = it },
@@ -658,7 +681,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         }
         val gitUi by model.git.ui.collectAsStateWithLifecycle()
         val gitThread = t?.takeIf { model.git.offers(key, it, gitUi) }
-        TopGround(
+        if (botHeader != null) botHeader() else TopGround(
             under = under, title = null, showTitle = false, art = ArtSurface.THREAD, below = if (strip) 40.dp else 0.dp,
             leading = {
                 if (side != null) GlassCircle(R.drawable.ic_xmark, "Done", side.close, Modifier.testTag("side-close"))
@@ -690,7 +713,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
         )
         // Under the bar: how full the context is and what it costs, and who's at work for it.
         var costOpen by remember(key) { mutableStateOf(false) }
-        if (t != null) StatusStrip(
+        if (t != null && botHeader == null) StatusStrip(
             t, earlier.size, onCost = { costOpen = true }, onWork = { workOpen = true },
             Modifier.align(Alignment.TopStart)
                 .padding(top = statusTop + BarHeight + 6.dp)

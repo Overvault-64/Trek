@@ -167,9 +167,17 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("card-release-building", Tab.Threads, thread(DemoCards.THREAD)),
             Triple("card-release-published", Tab.Threads, thread(DemoCards.THREAD)),
             bots("bots-list"),
+            bots("bots-only"), bots("bots-empty"), bots("bots-many"), bots("bots-old"), bots("bots-large"), bots("bots-key-page", place(Places.BOT_CHAT, DemoHost.ID, "bot-manus", "page")),
+            bots("bots-long-page", place(Places.BOT_CHAT, DemoHost.ID, "bot-numbers", "page")),
+            bots("bots-chat", place(Places.BOT_CHAT, DemoHost.ID, "bot-fern")),
+            bots("bots-page", place(Places.BOT_CHAT, DemoHost.ID, "bot-fern", "page")),
+            bots("bots-outside", place(Places.BOT_CHAT, DemoHost.ID, "bot-tg")),
+            bots("bots-hazel", place(Places.BOT_CHAT, DemoHost.ID, "bot-hazel")),
+            bots("bots-first", place(Places.BOT_CHAT, DemoHost.ID, "bot-lead")),
+            bots("bots-new", place(Places.BOT_NEW, DemoHost.ID)),
             bots("bots-list-end"),
             bots("bots-detail", bot("bot-lead")),
-            bots("bots-detail-paused", bot("bot-scout")),
+            bots("bots-detail-paused", bot("bot-moss")),
             bots("bots-detail-key", bot("bot-manus")),
             bots("bots-detail-answer", bot("bot-routine")),
             bots("bots-remove", bot("bot-lead")),
@@ -266,7 +274,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             "usage-end" to { onNodeWithTag("usage-list").performTouchInput { swipeUp() } },
             "usage-confirm" to { onNodeWithTag("use-reset").performScrollTo().performClick() },
             "usage-sheet" to { onNodeWithTag("usage").performClick() },
-            "bots-list-end" to { end() },
+            "bots-list-end" to { repeat(3) { onNodeWithTag("bot-list").performTouchInput { swipeUp() } } },
             "settings-2" to { onNodeWithTag("form-list").performScrollToKey("integrations-top") },
             "settings-3" to { onNodeWithTag("form-list").performScrollToKey("approvals-top") },
             "settings-end" to { end() },
@@ -345,7 +353,7 @@ class ScreenShots(private val name: String, private val mode: String) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @After fun stop() = scope.cancel()
+    @After fun stop() { scope.cancel(); dev.trek.mobile.demo.DemoSwitches.bots = null }
 
     private fun demo(): AppModel {
         val dir = Files.createTempDirectory("trek").toFile()
@@ -365,6 +373,7 @@ class ScreenShots(private val name: String, private val mode: String) {
     @Test fun screen() {
         val (_, tab, start) = screens.first { it.first == name }
         DemoCards.held = name.removePrefix("card-").takeIf { name.startsWith("card-") }
+        dev.trek.mobile.demo.DemoSwitches.bots = name.removePrefix("bots-").takeIf { name.startsWith("bots-") }
         val model = demo()
         settings[name]?.forEach { (key, value) -> model.looks.set(key, value) }
         // Dark as the phone is set dark: the logos and backdrops have night versions too.

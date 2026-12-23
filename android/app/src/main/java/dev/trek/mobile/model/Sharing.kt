@@ -266,6 +266,7 @@ sealed interface SharedWith {
 /** Null for everything that carries none of the user's words (taps, reads, settings). */
 val ClientMessage.sharedWith: SharedWith?
     get() = when (this) {
+        is dev.trek.mobile.proto.BotSend -> SharedWith.Agent("bot:$bot")
         is ClientMessage.Send -> SharedWith.Thread(threadId)
         is ClientMessage.NewThread -> SharedWith.Agent(agent)
         is ClientMessage.Answer -> when (val r = response) {
