@@ -594,6 +594,8 @@ private struct TranscriptList: View, nonisolated Equatable {
         rows.reserveCapacity(blocks.count + 3)
         rows.append(.header(store))
         // A bot's chat says where each day starts, as a chat does.
+        let answers = botChat ? BotAnswerActions.byMessage(blocks, ends: ends) : [:]
+        let online = botChat && model.link(for: store.id)?.connection == .connected
         var lastDay: String?
         if !store.loaded {
             // Not in the cache, and the machine can't be asked, or was and didn't send it: say so,
@@ -623,6 +625,8 @@ private struct TranscriptList: View, nonisolated Equatable {
                                act: perform)
             if block.id == lastTurn, block.isTurnEnd { row.goAhead = goAhead }
             row.linkNote = block.id == linkTurn
+            row.botOnline = online
+            row.botAnswer = answers[block.id]
             if botChat, case .user(let text, _, let at?, _) = block.kind, !WakeNote.isWake(text) {
                 let day = BotTalkRows.day(at, now: .now, calendar: .current)
                 if day != lastDay { (row.day, lastDay) = (day, day) }
@@ -1074,11 +1078,13 @@ struct BlockRow: View, nonisolated Equatable {
     nonisolated(unsafe) var linkNote = false
     /// In a bot's chat, the day this message starts ("Today"): said on a line over it.
     nonisolated(unsafe) var day: String? = nil
+    nonisolated(unsafe) var botOnline = false
+    nonisolated(unsafe) var botAnswer: BotAnswerActions? = nil
     @Environment(\.isBotChat) private var botChat
 
     nonisolated static func == (a: BlockRow, b: BlockRow) -> Bool {
         a.block == b.block && a.part == b.part && a.expanded == b.expanded && a.folded == b.folded && a.endsTurn == b.endsTurn
-            && a.latest == b.latest && a.day == b.day
+            && a.latest == b.latest && a.day == b.day && a.botOnline == b.botOnline && a.botAnswer == b.botAnswer
             && a.busy == b.busy && a.projectName == b.projectName && a.retryModels == b.retryModels && a.goAhead == b.goAhead && a.linkNote == b.linkNote
     }
 
@@ -1113,7 +1119,16 @@ struct BlockRow: View, nonisolated Equatable {
                     if !attached.text.isEmpty || images > 0 || attached.files.isEmpty {
                         UserBubble(text: attached.text, images: images, threadID: threadID, itemID: block.itemID)
                             .modifier(BotMessageMenu(on: botChat) {
-                                MessageActions.menu(item: block.itemID, text: parts.said, busy: busy, aside: aside, act: act)
+                                if !parts.said.isEmpty {
+                                    Button("Copy", systemImage: "doc.on.doc") { act(.copy(parts.said)) }
+                                }
+                                if botOnline && !aside {
+                                    if !busy {
+                                        Button("Edit", systemImage: "pencil") { act(.rewind(user: block.itemID, edit: true)) }
+                                        Button("Rewind to here", systemImage: "arrow.uturn.backward") { act(.rewind(user: block.itemID, edit: false)) }
+                                    }
+                                    Button("Fork from here", systemImage: "arrow.triangle.branch") { act(.fork(item: block.itemID)) }
+                                }
                             })
                     }
                     if !block.extras.videos.isEmpty {
@@ -1125,15 +1140,20 @@ struct BlockRow: View, nonisolated Equatable {
                 }
             }
         case .assistant(let text, let streaming):
+            let answerText = MarkdownText(text: part?.text ?? text, live: streaming).equatable()
             if botChat {
-                // A long press copies what it said: a bot's chat has no row of buttons for it.
-                MarkdownText(text: part?.text ?? text, live: streaming)
-                    .equatable()
-                    .contextMenu { Button("Copy", systemImage: "doc.on.doc") { act(.copy(text)) } }
+                answerText.modifier(BotMessageMenu(on: true) {
+                    Button("Copy", systemImage: "doc.on.doc") { act(.copy(text)) }
+                    if botOnline, let answer = botAnswer {
+                        if !busy && answer.hasPrompt {
+                            Button("Try again", systemImage: "arrow.clockwise") { act(.retry(end: answer.end, model: nil)) }
+                            Button("Undo this turn", systemImage: "arrow.uturn.backward") { act(.undo(end: answer.end)) }
+                        }
+                        Button("Fork from here", systemImage: "arrow.triangle.branch") { act(.fork(item: answer.end)) }
+                    }
+                })
             } else {
-                MarkdownText(text: part?.text ?? text, live: streaming)
-                    .equatable()
-                    .textSelection(.enabled)
+                answerText.textSelection(.enabled)
             }
         case .group(let items):
             ToolGroupView(items: items, expanded: expanded, toggle: toggle)

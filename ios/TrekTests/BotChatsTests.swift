@@ -15,19 +15,8 @@ struct BotChatsTests {
     /// The first line of the Mac's fixture: `bots`, with one bot that has everything and one from
     /// a platform that says none of it.
     private func fixtureBots() throws -> BotsList {
-        guard case .bots(_, let list) = try fixture()[0] else { throw AppError("not bots") }
+        guard case .bots(_, let list) = try IntegrationsTests.fixture()[0] else { throw AppError("not bots") }
         return list
-    }
-
-    /// The lines of the fixture the Mac's own test writes. A bundle built on another computer
-    /// finds it under the source root it's told (`TREK_SRC_ROOT`).
-    private func fixture() throws -> [ServerMessage] {
-        let name = "Fixtures/integrations-wire.jsonl"
-        var url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: name)
-        if !FileManager.default.fileExists(atPath: url.path), let root = ProcessInfo.processInfo.environment["TREK_SRC_ROOT"] {
-            url = URL(filePath: root).appending(path: "ios/TrekTests/" + name)
-        }
-        return try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { try ServerMessage.decode(Data($0.utf8)) }
     }
 
     @Test func eachBotSaysWhatItSaidLastAndIsDoing() throws {
@@ -53,7 +42,7 @@ struct BotChatsTests {
 
     /// The Mac's own lines for a chat and a page, with every field they have.
     @Test func theMacsChatAndPageDecode() throws {
-        let lines = try fixture()
+        let lines = try IntegrationsTests.fixture()
         #expect(lines.count == 6)
         guard case .botChat(_, let chat) = lines[4] else { Issue.record("not bot_chat"); return }
         #expect(chat.botId == "b2" && chat.conversation == "5f1c" && chat.more && chat.working)
@@ -414,6 +403,23 @@ struct BotChatsTests {
         #expect(when(5).contains("9:36"))
         #expect(when(4 * 24 * 60) == "Fri")
         #expect(when(30 * 24 * 60).contains("22") && when(30 * 24 * 60).contains("Nov"))
+    }
+
+    @Test func answerActionsUseOnlyTheEndOfTheirOwnTurn() {
+        let bodies: [ItemBody] = [
+            .assistant(text: "Older page", streaming: false), .turnEnd(tookSecs: 10),
+            .user(text: "Check it", images: 0), .assistant(text: "Checking", streaming: false),
+            .assistant(text: "Done", streaming: false), .turnEnd(tookSecs: 15),
+            .user(text: "Again", images: 0), .assistant(text: "Still working", streaming: true),
+        ]
+        let blocks = bodies.enumerated().compactMap { i, body in
+            Block.single(TItem(id: "i\(i)", seq: Int64(i), body: body))
+        }
+        let actions = BotAnswerActions.byMessage(blocks, ends: Set(Block.turnEnds(blocks, open: true)))
+        #expect(actions["i0"] == BotAnswerActions(end: "i1", hasPrompt: false))
+        #expect(actions["i3"] == BotAnswerActions(end: "i5", hasPrompt: true))
+        #expect(actions["i4"] == actions["i3"])
+        #expect(actions["i7"] == nil)
     }
 
     @Test func aChatsRowsHaveALineForEachDayAndSayWhoSentAsTheBot() {

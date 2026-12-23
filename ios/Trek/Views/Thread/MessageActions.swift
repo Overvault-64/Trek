@@ -103,16 +103,6 @@ struct TurnActions: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .contextMenu { botMenu }
-        .accessibilityActions { botMenu }
-    }
-
-    @ViewBuilder
-    private var botMenu: some View {
-        Button("Copy answer", systemImage: "doc.on.doc") { act(.copyResponse(end: end)) }
-        Button("Try again", systemImage: "arrow.clockwise") { act(.retry(end: end, model: nil)) }.disabled(busy)
-        Button("Undo this turn", systemImage: "arrow.uturn.backward") { act(.undo(end: end)) }.disabled(busy)
     }
 
     @ViewBuilder
@@ -205,17 +195,6 @@ struct MessageActions: View {
         }
     }
 
-    /// What can be done with one of the user's messages in a bot's chat, on a long press and as
-    /// VoiceOver's actions.
-    @ViewBuilder
-    static func menu(item: String, text: String, busy: Bool, aside: Bool, act: @escaping (RowAction) -> Void) -> some View {
-        Button("Copy", systemImage: "doc.on.doc") { act(.copy(text)) }
-        if !aside {
-            Button("Edit", systemImage: "pencil") { act(.rewind(user: item, edit: true)) }.disabled(busy)
-            Button("Rewind to here", systemImage: "arrow.uturn.backward") { act(.rewind(user: item, edit: false)) }.disabled(busy)
-        }
-    }
-
     private var row: some View {
         BesideOrOver(overAlignment: .trailing, spacing: 0) {
             if let at {
@@ -253,6 +232,32 @@ struct MessageActions: View {
     }
 }
 
+/// The Mac takes undo, retry and fork at a turn boundary, never at an assistant item.
+/// Keep all parts of an answer tied to their own turn, including when a newer one is live.
+nonisolated struct BotAnswerActions: Equatable {
+    let end: String
+    let hasPrompt: Bool
+
+    static func byMessage(_ blocks: [Block], ends: Set<String>) -> [String: Self] {
+        var result: [String: Self] = [:]
+        var messages: [String] = []
+        var prompted = false
+        for block in blocks {
+            if case .user(let text, _, _, false) = block.kind {
+                messages.removeAll(keepingCapacity: true)
+                prompted = !WakeNote.isWake(text)
+            }
+            if case .assistant = block.kind { messages.append(block.id) }
+            if ends.contains(block.id) {
+                for id in messages { result[id] = Self(end: block.itemID, hasPrompt: prompted) }
+                messages.removeAll(keepingCapacity: true)
+                prompted = false
+            }
+        }
+        return result
+    }
+}
+
 /// A long press on a message of a bot's chat, and VoiceOver's actions on it: what the rows of
 /// buttons under a thread's messages do, for a chat that has none.
 struct BotMessageMenu<Items: View>: ViewModifier {
@@ -267,6 +272,7 @@ struct BotMessageMenu<Items: View>: ViewModifier {
     func body(content: Content) -> some View {
         if on {
             content
+                .accessibilityElement(children: .contain)
                 .contextMenu { items }
                 .accessibilityActions { items }
         } else {

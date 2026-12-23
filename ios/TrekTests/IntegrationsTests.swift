@@ -8,15 +8,19 @@ import Testing
 /// the Mac's does.
 @MainActor
 struct IntegrationsTests {
-    /// The Mac's replies, one a line, as `replies_match_the_phones_fixture` writes them.
-    private func fixture() throws -> [ServerMessage] {
-        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/integrations-wire.jsonl")
-        let text = try String(contentsOf: url, encoding: .utf8)
-        return try text.split(separator: "\n").map { try ServerMessage.decode(Data($0.utf8)) }
+    /// The lines of the fixture the Mac's own test writes. A bundle built on another computer
+    /// finds it under the source root it's told (`TREK_SRC_ROOT`).
+    static func fixture() throws -> [ServerMessage] {
+        let name = "Fixtures/integrations-wire.jsonl"
+        var url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: name)
+        if !FileManager.default.fileExists(atPath: url.path), let root = ProcessInfo.processInfo.environment["TREK_SRC_ROOT"] {
+            url = URL(filePath: root).appending(path: "ios/TrekTests/" + name)
+        }
+        return try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { try ServerMessage.decode(Data($0.utf8)) }
     }
 
     @Test func macRepliesDecode() throws {
-        let replies = try fixture()
+        let replies = try Self.fixture()
         #expect(replies.count == 6)
 
         guard case .bots(let re, let list) = replies[0] else { Issue.record("not bots"); return }

@@ -257,7 +257,7 @@ struct NewBotView: View {
         role = r
         hire.roleKey = r.key
         hire.name = r.name
-        hire.role = r.key == "own" ? "" : r.title
+        hire.role = r.key == "own" ? "" : (r.name == r.title ? r.blurb : r.title)
         hire.instructions = r.instructions ?? ""
         hire.pal = r.pal
         if hire.agent == nil { hire.agent = list.agents.first?.key }
