@@ -14,17 +14,17 @@
   // Each illustration owns one pending step. Scrolling past it or switching
   // tabs stops the clock. Re-entering gives the current step its full time.
   function autoplay(stage, controls, reset) {
-    let visible = false, timer, step, delay, pointing = false;
+    let visible = false, timer, step, delay, pointing = false, held = false;
     function play() {
       clearTimeout(timer);
-      const active = visible && !document.hidden && motion.matches;
+      const active = visible && !held && !document.hidden && motion.matches;
       stage.classList.toggle("playing", active);
       if (!active || !step || pointing || controls.querySelector(":is(button, input, a, strong):focus-visible")) return;
       timer = setTimeout(step, delay);
     }
     controls.addEventListener("pointermove", event => {
       if (event.pointerType === "touch") return;
-      const over = !!event.target.closest("button, label, .relay li");
+      const over = !!event.target.closest("button, label");
       if (pointing !== over) {
         pointing = over;
         play();
@@ -42,9 +42,15 @@
     });
     new IntersectionObserver(entries => {
       visible = entries.at(-1).intersectionRatio >= .35;
-      if (!visible) pointing = false;
+      if (!visible) pointing = held = false;
       play();
     }, { threshold: .35 }).observe(stage);
+    // A picture without buttons plays on under a resting pointer. A click or tap on it pauses it
+    // and another plays it. Selecting its text is neither.
+    if (!stage.querySelector("button")) stage.addEventListener("click", () => {
+      if (getSelection().isCollapsed) held = !held;
+      play();
+    });
     return (next, ms) => {
       step = next;
       delay = ms;
@@ -66,48 +72,33 @@
   function showStep(number) {
     relay.querySelector(".sending")?.classList.remove("sending");
     relay.dataset.step = number;
-    if (number === relay.children.length) return scheduleRelay(resetRelay, 4200);
+    if (number === relay.children.length) return scheduleRelay(resetRelay, 2400);
     scheduleRelay(() => {
       relay.children[number - 1].classList.add("sending");
-      scheduleRelay(() => showStep(number + 1), 900);
-    }, 2400);
+      scheduleRelay(() => showStep(number + 1), 500);
+    }, 900);
   }
   resetRelay();
 
-  const run = document.querySelector(".send-test");
+  // The laptop sends its tests to the paired computer and the result comes back. Without motion
+  // the result is already in, as it is in the page's own HTML.
   const bench = document.querySelector(".bench");
-  const status = document.querySelector(".machines [role=status]");
-  const scheduleTest = autoplay(bench, run.parentElement, resetTest);
-  let manual = false;
+  const scheduleTest = autoplay(bench, bench.parentElement, resetTest);
   function resetTest() {
-    bench.classList.remove("running", "complete");
-    run.textContent = "Try a test run →";
-    run.removeAttribute("aria-disabled");
-    scheduleTest(() => startTest(false), 1400);
-  }
-  function finish() {
-    if (!bench.classList.contains("running")) return;
     bench.classList.remove("running");
-    bench.classList.add("complete");
-    run.textContent = "Run again ↻";
-    run.removeAttribute("aria-disabled");
-    if (manual) status.textContent = "The paired computer sent back the result. Tests passed.";
-    scheduleTest(resetTest, 3200);
+    bench.classList.toggle("complete", !motion.matches);
+    scheduleTest(startTest, 1400);
   }
-  function startTest(clicked) {
-    if (bench.classList.contains("running")) return;
-    manual = clicked;
-    bench.classList.toggle("manual", manual);
+  function startTest() {
     scheduleTest(null);
     bench.classList.remove("complete");
     bench.classList.add("running");
-    run.textContent = "Running tests…";
-    run.setAttribute("aria-disabled", "true");
-    if (manual) status.textContent = "Running tests on the paired computer.";
-    if (!motion.matches) finish();
   }
-  run.hidden = false;
-  run.addEventListener("click", () => startTest(true));
+  function finish() {
+    if (!bench.classList.contains("running")) return;
+    bench.classList.replace("running", "complete");
+    scheduleTest(resetTest, 3200);
+  }
   const packet = bench.querySelector(".cable i");
   packet.addEventListener("animationend", finish);
   packet.addEventListener("animationcancel", finish);

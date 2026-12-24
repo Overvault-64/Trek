@@ -128,20 +128,60 @@ test('the visible computer and Inbox loop without taking focus or announcing exa
         if (counts.length < 4 || !restarted) return;
         observer.disconnect();
         resolve([counts, document.activeElement.tagName,
-          document.querySelector('.machines [role=status]').textContent,
           document.querySelector('#inbox [role=status]').textContent]);
       });
       observer.observe(bench, { attributes: true });
       observer.observe(count, { childList: true });
     })`, 45000);
-    assert.deepEqual(result, [['2', '1', '0', '2'], 'BODY', '', '']);
+    assert.deepEqual(result, [['2', '1', '0', '2'], 'BODY', '']);
   } finally {
     await browser?.close();
     server.close();
   }
 });
 
-test('the illustrated examples switch branches, change the mascot and return a local test result', {
+test('the review loop plays under a resting pointer, and a click pauses and plays it', {
+  skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
+}, async () => {
+  const server = await serve(0, ROOT);
+  let browser;
+  try {
+    browser = await openChrome(chrome);
+    await browser.go('http://127.0.0.1:' + server.address().port + '/', 1000, 'dark');
+    await browser.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+    });
+    const [x, y] = await browser.run(`(() => {
+      document.documentElement.style.scrollBehavior = 'auto';
+      const relay = document.querySelector('.relay');
+      relay.scrollIntoView({ block: 'center' });
+      window.steps = [];
+      new MutationObserver(() => steps.push(relay.dataset.step)).observe(relay, { attributeFilter: ['data-step'] });
+      const tile = relay.querySelector('.agent-tile').getBoundingClientRect();
+      return [tile.x + tile.width / 2, tile.y + tile.height / 2];
+    })()`);
+    const mouse = type => browser.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    const click = async () => { await mouse('mousePressed'); await mouse('mouseReleased'); };
+    const seen = count => browser.run(`new Promise(resolve => {
+      const wait = setInterval(() => { if (steps.length >= ${count}) { clearInterval(wait); resolve(steps.join('')); } }, 50);
+    })`, 45000);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await seen(1);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 1, y });
+    assert.match(await seen(7), /123123/);
+    await click();
+    const paused = await browser.run(`steps.length`);
+    await browser.run(`new Promise(resolve => setTimeout(resolve, 3500))`, 10000);
+    assert.equal(await browser.run(`steps.length`), paused);
+    await click();
+    await seen(paused + 1);
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});
+
+test('the illustrated examples switch branches, change the mascot and show the finished test', {
   skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
 }, async () => {
   const server = await serve(0, ROOT);
@@ -158,7 +198,6 @@ test('the illustrated examples switch branches, change the mascot and return a l
       one('.mascot').click();
       const shades = one('.mascot').getAttribute('aria-pressed');
       one('.mascot').click();
-      one('.send-test').click();
       return [vinyl, tape, shades, one('.mascot').getAttribute('aria-pressed'), visible('.receipt'),
         document.documentElement.scrollWidth <= innerWidth];
     })()`);

@@ -303,7 +303,7 @@ class Text(HTMLParser):
     The download card, the explorable window and anything hidden from screen readers are left out.
     A matrix cell's word and note stay, though they're hidden from sight: they are its facts."""
     SKIP = {"ask-card", "get", "explorer", "stage", "vh", "pm", "go", "agent-trio",
-            "music", "cat-page", "try-pick", "send-test", "dispatch", "try-inbox"}
+            "music", "cat-page", "try-pick", "dispatch", "try-inbox"}
     BLOCK = {"p", "li", "h1", "h2", "h3", "tr", "pre", "figcaption", "time", "summary"}
 
     def __init__(self):

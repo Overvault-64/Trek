@@ -434,7 +434,7 @@
       });
     }
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    let visible = false, pointing = false;
+    let visible = false, pointing = false, chosen = false;
     function play() {
       clearTimeout(arrive);
       if (!visible || document.hidden || pointing || motion.matches || first.matches(":focus-within")) return;
@@ -454,8 +454,15 @@
         go(target, true);
       });
     });
-    first.addEventListener("pointerenter", e => { pointing = e.pointerType !== "touch"; play(); });
-    first.addEventListener("pointerleave", () => { pointing = false; play(); });
+    // Resting on the picture doesn't stop it. A button under the pointer does, and so does a step
+    // someone chose, until the pointer leaves.
+    first.addEventListener("pointermove", e => {
+      if (e.pointerType === "touch") return;
+      const over = chosen || !!e.target.closest("button");
+      if (pointing !== over) { pointing = over; play(); }
+    });
+    first.addEventListener("click", e => { chosen ||= !!e.target.closest("button"); });
+    first.addEventListener("pointerleave", () => { pointing = chosen = false; play(); });
     first.addEventListener("focusin", play);
     first.addEventListener("focusout", () => queueMicrotask(play));
     document.addEventListener("visibilitychange", play);

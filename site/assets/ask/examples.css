@@ -6,6 +6,7 @@
 .handoff, .machines { text-align: center; }
 #features :is(.handoff, .machines) > p { text-wrap: balance; }
 .relay { display: grid; grid-template-columns: repeat(3, 1fr); max-width: 960px; margin: 52px auto 20px; }
+.relay, .bench { -webkit-tap-highlight-color: transparent; }
 .relay li { position: relative; }
 .relay .agent-tile { width: 76px; position: relative; margin: 0 auto 20px; z-index: 1; }
 .relay strong { font-size: var(--subhead); }
@@ -90,9 +91,6 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
 .cable i { position: absolute; top: 50%; left: 0; translate: -50% -50%; width: 2cqw; height: 2cqw; border-radius: 50%; background: var(--work); box-shadow: 0 0 0 .8cqw color-mix(in srgb,var(--work) 20%, transparent); }
 .bench.complete .receipt { visibility: visible; }
 .bench.complete .cable i, .bench.complete .mini::after { background: var(--done); }
-.machines .send-test { padding: 12px 20px; min-width: 148px; margin: 0 12px; background: var(--ink); color: var(--win); font-size: var(--note); font-weight: 600; border-radius: 24px; }
-.send-test:active { transform: scale(.97); }
-.send-test + span + a { margin-inline: 16px; }
 
 @media (max-width: 800px) {
   .example { grid-template: "copy" auto "art" auto "link" auto / 1fr; }
@@ -123,7 +121,7 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
     --tile: var(--surface); color: color-mix(in srgb, var(--ink-2) 60%, var(--surface)); box-shadow: inset 0 0 0 1px var(--bd-2);
   }
   .relay[data-step] li::after { opacity: 0; }
-  .relay[data-step] li.sending::after { opacity: 1; animation: review 1s ease-in-out both; }
+  .relay[data-step] li.sending::after { opacity: 1; animation: review 540ms ease-in-out both; }
   @keyframes review { from { left: 50%; } to { left: 150%; } }
   @media (max-width: 800px) {
     .relay[data-step] li.sending::after { animation-name: review-down; }
@@ -142,7 +140,7 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
   .bench.running .cable i { animation: send-job 2.2s ease-in-out; }
   @keyframes send-job { 0% { left: 0; } 38%, 62% { left: 100%; } 65%, 100% { background: var(--done); } 100% { left: 0; } }
   .bench.running .mini div { animation: compute .6s .8s var(--spring); }
-  .bench.running:not(.playing, .manual) :is(.cable i, .mini div) { animation-play-state: paused; }
+  .bench.running:not(.playing) :is(.cable i, .mini div) { animation-play-state: paused; }
   @keyframes compute { to { transform: rotate(90deg); } }
 }
 
