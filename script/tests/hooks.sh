@@ -34,7 +34,7 @@ EOF
 chmod +x "$WORK/bin/cargo"
 export CALLS="$WORK/calls" TREK_CARGO_LOCK="$WORK/build.lock"
 export PATH="$WORK/bin:$PATH"
-unset CI CARGO_BUILD_JOBS CARGO_INCREMENTAL TREK_CARGO_MIN_FREE_GB TREK_CARGO_LOCK_WAIT CARGO_TARGET_DIR TREK_PRE_PUSH_FULL
+unset CI CARGO_BUILD_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG TREK_CARGO_MIN_FREE_GB TREK_CARGO_LOCK_WAIT CARGO_TARGET_DIR TREK_PRE_PUSH_FULL
 export TREK_SHARED_TARGET="$WORK/shared-target"   # never this Mac's own
 locked="$ROOT/script/cargo-locked"
 # A checkout of its own to stand in: own-sources.py notes, and touches, the files of the one it is in.
