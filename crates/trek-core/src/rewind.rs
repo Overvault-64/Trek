@@ -221,7 +221,8 @@ fn user_line(item: &Item, max: usize) -> String {
     let Item::User { text, images, .. } = item else {
         return String::new();
     };
-    let said = crate::bots::muse_control::shortened(text, max);
+    let text = crate::quotes::readable(text);
+    let said = crate::bots::muse_control::shortened(&text, max);
     let mut e = format!("User: {}", said.unwrap_or_else(|| clip(text.trim(), max)));
     if !images.is_empty() {
         e.push_str(&format!(
@@ -583,6 +584,14 @@ mod tests {
                 r
             );
         }
+    }
+
+    #[test]
+    fn recaps_keep_the_selected_words_above_the_question() {
+        let message = "<conversation-quote>\n>From: assistant\n>Before: first\n> selected words\n</conversation-quote>\n\nWhy?";
+        let r = recap(&[user(message)], None);
+        assert!(r.contains("> selected words\n\nWhy?"), "{r}");
+        assert!(!r.contains("conversation-quote"));
     }
 
     #[test]

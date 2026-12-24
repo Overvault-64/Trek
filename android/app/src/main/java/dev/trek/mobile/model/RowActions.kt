@@ -182,7 +182,10 @@ data class MessageText(
     val ask: Boolean = false,
     /** The context it carried from the editor, as chips' labels ("main.rs", "Terminal"). */
     val context: List<String> = emptyList(),
+    val quotes: List<String> = emptyList(),
 ) {
+    val copied: String get() = (quotes.map { "> " + it.replace("\n", "\n> ") } + listOfNotNull(said.ifEmpty { null })).joinToString("\n\n")
+
     /** Anything to say under the bubble. */
     val hasNotes: Boolean get() = consult != null || restate || ask || context.isNotEmpty()
 
@@ -228,7 +231,7 @@ data class MessageText(
 
         fun of(text: String): MessageText {
             // Nothing Trek adds: the whole message is what was said (the common case).
-            if (!text.contains("\n\n<trek-")) return MessageText(text)
+            if (!text.contains("\n\n<trek-") && !text.startsWith("<conversation-quote>\n")) return MessageText(text)
             var rest = text
             var consult: Consult? = null
             var restate = false
@@ -243,7 +246,22 @@ data class MessageText(
                 context = contextLabels(rest.substring(at + "\n\n<trek-context>\n".length))
                 rest = rest.substring(0, at)
             }
-            return MessageText(rest.trimEnd(), consult, restate, ask, context)
+            val quotes = mutableListOf<String>()
+            val open = "<conversation-quote>\n"
+            val close = "\n</conversation-quote>"
+            while (rest.startsWith(open)) {
+                val end = rest.indexOf(close)
+                if (end < open.length) break
+                val tail = rest.substring(end + close.length)
+                if (tail.isNotEmpty() && !tail.startsWith("\n\n")) break
+                val words = rest.substring(open.length, end).split('\n').dropWhile {
+                    it.startsWith(">From: ") || it.startsWith(">Before: ") || it.startsWith(">After: ")
+                }
+                if (words.isEmpty() || words.any { !it.startsWith("> ") }) break
+                quotes.add(words.joinToString("\n") { it.drop(2) })
+                rest = tail.drop(2)
+            }
+            return MessageText(rest.trimEnd(), consult, restate, ask, context, quotes)
         }
 
         /** The text before a trailing `\n\n<open>…<close>` block, or null when it has none. */

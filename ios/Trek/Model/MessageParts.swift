@@ -7,6 +7,11 @@ import Foundation
 nonisolated struct MessageParts: Equatable {
     /// What the user wrote.
     var said: String
+    var quotes: [String] = []
+    var copied: String {
+        (quotes.map { "> " + $0.replacingOccurrences(of: "\n", with: "\n> ") }
+            + (said.isEmpty ? [] : [said])).joined(separator: "\n\n")
+    }
     var consult: Consult?
     /// It asked the agent to restate it first ("Asked to restate it first").
     var restate = false
@@ -82,7 +87,7 @@ nonisolated struct MessageParts: Equatable {
     /// The parts of `text` (parsed once per text: a transcript redraws its bubbles often).
     static func of(_ text: String) -> MessageParts {
         // Nothing Trek adds: the whole message is what was said (the common case).
-        guard text.contains("\n\n<trek-") || text.hasPrefix(botOpen) else { return MessageParts(said: text) }
+        guard text.contains("\n\n<trek-") || text.hasPrefix(botOpen) || text.hasPrefix("<conversation-quote>\n") else { return MessageParts(said: text) }
         lock.lock()
         defer { lock.unlock() }
         if let hit = cache[text] { return hit }
@@ -122,6 +127,18 @@ nonisolated struct MessageParts: Equatable {
            rest.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(contextClose) {
             parts.context = contextLabels(rest[range.upperBound...])
             rest = rest[..<range.lowerBound]
+        }
+        // Older quotes have only the "> " lines. Source and context have their
+        // own prefixes so even a quoted closing tag stays in the selection.
+        let open = "<conversation-quote>\n", close = "\n</conversation-quote>"
+        while rest.hasPrefix(open), let end = rest.range(of: close) {
+            let tail = rest[end.upperBound...]
+            guard tail.isEmpty || tail.hasPrefix("\n\n") else { break }
+            let lines = rest[..<end.lowerBound].dropFirst(open.count).split(separator: "\n", omittingEmptySubsequences: false)
+            let words = lines.drop(while: { $0.hasPrefix(">From: ") || $0.hasPrefix(">Before: ") || $0.hasPrefix(">After: ") })
+            guard !words.isEmpty, words.allSatisfy({ $0.hasPrefix("> ") }) else { break }
+            parts.quotes.append(words.map { $0.dropFirst(2) }.joined(separator: "\n"))
+            rest = tail.dropFirst(2)
         }
         parts.said = String(rest).trimmingTrailingWhitespace()
         return parts

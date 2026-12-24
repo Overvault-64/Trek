@@ -231,7 +231,7 @@ pub fn markdown(title: &str, items: &[Item]) -> String {
             Item::User { text, images, .. } => {
                 out.push_str("\n## You\n");
                 // As written: what Trek adds for the agent (a consult, a restatement) isn't the user's words.
-                let text = trek_core::restate::as_written(text);
+                let text = trek_core::quotes::readable(trek_core::restate::as_written(text));
                 if !text.trim().is_empty() {
                     out.push_str(&format!("\n{}\n", text.trim()));
                 }
@@ -288,7 +288,10 @@ pub fn plain_text(title: &str, agent: &str, items: &[Item]) -> String {
     let mut out = format!("{title}\n");
     for item in items {
         let (who, text) = match item {
-            Item::User { text, .. } => ("You", trek_core::restate::as_written(text).to_string()),
+            Item::User { text, .. } => (
+                "You",
+                trek_core::quotes::readable(trek_core::restate::as_written(text)).into_owned(),
+            ),
             Item::Assistant { text } => (agent, text.clone()),
             Item::Error { text } => ("Error", text.to_string()),
             Item::Limit { text, .. } => ("Usage limit", text.clone()),
@@ -373,7 +376,7 @@ pub fn html(title: &str, agent: &str, subtitle: &str, items: &[Item]) -> String 
         match item {
             Item::User { text, images, .. } => {
                 who(&mut body, "you", "You");
-                let text = trek_core::restate::as_written(text);
+                let text = trek_core::quotes::readable(trek_core::restate::as_written(text));
                 body.push_str("<section class=\"you\"><div class=\"text\">");
                 body.push_str(&md_html(text.trim()));
                 for path in images {
@@ -441,9 +444,9 @@ pub fn html(title: &str, agent: &str, subtitle: &str, items: &[Item]) -> String 
 
 // ───────────────────────────── JSON ─────────────────────────────
 
-/// The thread's items as Trek stores them, with what the thread is.
+/// The thread's items, with quotes written as readable excerpts.
 pub fn json(t: &trek_core::store::Thread, items: &[Item]) -> String {
-    let value = serde_json::json!({
+    let mut value = serde_json::json!({
         "trek_transcript": 1,
         "id": t.id,
         "title": t.title,
@@ -453,6 +456,13 @@ pub fn json(t: &trek_core::store::Thread, items: &[Item]) -> String {
         "updated_at": t.updated_at,
         "items": items,
     });
+    for (item, row) in items.iter().zip(value["items"].as_array_mut().unwrap()) {
+        if let Item::User { text, .. } = item
+            && let std::borrow::Cow::Owned(clean) = trek_core::quotes::readable(text)
+        {
+            row["text"] = clean.into();
+        }
+    }
     serde_json::to_string_pretty(&value).unwrap_or_default() + "\n"
 }
 
@@ -662,6 +672,34 @@ mod tests {
         assert!(md.contains("…/.env"), "{md}");
         let page = html("T", "Claude", "", &items);
         assert!(!page.contains("ghp_") && !page.contains("/Users/me"));
+    }
+
+    #[test]
+    fn exports_keep_the_excerpt_without_the_agent_metadata() {
+        use trek_core::{AgentId, Effort, HandHolding, store::Store};
+        let items = [user(
+            "<conversation-quote>\n>From: assistant\n>Before: earlier\n> crossing\n</conversation-quote>\n\nWhich one?",
+        )];
+        let md = markdown("T", &items);
+        let plain = plain_text("T", "Agent", &items);
+        let page = html("T", "Agent", "", &items);
+        let thread = Store::in_memory()
+            .unwrap()
+            .create_thread(
+                None,
+                AgentId::ClaudeCode,
+                None,
+                Effort::High,
+                HandHolding::Auto,
+            )
+            .unwrap();
+        let data = json(&thread, &items);
+        for text in [&md, &plain, &page, &data] {
+            assert!(text.contains("crossing") && text.contains("Which one?"));
+            assert!(!text.contains("conversation-quote") && !text.contains("earlier"));
+        }
+        assert!(page.contains("<blockquote>"));
+        assert!(md.contains("> crossing\n\nWhich one?"));
     }
 
     #[test]

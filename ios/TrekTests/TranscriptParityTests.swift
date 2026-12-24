@@ -9,6 +9,18 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws 
 }
 
 struct MessagePartsTests {
+    @Test func conversationQuotes() {
+        let old = "<conversation-quote>\n> first\n> </conversation-quote>\n</conversation-quote>"
+        let new = "<conversation-quote>\n>From: assistant\n>Before: use the\n>After: here\n> cache\n</conversation-quote>"
+        let parts = MessageParts.of(old + "\n\n" + new + "\n\nWhy?")
+        #expect(parts.said == "Why?")
+        #expect(parts.quotes == ["first\n</conversation-quote>", "cache"])
+        #expect(parts.copied == "> first\n> </conversation-quote>\n\n> cache\n\nWhy?")
+        #expect(MessageParts.of(new).said.isEmpty)
+        let broken = "<conversation-quote>\nplain\n</conversation-quote>"
+        #expect(MessageParts.of(broken).said == broken)
+    }
+
     /// What `orchestrate::consult_prompt` writes after the message.
     static let consulted = """
     Cache the session lookups.

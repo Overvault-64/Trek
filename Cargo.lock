@@ -10652,6 +10652,7 @@ dependencies = [
  "trek-window-place",
  "trek-winlook",
  "trek-words",
+ "unicode-segmentation",
  "url",
  "uuid",
  "vt100",

@@ -141,7 +141,7 @@ pub struct Composer {
     voice_focus: FocusHandle,
     /// Where the text on screen belongs (`Attaching::target`): a thread, or a new one in a project.
     draft_key: String,
-    quotes: Vec<String>,
+    quotes: Vec<trek_core::quotes::Quote>,
     removed_quotes: Vec<RemovedQuote>,
     /// The prompt's placeholder as last set (`placeholder`).
     placeholder: std::borrow::Cow<'static, str>,
@@ -168,7 +168,7 @@ struct Draft {
 
 struct RemovedQuote {
     at: usize,
-    text: String,
+    text: trek_core::quotes::Quote,
     // Let the textarea undo any later typing before restoring a chip.
     words: String,
 }
@@ -3523,7 +3523,7 @@ impl Composer {
 
     pub(crate) fn add_quote(
         &mut self,
-        quote: String,
+        quote: trek_core::quotes::Quote,
         consult: bool,
         window: &mut Window,
         cx: &mut Context<Self>,

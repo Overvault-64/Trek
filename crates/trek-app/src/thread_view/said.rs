@@ -31,7 +31,7 @@ pub(super) struct Said {
     /// Where the user's own words end in the text as sent.
     start: usize,
     end: usize,
-    pub quotes: Vec<String>,
+    pub quotes: Vec<trek_core::quotes::Quote>,
     pub consult: Option<orch::Consult>,
     pub restated: bool,
     /// Videos it names, on this computer.
@@ -105,7 +105,8 @@ impl Said {
 /// A message as copied: its words, files and all, without what Trek added.
 pub(super) fn copied(full: &str) -> String {
     let said = Said::read(full, (0, 0, 0, None), true);
-    crate::quotes::prepend(&said.quotes, said.words(full).to_string())
+    said.muse
+        .unwrap_or_else(|| trek_core::quotes::readable(&full[..said.end]).into_owned())
 }
 
 impl ThreadView {
@@ -329,6 +330,12 @@ pub(super) fn one_break_each(text: &str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn copied_messages_keep_old_and_new_quotes_and_omit_their_context() {
+        let message = "<conversation-quote>\n> first\n</conversation-quote>\n\n<conversation-quote>\n>From: assistant\n>Before: earlier\n> second\n</conversation-quote>\n\nWhy?";
+        assert_eq!(super::copied(message), "> first\n\n> second\n\nWhy?");
+    }
+
     // By name: with all of GPUI's, `#[test]` would be GPUI's own.
     use super::{
         FIRST_BYTES, FIRST_LINES, PART, PART_LINES, first_part, message_part, message_parts,
