@@ -279,7 +279,6 @@ def head(title, desc, canon, og_desc, ld, og_type="website", extra="", index=Tru
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
-<link rel="preload" href="/assets/fonts/BricolageGrotesque.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/ask/ask.css">
 <script src="/assets/ask/pre.js"></script>
 <script src="/assets/ask/ask.js" defer></script>

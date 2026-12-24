@@ -11,7 +11,7 @@ licence: "MIT, since 4 November 2026"
 date: "2026-12-04"
 checked: "2026-12-16"
 checked_version: "0.4.81"
-title: "Trek vs Paradev (formerly Superset): coding agents compared (2026)"
+title: "Trek vs Paradev (formerly Superset) for coding agents"
 description: "Trek and Paradev, formerly Superset, compared on agents, platforms, price, worktrees and review. Facts from each product’s own pages, checked 16 December 2026."
 slug: /compare/superset/
 ---

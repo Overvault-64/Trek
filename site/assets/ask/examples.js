@@ -24,7 +24,7 @@
     }
     controls.addEventListener("pointermove", event => {
       if (event.pointerType === "touch") return;
-      const over = !!event.target.closest("button, label");
+      const over = !!event.target.closest("button, label, .relay li");
       if (pointing !== over) {
         pointing = over;
         play();
@@ -50,6 +50,28 @@
       play();
     };
   }
+
+  // Claude Code asks, Codex finds a problem, Claude Code fixes it. Without motion all three
+  // steps stay in view, as they are in the page's own HTML.
+  const relay = document.querySelector(".relay");
+  const scheduleRelay = autoplay(relay, relay.parentElement, resetRelay);
+  function resetRelay() {
+    if (motion.matches) showStep(1);
+    else {
+      delete relay.dataset.step;
+      scheduleRelay(resetRelay, 0);
+    }
+  }
+  function showStep(number) {
+    relay.querySelector(".sending")?.classList.remove("sending");
+    relay.dataset.step = number;
+    if (number === relay.children.length) return scheduleRelay(resetRelay, 4200);
+    scheduleRelay(() => {
+      relay.children[number - 1].classList.add("sending");
+      scheduleRelay(() => showStep(number + 1), 900);
+    }, 2400);
+  }
+  resetRelay();
 
   const run = document.querySelector(".send-test");
   const bench = document.querySelector(".bench");

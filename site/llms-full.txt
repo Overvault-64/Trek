@@ -2,7 +2,7 @@
 
 > Trek ADE (Trek for short; ADE means agentic development environment) is a free, open-source (Apache-2.0) desktop app for macOS, Windows and Linux (a preview) that runs coding agents side by side, in one window with one inbox. Source: https://github.com/dokyit/Trek
 
-Each page below starts with its address and the date it was last changed. Built 2026-12-22.
+Each page below starts with its address and the date it was last changed. Built 2026-12-24.
 
 ---
 
@@ -881,13 +881,31 @@ If the thread opens but alerts never arrive, check the phone’s notification pe
 ---
 
 URL: https://trekdesktop.com/guides/claude-code-and-codex-side-by-side/
-Updated: 2026-12-04
+Updated: 2026-12-24
 
 # Run Claude Code and Codex side by side
 
-Install both CLIs, start claude and codex in two terminal panes in one folder, keep shared rules in AGENTS.md, and give each agent its own git worktree when both edit. Here is each step by hand, then the same in Trek.
+Trek ADE is a desktop app for both, with one inbox of threads instead of terminal tabs. Claude Code works in one thread and Codex in another, each in its own git worktree if you choose. Or do it by hand, with two terminal panes, one AGENTS.md for both and a worktree each. Both ways are below. We make Trek, so check what we say.
 
-## Install both
+## In one window, with Trek
+
+Trek runs the `claude` and `codex` you installed, signed in as they already are. Each thread has its own agent and model, so Claude Code works in one thread and Codex in another, in one window.
+
+- Press ⌘\, or Ctrl+\ on Windows and Linux, to open a second thread beside the one you’re in. Each pane has its own agent, composer and scroll position.
+
+- In each new thread, pick New worktree from the composer’s Local chip before you send. The thread then works on a branch of its own, with your `.env` copied in.
+
+- When either agent waits for an approval, its thread goes to the Inbox, above your projects in the sidebar, with what it wants to run. Both agents use the same approval card.
+
+- For a review, use [Consult](https://trekdesktop.com/features/delegation/) in the composer. The thread’s agent asks the other for advice before it acts, the other only reads, and the answer comes back into the same thread.
+
+- To move a conversation from one agent to the other, pick a model of the other agent. Your next message moves the thread and carries a recap: the conversation, the open to-do list, the changes made so far and where the work stands. You can read it before it goes.
+
+Claude Code and Codex in two panes of one Trek window.
+
+More on [agents that ask other agents](https://trekdesktop.com/features/delegation/) and [the Inbox](https://trekdesktop.com/features/inbox/).
+
+## By hand: install both
 
 [Claude Code](https://code.claude.com/docs/en/setup), on macOS, Linux or WSL:
 
@@ -946,24 +964,6 @@ If you work in Claude Code, OpenAI’s [Codex plugin for Claude Code](https://gi
 
 Then run `/reload-plugins` and `/codex:setup`, which tells you whether Codex is ready. `/codex:review` runs a read-only Codex review of your uncommitted changes, or of your branch against a base such as `main`. `/codex:rescue` hands Codex a task, such as investigating a bug or trying a fix. The plugin needs Node.js 18.18 or later, and its usage counts against your Codex limits.
 
-## With Trek
-
-Trek runs the `claude` and `codex` you installed, signed in as they already are. Each thread has its own agent and model, so Claude Code works in one thread and Codex in another, in one window.
-
-- Press ⌘\, or Ctrl+\ on Windows and Linux, to open a second thread beside the one you’re in. Each pane has its own agent, composer and scroll position.
-
-- Pick New worktree from the composer’s Local chip, and each thread works on a branch of its own, with your `.env` copied in.
-
-- When either agent waits for an approval, its thread goes to the Inbox, above your projects in the sidebar, with what it wants to run. Both agents use the same approval card.
-
-- For a review, use [Consult](https://trekdesktop.com/features/delegation/) in the composer. The thread’s agent asks the other for advice before it acts, the other only reads, and the answer comes back into the same thread.
-
-- To move a conversation from one agent to the other, pick a model of the other agent. Your next message moves the thread and carries a recap: the conversation, the open to-do list, the changes made so far and where the work stands. You can read it before it goes.
-
-Claude Code and Codex in two panes of one Trek window.
-
-More on [agents that ask other agents](https://trekdesktop.com/features/delegation/) and [the Inbox](https://trekdesktop.com/features/inbox/).
-
 ## Questions
 
 ### Does Claude Code read AGENTS.md?
@@ -1011,11 +1011,11 @@ Yes. When no agent is ready, the new-thread screen offers to install Claude Code
 ---
 
 URL: https://trekdesktop.com/guides/parallel-coding-agents-git-worktrees/
-Updated: 2026-12-04
+Updated: 2026-12-24
 
 # Run coding agents in parallel git worktrees
 
-Give each agent its own git worktree on a new branch, then copy in your .env files, install dependencies and give each worktree its own port and database, or their test runs can still collide. For one maker’s agent alone, claude --worktree or codex --worktree makes the worktree. To run Claude Code and Codex side by side, pick Emdash Classic or Pane, which make a worktree for each agent, run your setup script in it and give it 10 ports, on Mac, Windows and Linux. Conductor does the same on a Mac, and in a terminal Worktrunk runs your setup hook and gives each branch its own port. Trek merges only into a project folder with no uncommitted changes, undoes a merge that conflicts and never deletes a worktree on its own. Orca, Parallel Code, T3 Code and Traycer also make a worktree for each agent.
+Give each agent its own git worktree, so its half-done edits can’t reach the other’s tests. Trek ADE makes one for a thread when you choose, copies your .env files in and never deletes a worktree on its own. We make Trek. If each worktree also needs a setup script and its own ports, Emdash Classic and Pane do that on Mac, Windows and Linux, and Conductor on a Mac. For one maker’s agent, claude --worktree or codex --worktree is enough. The git commands to do it by hand come first below.
 
 ## Set up two coding agents in separate git worktrees
 
@@ -1571,11 +1571,11 @@ No. The flag belongs to Claude Code and starts Claude Code. Codex has its own `c
 ---
 
 URL: https://trekdesktop.com/guides/coding-agent-waiting-for-approval/
-Updated: 2026-12-16
+Updated: 2026-12-24
 
 # Know when a coding agent is waiting for your approval
 
-Pane and Agent Session Manager Desktop list waiting sessions and let you answer from the list. Orca, Nimbalyst and Trek list them and open the session you pick, and Paradev gathers them in a Needs attention column. If you use only Claude Code, its agent view lists them in a terminal. Without a new app, have each agent send a notification when it waits, because in most terminals nothing outside that pane tells you.
+Trek ADE puts the thread that needs you at the top and notifies you on your computer, whichever agent it runs. You open the thread to answer. We make Trek, so check what we say. Pane and Agent Session Manager Desktop let you answer from the list itself, and Orca, Nimbalyst and Paradev mark the sessions that wait. If you use only Claude Code, its agent view lists them in a terminal. Or keep your terminal and have each agent send a notification when it waits.
 
 ## Desktop apps that show pending approvals across sessions
 
@@ -1946,11 +1946,11 @@ Pane and Agent Session Manager Desktop. Pane shows each request as a card with t
 ---
 
 URL: https://trekdesktop.com/guides/approve-coding-agent-from-phone/
-Updated: 2026-12-16
+Updated: 2026-12-24
 
 # Answer a coding agent’s approval prompts from your phone
 
-With one agent, use its maker’s phone app, which is the Claude app for Claude Code, the ChatGPT app for Codex and GitHub Mobile for GitHub Copilot CLI. With several, Trek, Pane, T3 Code or Nimbalyst puts their prompts on your phone in one place. Trek is ours, so check what we say about it.
+Trek ADE puts the thread that needs you at the top and notifies you, and Trek for iPhone lets you allow or deny the request from your phone. We make Trek, so check what we say. Pane, T3 Code and Nimbalyst also do it for several agents. With one agent, its maker’s own phone app is enough: the Claude app for Claude Code, the ChatGPT app for Codex and GitHub Mobile for GitHub Copilot CLI.
 
 ## Which way suits you
 
@@ -1962,7 +1962,7 @@ You run | Answer in | On | You also need
 
 [GitHub Copilot CLI](https://trekdesktop.com#copilot) | GitHub Mobile | A phone with GitHub Mobile, a browser | If your employer provides Copilot, a policy that allows this
 
-[Several agents](https://trekdesktop.com#several-agents) | Trek, Pane, T3 Code or Nimbalyst | iPhone. Android for Pane and T3 Code, and Trek in a browser | That app on your computer
+[Several agents](https://trekdesktop.com#several-agents) | Trek, Pane, T3 Code, Paseo, Paradev or Nimbalyst | iPhone. Android for all but Nimbalyst, with Trek in a browser | That app on your computer
 
 In all of these the agent can stay on your own computer. Keep that awake and online. The facts come from each maker’s own pages, read on 16 December 2026.
 
@@ -2072,7 +2072,7 @@ Yes, with Claude’s own app. Type `/remote-control` in the session and open it 
 
 ### Can I approve from an Android phone?
 
-Yes. The Claude and ChatGPT apps, T3 Code and Pane all have one for Android. Trek doesn’t, so an Android phone uses Trek’s web remote in its browser.
+Yes. The Claude and ChatGPT apps, T3 Code, Pane, Paseo and Paradev all have one for Android. Trek doesn’t, so an Android phone uses Trek’s web remote in its browser.
 
 ### Is it free to approve agents in Trek for iPhone?
 
@@ -2318,8 +2318,190 @@ No. The Claude app’s Browser pane uses a clean profile with none of your saved
 
 ---
 
+URL: https://trekdesktop.com/guides/run-claude-code-and-codex-on-windows-and-linux/
+Updated: 2026-12-24
+
+# Run Claude Code and Codex on Windows and Linux
+
+Trek ADE runs Claude Code and Codex side by side on Windows 11 and, as a preview, on Linux (Ubuntu 22.04, Debian 12, Fedora 36 or later). Each thread can have its own git worktree. You can also run both in a plain terminal, or in another app. We make Trek, so check what we say.
+
+## With Trek
+
+Trek is a free, open-source desktop app. It runs the `claude` and `codex` on your computer, signed in as they already are, and puts whatever waits on you in one inbox.
+
+### On Windows
+
+Run this in PowerShell.
+
+```
+irm https://trekdesktop.com/install.ps1 | iex
+```
+
+Or download [`Trek-Setup-x86_64.exe`](https://github.com/dokyit/Trek/releases/latest/download/Trek-Setup-x86_64.exe). The installer isn’t signed with a Windows certificate, so SmartScreen asks once. Click More info, then Run anyway.
+
+### On Linux
+
+This installs the AppImage, which updates itself. It needs GTK 3 and WebKitGTK 4.1, and names them if they’re missing.
+
+```
+curl -fsSL https://trekdesktop.com/install.sh | sh
+```
+
+On Ubuntu or Debian you can have the .deb instead. It doesn’t update itself. Trek tells you when a new version is out, and you download that.
+
+```
+curl -fsSL https://trekdesktop.com/install.sh | sh -s -- --deb
+```
+
+### Start both agents
+
+- Open your project and pick a Claude Code model for the new thread. If you have no agent yet, Trek offers to install Claude Code and sign you in.
+
+- If both agents will edit files, click the Local chip under the message box and choose New worktree before you send. The thread then works on a branch of its own.
+
+- Press Ctrl+\ to open a second thread beside it, pick a Codex model and do the same there.
+
+Claude Code and Codex in two panes of one Trek window.
+
+## What differs on each system
+
+Threads, approvals, worktrees, diffs and the terminal are in Trek on both. These parts differ.
+
+In Trek | Windows 11 | Linux, a preview
+
+Dictation | Yes, on the PC itself | No
+
+Computer use | In front, with your real pointer | In front, in an X11 session only
+
+Browser | Yes, with some extensions, and uBlock Origin if you import it | Yes, without the ad blocker and extensions
+
+iPhone tool | Yes, without the live screen | No
+
+iOS Simulator | No, it needs a Mac | No, it needs a Mac
+
+Where API keys are kept | Windows Credential Manager | GNOME Keyring or KWallet, which has to be running
+
+[The full list](https://github.com/dokyit/Trek/blob/main/docs/PARITY.md) goes feature by feature.
+
+## By hand, in two terminals
+
+You don’t need an app for two agents. Install both CLIs first. On Windows, in PowerShell:
+
+```
+irm https://claude.ai/install.ps1 | iex
+powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"
+```
+
+On Linux:
+
+```
+curl -fsSL https://claude.ai/install.sh | bash
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+Then make a worktree for each agent from your project folder. These commands are the same on both systems.
+
+```
+git worktree add ../myapp-claude -b claude-task
+git worktree add ../myapp-codex -b codex-task
+```
+
+Open two terminals, go into one folder in each, and run `claude` in the first and `codex` in the second. Windows Terminal [splits a window](https://learn.microsoft.com/en-us/windows/terminal/panes) with `Alt+Shift++`, and tmux does with `Ctrl-b %`.
+
+A new worktree has no `.env` and no installed packages. [What breaks, and the fix for each](https://trekdesktop.com/guides/parallel-coding-agents-git-worktrees/#what-breaks) covers those.
+
+## Windows itself or WSL
+
+Go by where your project lives. For a Windows project, run both agents on Windows. Codex has [a sandbox there](https://learn.chatgpt.com/docs/windows/windows-sandbox), and [Claude Code doesn’t](https://code.claude.com/docs/en/setup).
+
+If the project is inside WSL 2, or needs Linux tools, open the WSL terminal and use the Linux commands above. Trek doesn’t run agents inside WSL. The apps that do are below.
+
+## Other apps that run both
+
+From each maker’s own pages, checked on 24 December 2026. All of these are open source.
+
+App | Windows | Linux | Agents inside WSL
+
+[Emdash Classic](https://github.com/generalaction/emdash) | Yes | AppImage, .deb, RPM | Not stated
+
+[Orca](https://orca.dev/download) | x64 and Arm | x64 and Arm | [Yes](https://orca.dev/docs/wsl-hosts)
+
+[Pane](https://github.com/greenfield-inc/Pane) | x64 and Arm | x64 and Arm | Yes
+
+[Paseo](https://paseo.sh/download) | x64 and Arm | AppImage, RPM and more | Not stated
+
+[T3 Code](https://t3.codes/download) | Windows 10 and 11 | AppImage, .deb | [Yes](https://t3.codes/docs/install)
+
+[Trek](https://trekdesktop.com#with-trek) | Windows 11 | AppImage, .deb (preview) | No
+
+Conductor [isn’t available for Windows or Linux yet](https://www.conductor.build/docs/installation). Paradev has [an experimental Linux build](https://docs.paradev.com/install) and none for Windows. [Conductor alternatives](https://trekdesktop.com/guides/conductor-alternatives/) compares licences, worktrees and phone apps too.
+
+## If you use only one of them
+
+Each maker has an app for its own agent. The Claude app has Claude Code on Windows, and on Ubuntu and Debian [as a beta](https://code.claude.com/docs/en/desktop-linux). The ChatGPT app has Codex on Windows, and on Linux [as a preview](https://learn.chatgpt.com/docs/linux/linux-app). Our guides to [Claude Code on Windows](https://trekdesktop.com/guides/claude-code-desktop-app-windows/) and [Claude Code on Linux](https://trekdesktop.com/guides/claude-code-desktop-app-linux/) go through installing it and the errors you may meet.
+
+## Questions
+
+### Do I need WSL to run Claude Code and Codex on Windows?
+
+No. Both run on Windows itself. WSL 2 helps when your project lives in the Linux file system, or when you want Claude Code’s sandbox, which Windows alone doesn’t have.
+
+### Does Trek run agents inside WSL?
+
+No. It runs the agents installed on Windows. If your project lives in WSL, use Orca, Pane or T3 Code, or both CLIs in a WSL terminal.
+
+### Which Linux distributions does Trek run on?
+
+Any with glibc 2.35 or later, which Ubuntu 22.04, Debian 12 and Fedora 36 have, on x86_64 or Arm. There is an AppImage and a .deb. It is a preview.
+
+### Does Trek run on Windows 10?
+
+Windows 10 22H2 works, but we build and test for Windows 11, so we can’t promise it. On an Arm PC, Trek runs through Windows 11’s emulation.
+
+### Can both agents work on one project at the same time?
+
+Yes. Give each one its own git worktree, so neither runs tests on the other’s half-made change.
+
+## Sources
+
+- [Set up Claude Code](https://code.claude.com/docs/en/setup)
+
+- [Claude Desktop on Linux](https://code.claude.com/docs/en/desktop-linux)
+
+- [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)
+
+- [Windows sandbox, Codex docs](https://learn.chatgpt.com/docs/windows/windows-sandbox)
+
+- [ChatGPT desktop app for Linux](https://learn.chatgpt.com/docs/linux/linux-app)
+
+- [Panes, Windows Terminal docs](https://learn.microsoft.com/en-us/windows/terminal/panes)
+
+- [Download Orca](https://orca.dev/download)
+
+- [WSL hosts, Orca docs](https://orca.dev/docs/wsl-hosts)
+
+- [Emdash README](https://github.com/generalaction/emdash)
+
+- [Pane README](https://github.com/greenfield-inc/Pane)
+
+- [Download Paseo](https://paseo.sh/download)
+
+- [Download T3 Code](https://t3.codes/download)
+
+- [Install T3 Code](https://t3.codes/docs/install)
+
+- [Install, Conductor docs](https://www.conductor.build/docs/installation)
+
+- [Install, Paradev docs](https://docs.paradev.com/install)
+
+- [Trek README](https://github.com/dokyit/Trek)
+
+- [Every Trek feature by platform (docs/PARITY.md)](https://github.com/dokyit/Trek/blob/main/docs/PARITY.md)
+
+---
+
 URL: https://trekdesktop.com/guides/claude-code-desktop-app-windows/
-Updated: 2026-12-14
+Updated: 2026-12-24
 
 # Claude Code on Windows
 
@@ -2453,6 +2635,8 @@ powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1
 
 It can run commands in [a sandbox on Windows itself](https://learn.chatgpt.com/docs/windows/windows-sandbox), which needs an administrator’s approval to set up on some PCs.
 
+[Claude Code and Codex on Windows and Linux](https://trekdesktop.com/guides/run-claude-code-and-codex-on-windows-and-linux/) puts the two side by side.
+
 ## Questions
 
 ### Does Claude Code need WSL on Windows?
@@ -2502,7 +2686,7 @@ Yes. Claude Code and the Claude desktop app both support ARM64. Trek has an x64 
 ---
 
 URL: https://trekdesktop.com/guides/claude-code-desktop-app-linux/
-Updated: 2026-12-14
+Updated: 2026-12-24
 
 # Claude Code and Claude Desktop on Linux
 
@@ -2666,6 +2850,8 @@ curl -fsSL https://chatgpt.com/codex/install.sh | sh
 ```
 
 OpenAI’s [ChatGPT desktop app](https://learn.chatgpt.com/docs/linux/linux-app), which has Codex in it, is in preview for Ubuntu 24.04 and 26.04, Debian 13, Fedora 43 and 44, and Arch.
+
+[Claude Code and Codex on Windows and Linux](https://trekdesktop.com/guides/run-claude-code-and-codex-on-windows-and-linux/) puts the two side by side.
 
 ## Questions
 
@@ -3306,7 +3492,7 @@ Checked 16 December 2026
 
 - [T3 Code alternativesWho should stay with T3 Code, and which app fits if you leave. Orca, Pane, Paseo, Trek and others, from their own docs on 14 December 2026.](https://trekdesktop.com/guides/t3-code-alternatives/)
 
-- [Conductor alternativesPane, Paseo, T3 Code, Orca and Trek let you follow coding agents from a phone. Who should stay with Conductor, from each app’s own pages on 16 December 2026.](https://trekdesktop.com/guides/conductor-alternatives/)
+- [Conductor alternativesTrek ADE, Orca, Emdash Classic, Pane, Paseo and T3 Code run Claude Code and Codex in parallel on Mac, Windows and Linux. Licences, worktrees and phone apps.](https://trekdesktop.com/guides/conductor-alternatives/)
 
 ## Feature comparison
 
@@ -3987,7 +4173,7 @@ Agent CLIs each app names on its own pages, counted from the table on each compa
 
 - [Cloud workspaces that keep running with the app closed, and that teammates can share, on its paid plans](https://www.conductor.build/docs/cloud/faq).
 
-- [An iOS app](https://www.conductor.build/changelog/0.90.0-conductor-for-ios) for cloud workspaces, and for [the local workspaces on your Mac through Remote Control, which it calls experimental](https://www.conductor.build/docs/reference/remote-control).
+- [An iOS app](https://www.conductor.build/changelog/0.90.0-conductor-for-ios) for cloud workspaces, and for [the local workspaces on your Mac through Remote Control](https://www.conductor.build/docs/reference/remote-control).
 
 - [A Checks tab](https://www.conductor.build/docs/reference/checks) that gathers CI, deployments, review threads and todos before a merge, and [stacked pull requests](https://www.conductor.build/changelog/0.80.0-stacks).
 
@@ -4031,13 +4217,13 @@ In Conductor each task gets a workspace with its own worktree, branch, terminal 
 
 [Conductor bundles Claude Code, Codex, OpenCode and Muse Code. Antigravity installs from its settings, and Grok Build runs through an API](https://www.conductor.build/docs/reference/harnesses). [It can use your own Claude Code or Codex instead](https://www.conductor.build/docs/troubleshooting/issues). Trek starts the agent CLIs you have, and also runs API keys and local models.
 
-Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](https://trekdesktop.com/support/#trek-plus) adds more computers and phone features. [Conductor alternatives](https://trekdesktop.com/guides/conductor-alternatives/) sets both phone apps beside those of Pane, Paseo, T3 Code and Orca.
+Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](https://trekdesktop.com/support/#trek-plus) adds more computers and phone features. [Open-source Conductor alternatives](https://trekdesktop.com/guides/conductor-alternatives/) sets both beside Orca, Emdash Classic, Pane, Paseo and T3 Code, on the desktop and on a phone.
 
 ## FAQ
 
 ### Is Conductor still being developed?
 
-Yes, by its own account. [Its 4 November changelog](https://www.conductor.build/changelog/0.93.0-conductor-is-joining-meta) first planned to make Conductor Cloud read-only on 13 November and shut it on 20 November. That plan is now struck through, and [a post on 13 November](https://www.conductor.build/changelog/0.94.2-conductor-is-back) says Conductor isn’t shutting down. [Its latest release was 0.105.0, on 11 December 2026](https://www.conductor.build/changelog/0.105.0-gpt-6-3-astra).
+Yes, by its own account. [Its 4 November changelog](https://www.conductor.build/changelog/0.93.0-conductor-is-joining-meta) first planned to make Conductor Cloud read-only on 13 November and shut it on 20 November. That plan is now struck through, and [a post on 13 November](https://www.conductor.build/changelog/0.94.2-conductor-is-back) says Conductor isn’t shutting down. It has kept [releasing new versions](https://www.conductor.build/changelog) since.
 
 ### Can I move from Conductor to Trek?
 
@@ -6142,13 +6328,67 @@ T3 Code, Orca, Pane, Paseo and Trek run on both, with Trek’s Linux build a pre
 ---
 
 URL: https://trekdesktop.com/guides/conductor-alternatives/
-Updated: 2026-12-16
+Updated: 2026-12-24
 
-# Conductor alternatives with a phone app
+# Open-source Conductor alternatives for Mac, Windows and Linux
 
-Pane, Paseo, T3 Code, Orca and Trek all let you follow your agents from a phone, and they run on Windows and Linux as well as a Mac. Conductor has an iPhone app too, so with a Mac and an iPhone you may not need to switch. Trek is ours, so check what we say about it.
+Trek ADE, Orca, Emdash Classic and others run Claude Code and Codex in parallel, as Conductor does on a Mac. Trek is free, open source under Apache 2.0, and runs on macOS and Windows 11, with Linux as a preview. It gives a thread its own git worktree when you choose. Trek is ours, so check what we say.
 
-Updated 16 December 2026
+Updated 24 December 2026
+
+## The alternatives compared
+
+All of these run Claude Code and Codex on your own computer, with the logins you already have. Conductor is first, and the rest go by name.
+
+App | Runs on | Licence | Worktree per task
+
+[Conductor](https://trekdesktop.com/compare/conductor/) | [macOS only](https://www.conductor.build/docs/installation) | [Proprietary](https://www.conductor.build/terms) | [Yes](https://www.conductor.build/docs/concepts/git-worktrees)
+
+[Emdash Classic](https://emdash.com/classic) | macOS, Windows, Linux | [Apache-2.0](https://github.com/generalaction/emdash) | [Yes](https://emdash.com/docs/tasks)
+
+[Nimbalyst](https://nimbalyst.com/) | macOS, Windows, Linux | [MIT](https://nimbalyst.com/open-source/) | [When you choose](https://nimbalyst.com/docs/developer-features/worktrees/)
+
+[Orca](https://trekdesktop.com/compare/orca/) | [macOS, Windows, Linux](https://orca.dev/download) | [MIT](https://github.com/stablyai/orca) | [Yes](https://orca.dev/docs/model/worktrees)
+
+[Pane](https://runpane.com/) | macOS, Windows, Linux | [AGPL-3.0](https://github.com/greenfield-inc/Pane) | [Yes](https://runpane.com/docs/panes-and-worktrees)
+
+[Paradev](https://docs.paradev.com/install) | macOS, Linux (experimental) | [MIT](https://paradev.com/blog/paradev-is-now-mit) | [Yes](https://docs.paradev.com/workspaces)
+
+[Paseo](https://paseo.sh/) | [macOS, Windows, Linux](https://paseo.sh/download) | [Apache-2.0](https://github.com/getpaseo/paseo) | When you choose
+
+[T3 Code](https://trekdesktop.com/compare/t3-code/) | [macOS, Windows, Linux](https://t3.codes/docs/install) | MIT | [When you choose](https://t3.codes/docs)
+
+[Trek](https://trekdesktop.com#trek) | macOS, Windows 11, Linux (preview) | [Apache-2.0](https://github.com/dokyit/Trek) | [When you choose](https://trekdesktop.com/features/worktrees/)
+
+The facts on this page come from each maker’s own pages, checked on 24 December 2026. Nothing is scored here. [Our ranking of 15 apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) has scores on seven stated criteria, though Paseo isn’t in it.
+
+## Which one to pick
+
+- Closest to Conductor. Emdash Classic and Pane make a worktree for each task, run your setup script in it ([Emdash](https://emdash.com/docs/project-config), [Pane](https://runpane.com/docs/configuration)) and [give it ten ports](https://runpane.com/docs/environment-variables). Emdash Classic still gets fixes, but its maker’s new work goes into Emdash 2.0, which is for teams.
+
+- One inbox for every agent. Trek puts the threads waiting on you at the top, and runs models on an API key or on your own computer too.
+
+- Your code lives in WSL. [Orca](https://orca.dev/docs/wsl-hosts), Pane and [T3 Code](https://t3.codes/docs/install) run agents inside it. Trek doesn’t.
+
+- Agents on a server. [T3 Code](https://trekdesktop.com#t3-code) and [Paseo](https://trekdesktop.com#paseo) keep them on a machine that is always on, and you follow them from anywhere.
+
+- Any agent with a command line. Orca and Pane run whatever works in a terminal.
+
+Not on a Mac? [Claude Code and Codex on Windows and Linux](https://trekdesktop.com/guides/run-claude-code-and-codex-on-windows-and-linux/) has the install commands and what differs.
+
+## Trek as a Conductor alternative
+
+We make Trek. It is a free desktop app that runs Claude Code, Codex and other agents in threads side by side, with one inbox for whatever waits on you.
+
+- A thread works in your project folder, or in a worktree and branch of its own if you pick New worktree. Trek copies your `.env` in, and never deletes a worktree on its own.
+
+- You read each turn’s diff, comment on a line, undo a turn, and open or merge the pull request from the thread.
+
+- It needs no Trek account. Your agents keep the logins they have.
+
+Claude Code and Codex in two panes of one Trek window.
+
+Conductor does some things Trek doesn’t. It has cloud workspaces, a setup script for each workspace and a range of ports for each. [Trek and Conductor, fact by fact](https://trekdesktop.com/compare/conductor/), has both sides.
 
 ## Who should stay with Conductor
 
@@ -6160,61 +6400,63 @@ Conductor is a Mac app from Meta, [free to use](https://www.conductor.build/docs
 
 - You work with other people in the same workspace. [Teammates can open yours](https://www.conductor.build/docs/cloud) and prompt the same agent. That is on the Team plan, which is by invitation for now.
 
-The iPhone app was made for cloud workspaces. For the ones on your Mac, turn on [Remote Control](https://www.conductor.build/docs/reference/remote-control), which Conductor calls experimental. Your Mac has to be awake with Conductor open, and both devices need the same Conductor account. Conductor’s pages aren’t clear on whether this needs a paid plan. The [cloud FAQ](https://www.conductor.build/docs/cloud/faq) lists the phone app under Pro, and the Remote Control page names no plan.
+The iPhone app was made for cloud workspaces. For the ones on your Mac, turn on [Remote Control](https://www.conductor.build/docs/reference/remote-control). Your Mac has to be awake with Conductor open, and both devices need the same Conductor account. Conductor’s pages aren’t clear on whether this needs a paid plan. The [cloud FAQ](https://www.conductor.build/docs/cloud/faq) lists the phone app under Pro, and the Remote Control page names no plan.
 
 Through it you can start a workspace, read a chat, send a message and stop an agent. Since [version 0.103.0](https://www.conductor.build/changelog/0.103.0-antigravity-in-conductor) you can also answer an agent’s question or its plan. The pages we read don’t say whether you can approve a single command from the phone, so try that first if you need it.
 
-## What each app gives your phone
+## Follow your agents from a phone
 
-App | iPhone | Android | Away from your own Wi-Fi | Runs your agents on | Licence
+Every app here but Emdash Classic lets you follow your agents from a phone. What differs is Android, and how the phone reaches your computer when you’re out.
 
-[Conductor](https://trekdesktop.com#who-should-stay) | [App Store, iOS 26](https://apps.apple.com/us/app/conductor-build/id6791228564) | None listed | With a Conductor account on both | [macOS](https://www.conductor.build/docs/installation) | [Proprietary](https://www.conductor.build/terms)
+App | iPhone | Android | Away from home
 
-[Orca](https://trekdesktop.com#orca) | [App Store, in beta](https://orca.dev/docs/mobile) | Google Play or an APK, in beta | Through its relay with a sign-in, or Tailscale | macOS, Windows, Linux | [MIT](https://github.com/stablyai/orca)
+[Conductor](https://trekdesktop.com#who-should-stay) | [App Store, iOS 26](https://apps.apple.com/us/app/conductor-build/id6791228564) | None listed | With a Conductor account on both
 
-[Pane](https://trekdesktop.com#pane) | [App Store, or TestFlight in the EU](https://runpane.com/docs/phone) | An APK you install yourself | Yes, with no account or Tailscale | [macOS, Windows, Linux](https://runpane.com/) | [AGPL-3.0](https://github.com/greenfield-inc/Pane)
+[Nimbalyst](https://trekdesktop.com#paradev-and-nimbalyst) | [App Store](https://nimbalyst.com/docs/mobile/mobile-app/) | None listed | With a sign-in on both
 
-[Paradev](https://trekdesktop.com#paradev-and-nimbalyst) | [App Store, iOS 26, on the Pro plan](https://docs.paradev.com/mobile) | Google Play, on the Pro plan | With a Paradev account on both | [macOS, Linux (experimental)](https://docs.paradev.com/install) | [MIT](https://paradev.com/blog/paradev-is-now-mit)
+[Orca](https://trekdesktop.com#orca) | [App Store, in beta](https://orca.dev/docs/mobile) | Google Play or an APK, in beta | Through its relay with a sign-in, or Tailscale
 
-[Paseo](https://trekdesktop.com#paseo) | [App Store](https://paseo.sh/download) | Google Play or an APK | [Through its relay once you turn it on, or Tailscale](https://paseo.sh/docs/connectivity) | macOS, Windows, Linux | [Apache-2.0](https://github.com/getpaseo/paseo)
+[Pane](https://trekdesktop.com#pane) | [App Store, or TestFlight in the EU](https://runpane.com/docs/phone) | An APK you install yourself | Yes, with no account or Tailscale
 
-[T3 Code](https://trekdesktop.com#t3-code) | [App Store](https://t3.codes/download) | Google Play | [Through T3 Connect with a sign-in, or Tailscale](https://t3.codes/docs/remote-access) | macOS, Windows, Linux | MIT
+[Paradev](https://trekdesktop.com#paradev-and-nimbalyst) | [App Store, iOS 26, on the Pro plan](https://docs.paradev.com/mobile) | Google Play, on the Pro plan | With a Paradev account on both
 
-[Trek](https://trekdesktop.com#trek) | [App Store, iOS 26](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022) | [In the phone’s browser](https://trekdesktop.com/remote/) | Only with Tailscale | macOS, Windows, Linux (preview) | Apache-2.0
+[Paseo](https://trekdesktop.com#paseo) | [App Store](https://paseo.sh/download) | Google Play or an APK | [Through its relay once you turn it on, or Tailscale](https://paseo.sh/docs/connectivity)
 
-The facts here come from each maker’s own pages, read on 16 December 2026. The rows go by name, after Conductor. In all of them the agents can run on your own computer, which then has to stay awake.
+[T3 Code](https://trekdesktop.com#t3-code) | [App Store](https://t3.codes/download) | Google Play | [Through T3 Connect with a sign-in, or Tailscale](https://t3.codes/docs/remote-access)
+
+[Trek](https://trekdesktop.com#trek-on-a-phone) | [App Store, iOS 26](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022) | [In the phone’s browser](https://trekdesktop.com/remote/) | Only with Tailscale
+
+In all of them the agents can run on your own computer, which then has to stay awake.
 
 Some can run in a cloud instead. Conductor and Paradev have paid ones. [Pane Cloud](https://runpane.com/cloud) is an alpha, free for now. Orca can [start a cloud machine](https://orca.dev/docs/ways-to-run) with a provider you pay.
 
-Nothing is scored here. [Our ranking of 15 apps](https://trekdesktop.com/guides/best-apps-to-run-coding-agents/) has scores on seven stated criteria. Paseo isn’t in it.
-
-## Pane, to answer from any network
+### Pane, to answer from any network
 
 Pane works away from home with nothing more to set up. You [scan one code and it works on any network](https://runpane.com/docs/phone), with no account and no Tailscale. Its [relays pass on an encrypted connection they can’t read](https://runpane.com/).
 
 When an agent needs a decision, a card in Approvals shows the question and a few choices. You can answer [from the card or from a notification](https://apps.apple.com/us/app/pane-remote-coding-agents/id6808839038), and on an Apple Watch too. It runs any agent that works in a terminal.
 
-## Paseo, for the whole app on a phone
+### Paseo, for the whole app on a phone
 
 Paseo says [its phone app has everything the desktop one has](https://paseo.sh/), including the diffs, terminals and files. The same app opens in a browser.
 
 It runs a small server on your computer, or on [another machine you own](https://github.com/getpaseo/paseo), and the phone connects to that. The [encrypted relay is off until you turn it on](https://paseo.sh/docs/connectivity). It is free and needs no login.
 
-## T3 Code, for agents on a server
+### T3 Code, for agents on a server
 
 T3 Code’s phone apps let you [approve steps, review pull requests and steer threads](https://t3.codes/docs/faq). Agents can run on a server that is always on, and the same threads show on your desktop, in a browser and on your phone.
 
 T3 Connect links up to three host computers for free. You need to [sign in to it for push alerts](https://t3.codes/docs/mobile-notifications), even if you connect over Tailscale. If T3 Code doesn’t fit either, we have [a list of alternatives to that](https://trekdesktop.com/guides/t3-code-alternatives/).
 
-## Orca, for a terminal in your pocket
+### Orca, for a terminal in your pocket
 
 [Orca’s phone app](https://orca.dev/docs/mobile) shows each agent as a chat or as its raw terminal, with keys such as Tab and Ctrl that a phone keyboard lacks. You can edit files, review changes and commit from it. The phone app is in beta.
 
 Orca [starts agents with their permission prompts bypassed](https://orca.dev/docs/agents/supported), so there may be nothing to approve. Choose Manual under Settings, Agents, Agent Permissions if you want to be asked.
 
-## Trek, for one inbox on a phone
+### Trek, for one inbox on a phone
 
-We make Trek. It is a free desktop app that runs Claude Code, Codex, Grok Build, GitHub Copilot and other agents, and models from Ollama or LM Studio. On the phone, the threads waiting on you sit at the top, and each one says why in words.
+On the phone, the threads waiting on you sit at the top, and each one says why in words.
 
 You can allow or deny a command, answer a question, approve a plan and send the next message. [Trek for iPhone and iPad](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022) does all of that free with one paired computer. [Trek Plus](https://trekdesktop.com/support/#trek-plus) adds more computers and starting new threads from the phone.
 
@@ -6230,15 +6472,13 @@ The phone connects straight to your computer, with no Trek account and no server
 
 - Trek has no cloud workspaces and no version for a server. To run agents with your computer off, stay with Conductor, or put T3 Code, Paseo, Pane or Orca on a server.
 
-[Trek and Conductor, fact by fact](https://trekdesktop.com/compare/conductor/), has the desktop side.
-
-## Two more to know about
+### Two more to know about
 
 [Paradev](https://docs.paradev.com/mobile), once called Superset, is close to Conductor in shape, with a workspace per task and paid cloud ones. Its phone apps start agents, answer them and merge pull requests. They need [the Pro plan](https://paradev.com/pricing). It doesn’t run on Windows.
 
 [Nimbalyst](https://nimbalyst.com/docs/mobile/mobile-app/) has an iPhone app that answers tool permissions, plans and commit proposals, and tells you only when you’re away from the desk. Its pages list no Android app. It is [free and MIT-licensed](https://nimbalyst.com/open-source/), for macOS, Windows and Linux.
 
-## If you only use one agent
+### If you only use one agent
 
 You may not need another desktop app. Claude Code, Codex and GitHub Copilot CLI can each be followed from their maker’s own phone app. [How to approve a coding agent from your phone](https://trekdesktop.com/guides/approve-coding-agent-from-phone/) covers all three.
 
@@ -6256,21 +6496,29 @@ Trek can bring the worktrees in. Settings › Import Threads lists the ones Cond
 
 ## Questions
 
-### Does Conductor have a phone app?
-
-Yes, for iPhone. Conductor for iOS has been on the App Store since September 2026 and was made for cloud workspaces. An experimental setting called Remote Control lets it work in the local workspaces on your Mac too. Its pages list no Android app.
-
-### Which Conductor alternative has an Android app?
-
-Pane, Paseo, T3 Code, Orca and Paradev do. Pane’s is a file you install yourself, and Paradev’s needs its Pro plan. Trek has no Android app, so an Android phone uses Trek in its browser.
-
 ### Is there a Conductor for Windows or Linux?
 
-No. Conductor’s install page says it isn’t available for Windows or Linux yet. Pane, Paseo, T3 Code, Orca and Trek run on both, with Trek’s Linux build a preview.
+No. Conductor’s install page says it isn’t available for Windows or Linux yet. Trek, Orca, Emdash Classic, Pane, Paseo, T3 Code and Nimbalyst run on both, with Trek’s Linux build a preview.
+
+### Is Conductor open source?
+
+No. Its terms make it proprietary, and it has no public source. Trek, Emdash Classic and Paseo are open source under Apache 2.0, Orca, T3 Code, Paradev and Nimbalyst under MIT, and Pane under AGPL 3.0.
+
+### Do these apps give each agent its own git worktree?
+
+Orca, Emdash Classic, Pane and Paradev do it for each task. In Trek, Paseo, T3 Code and Nimbalyst you choose it.
+
+### Which Conductor alternative has a phone app?
+
+Trek, Orca, Pane, Paseo, T3 Code, Paradev and Nimbalyst have one for iPhone. Orca, Pane, Paseo, T3 Code and Paradev have one for Android too. An Android phone uses Trek in its browser.
+
+### Does Conductor have a phone app?
+
+Yes, for iPhone. It works in cloud workspaces, and in the local ones on your Mac through a setting called Remote Control. Its pages list no Android app.
 
 ### Do my agents stop when I close my laptop?
 
-On your own computer, yes, in all of these apps. To shut the laptop, run the agents somewhere else. Conductor and Paradev have paid cloud workspaces, and Pane Cloud is a free alpha. T3 Code, Paseo, Pane and Orca can also run on a server of yours.
+On your own computer, yes, in all of these apps. To shut the laptop, run the agents somewhere else. Conductor and Paradev have cloud workspaces, and Pane Cloud is an alpha. T3 Code, Paseo, Pane and Orca can also run on a server of yours, and Emdash Classic can work on one over SSH.
 
 ## Sources
 
@@ -6343,6 +6591,30 @@ On your own computer, yes, in all of these apps. To shut the laptop, run the age
 - [Trek on the App Store](https://apps.apple.com/us/app/trek-coding-agent-inbox/id6844135022)
 
 - [git worktree](https://git-scm.com/docs/git-worktree)
+
+- [Conductor 0.106.0 changelog, Remote Control](https://www.conductor.build/changelog)
+
+- [Git worktrees, Conductor docs](https://www.conductor.build/docs/concepts/git-worktrees)
+
+- [Emdash Classic](https://emdash.com/classic)
+
+- [Emdash README](https://github.com/generalaction/emdash)
+
+- [Tasks, Emdash docs](https://emdash.com/docs/tasks)
+
+- [Worktrees, Orca docs](https://orca.dev/docs/model/worktrees)
+
+- [Download Orca](https://orca.dev/download)
+
+- [Panes and worktrees, Pane docs](https://runpane.com/docs/panes-and-worktrees)
+
+- [T3 Code docs](https://t3.codes/docs)
+
+- [Install T3 Code](https://t3.codes/docs/install)
+
+- [Workspaces, Paradev docs](https://docs.paradev.com/workspaces)
+
+- [Worktrees, Nimbalyst docs](https://nimbalyst.com/docs/developer-features/worktrees/)
 
 ---
 

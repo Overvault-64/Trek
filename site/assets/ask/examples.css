@@ -47,7 +47,7 @@
 .record i { width: 36%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, #f6e4d5 6%, #f96b45 7% 53%, #2b1d2c 54% 55%, #f96b45 56%); }
 .sleeve { border-radius: .7cqw; overflow: hidden; rotate: -5deg; }
 .sleeve svg { width: 100%; }
-.sleeve b, .tape-label b { font: 600 9cqw/1 var(--mark); letter-spacing: -.06em; color: #15192d; }
+.sleeve b, .tape-label b { font: 600 9cqw/1 var(--display); letter-spacing: -.06em; color: #15192d; }
 .sleeve b { position: absolute; top: 6%; left: 6%; }
 .cassette { width: 62cqw; height: 39cqw; rotate: -6deg; background: #232335; border: .8cqw solid #151523; box-shadow: inset 0 0 0 .4cqw #454455, 0 3cqw 5cqw -1.5cqw #15214d80; border-radius: 3cqw; }
 .tape-label { margin: 3cqw; padding: 1cqw 3cqw 3cqw; border-radius: 1.4cqw; background: linear-gradient(#fff4db 44%, #edaedb 44% 62%, #9a85f1 62% 80%, #6064ca 80%); text-align: left; }
@@ -113,17 +113,24 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
   .pick-result { bottom: 8%; }
   .cat-bar { height: 14%; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .relay.is-in li:not(:last-child)::after { animation: review 1.25s ease-in-out both; }
-  .relay.is-in li:nth-child(2)::after { animation-delay: 1.25s; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* One step at a time while it plays (examples.js sets data-step). An agent still to come waits
+     as a quiet tile, and its words keep their place. */
+  .relay :is(p, strong) { transition: opacity 260ms ease-out, color 260ms ease-out; }
+  .relay:is([data-step="1"], [data-step="2"]) li:nth-child(3) p, .relay[data-step="1"] li:nth-child(2) p { opacity: 0; }
+  .relay:is([data-step="1"], [data-step="2"]) li:nth-child(3) strong, .relay[data-step="1"] li:nth-child(2) strong { color: var(--ink-2); }
+  .relay:is([data-step="1"], [data-step="2"]) li:nth-child(3) .agent-tile, .relay[data-step="1"] li:nth-child(2) .agent-tile {
+    --tile: var(--surface); color: color-mix(in srgb, var(--ink-2) 60%, var(--surface)); box-shadow: inset 0 0 0 1px var(--bd-2);
+  }
+  .relay[data-step] li::after { opacity: 0; }
+  .relay[data-step] li.sending::after { opacity: 1; animation: review 1s ease-in-out both; }
   @keyframes review { from { left: 50%; } to { left: 150%; } }
   @media (max-width: 800px) {
-    .relay.is-in li:not(:last-child)::after { animation-name: review-down; }
+    .relay[data-step] li.sending::after { animation-name: review-down; }
     @keyframes review-down { from { top: 24px; } to { top: calc(100% + 50px); } }
   }
-  .relay.is-in .agent-tile { animation: receive 480ms var(--spring) backwards; }
-  .relay li:nth-child(2) .agent-tile { animation-delay: 1.2s; }
-  .relay li:nth-child(3) .agent-tile { animation-delay: 2.45s; }
+  .relay[data-step="2"] li:nth-child(2) .agent-tile, .relay[data-step="3"] li:nth-child(3) .agent-tile { animation: receive 480ms var(--spring); }
+  .relay[data-step="2"] li:nth-child(2) p, .relay[data-step="3"] li:nth-child(3) p { animation: unfold 340ms var(--out); }
   @keyframes receive { from { scale: .88; } }
   .music, .cat-page { transition: background-color 320ms ease; }
   .music.is-in:not(:has([value="tape"]:checked)) .record { animation: slide-disc 920ms var(--out); }
@@ -162,7 +169,7 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
   position: absolute; inset: auto 0 0; height: 76px; display: flex; justify-content: center;
   align-items: center; gap: 10px; background: linear-gradient(#8a7af0,#5c4ac1);
   box-shadow: inset 0 2px 1px #ffffff66, 0 5px #463599, 0 -3px 8px #26195f33;
-  border-radius: 10px 10px 20px 20px; color: white; font: 600 22px/1 var(--mark);
+  border-radius: 10px 10px 20px 20px; color: white; font: 600 22px/1 var(--display);
 }
 .waiting {
   display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
@@ -198,7 +205,7 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
 .slip button:hover { text-decoration: underline; }
 .all-clear { align-self: center; justify-items: center; color: white; gap: 4px; }
 .all-clear svg { width: 128px; margin-bottom: 8px; }
-.all-clear strong { font: 600 26px/1.2 var(--mark); }
+.all-clear strong { font: 600 26px/1.2 var(--display); }
 .tray:has(.all-clear:not([hidden]))::before { top: 0; }
 .all-clear strong:focus-visible { outline-color: white; }
 .all-clear:not([hidden]) + .tray-front .waiting { color: #514399; }

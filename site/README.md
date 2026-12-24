@@ -28,7 +28,7 @@ site/
   assets/ask/           shared styles, platform detection and interactions
   assets/img/ask/       the real captures those pages show, Paper and Night, at 2x with half-size
                         copies (@1x); where each came from is in script/site/ask/README.md
-  assets/fonts/         Spectral, Bricolage Grotesque (the wordmark) and JetBrains Mono, with their OFL licences
+  assets/fonts/         Spectral and JetBrains Mono, with their OFL licences
   assets/img/           mark.svg (the shipping mark, the only copy of its shape), icons, the share
                         image
   _headers  _redirects  Cloudflare Pages: security headers, caching, short addresses
@@ -130,9 +130,8 @@ These places say a state in words, and should be read again when it changes:
 
 | Face | Use | File |
 |---|---|---|
-| System display face | Titles and section numbers | Built in |
+| System display face | Wordmark, titles and section numbers | Built in |
 | System text face | Body copy and controls | Built in |
-| Bricolage Grotesque | Wordmark | `BricolageGrotesque.woff2` |
 | JetBrains Mono | Commands and code | `JetBrainsMono-Regular.woff2` |
 
 The local files have SIL Open Font License 1.1 licences beside them.

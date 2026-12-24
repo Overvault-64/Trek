@@ -27,8 +27,9 @@ python3 script/site/ask/build.py && python3 script/site/stamp.py site
   docs each fact came from; `related` links other pages of the site.
 - Every page carries the same Organization and SoftwareApplication markup (`org_ld`, `app_ld`). Its
   `softwareVersion` is the latest GitHub release's when the site is built.
-- After a change is live, `python3 script/site/indexnow.py` sends the sitemap's addresses to Bing
-  and the other IndexNow engines (the key is `site/<key>.txt`).
+- After a push to main, `.github/workflows/indexnow.yml` waits until the pages it changed are live and
+  sends their addresses to Bing and the other IndexNow engines (`script/site/indexnow.py`; the key is
+  `site/<key>.txt`).
 - `data.json` holds the full feature list ("Everything Trek does") and the system icons.
 
 ## Where the captures come from

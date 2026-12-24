@@ -46,13 +46,13 @@ In Conductor each task gets a workspace with its own worktree, branch, terminal 
 
 [Conductor bundles Claude Code, Codex, OpenCode and Muse Code. Antigravity installs from its settings, and Grok Build runs through an API](https://www.conductor.build/docs/reference/harnesses). [It can use your own Claude Code or Codex instead](https://www.conductor.build/docs/troubleshooting/issues). Trek starts the agent CLIs you have, and also runs API keys and local models.
 
-Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](/support/#trek-plus) adds more computers and phone features. [Conductor alternatives](/guides/conductor-alternatives/) sets both phone apps beside those of Pane, Paseo, T3 Code and Orca.
+Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an iOS app. Trek’s is free with one computer, and [optional Trek Plus](/support/#trek-plus) adds more computers and phone features. [Open-source Conductor alternatives](/guides/conductor-alternatives/) sets both beside Orca, Emdash Classic, Pane, Paseo and T3 Code, on the desktop and on a phone.
 
 ## What Conductor does better
 
 - [A setup script](https://www.conductor.build/docs/configure-your-project) and [its own range of 10 ports](https://www.conductor.build/docs/reference/environment-variables) for each local workspace.
 - [Cloud workspaces that keep running with the app closed, and that teammates can share, on its paid plans](https://www.conductor.build/docs/cloud/faq).
-- [An iOS app](https://www.conductor.build/changelog/0.90.0-conductor-for-ios) for cloud workspaces, and for [the local workspaces on your Mac through Remote Control, which it calls experimental](https://www.conductor.build/docs/reference/remote-control).
+- [An iOS app](https://www.conductor.build/changelog/0.90.0-conductor-for-ios) for cloud workspaces, and for [the local workspaces on your Mac through Remote Control](https://www.conductor.build/docs/reference/remote-control).
 - [A Checks tab](https://www.conductor.build/docs/reference/checks) that gathers CI, deployments, review threads and todos before a merge, and [stacked pull requests](https://www.conductor.build/changelog/0.80.0-stacks).
 - [Ship it](https://www.conductor.build/docs/guides/review-and-merge), one button that has the agent open the pull request, fix its CI failures and conflicts, and merge it.
 - [Several repositories in one local workspace, on for everyone since 0.103.0 on 3 December 2026](https://www.conductor.build/changelog/0.103.0-antigravity-in-conductor).
@@ -71,7 +71,7 @@ Trek has no cloud workspaces, and its desktop app has no paid plan. Both have an
 
 ### Is Conductor still being developed?
 
-Yes, by its own account. [Its 4 November changelog](https://www.conductor.build/changelog/0.93.0-conductor-is-joining-meta) first planned to make Conductor Cloud read-only on 13 November and shut it on 20 November. That plan is now struck through, and [a post on 13 November](https://www.conductor.build/changelog/0.94.2-conductor-is-back) says Conductor isn’t shutting down. [Its latest release was 0.105.0, on 11 December 2026](https://www.conductor.build/changelog/0.105.0-gpt-6-3-astra).
+Yes, by its own account. [Its 4 November changelog](https://www.conductor.build/changelog/0.93.0-conductor-is-joining-meta) first planned to make Conductor Cloud read-only on 13 November and shut it on 20 November. That plan is now struck through, and [a post on 13 November](https://www.conductor.build/changelog/0.94.2-conductor-is-back) says Conductor isn’t shutting down. It has kept [releasing new versions](https://www.conductor.build/changelog) since.
 
 ### Can I move from Conductor to Trek?
 

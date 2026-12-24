@@ -108,6 +108,7 @@ GUIDE_LABELS = {
     "agent-checks-its-change-in-a-browser": "Browser checks",
     "claude-code-desktop-app-linux": "Claude Code on Linux",
     "claude-code-desktop-app-windows": "Claude Code on Windows",
+    "run-claude-code-and-codex-on-windows-and-linux": "Windows and Linux",
 }
 
 

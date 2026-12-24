@@ -1,6 +1,5 @@
 /* Faces, the app's own colours, reset, and what a browser draws by itself.
-   Bricolage for the wordmark and home headings, system faces for reading, JetBrains Mono for code. */
-@font-face { font-family: "Bricolage Grotesque"; src: url("/assets/fonts/BricolageGrotesque.woff2?v=a79fdb52") format("woff2"); font-weight: 200 800; font-display: swap; }
+   The system's own faces for the wordmark, headings and text, JetBrains Mono for code. */
 @font-face { font-family: "JetBrains Mono"; src: url("/assets/fonts/JetBrainsMono-Regular.woff2?v=8a06596f") format("woff2"); font-weight: 400; font-display: swap; }
 
 :root {
@@ -17,7 +16,6 @@
   /* The longest line of running text: 70 to 78 characters. In em, because a ch is as wide as a
      zero, and in SF that is a third wider than a letter: 68ch held 95 characters. */
   --measure: 34em;
-  --mark: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
   --track: 0.35;
   /* How many ems the widest line of the first answer and of the closing line takes in --display:
      their size is the room beside the card divided by it. */
@@ -60,7 +58,7 @@ code, kbd, pre { font-family: var(--mono); }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .sprite .stroke, .stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.lockup { display: inline-flex; align-items: center; gap: 9px; font: 600 var(--section)/1 var(--mark); letter-spacing: -0.035em; }
+.lockup { display: inline-flex; align-items: center; gap: 9px; font: 600 var(--section)/1 var(--display); letter-spacing: -0.03em; }
 .lockup .mark { width: 24px; height: 24px; fill: currentColor; }
 .tag { font: 600 var(--note)/1 var(--text); letter-spacing: 0.01em; padding: 3px 7px; border-radius: 5px; margin-left: 6px; white-space: nowrap; box-shadow: inset 0 0 0 1px var(--bd-2); color: var(--ink-2); vertical-align: 1px; }
 
@@ -374,6 +372,13 @@ html:not(.js) #get .get-pane { grid-area: auto; }
 .table { overflow-x: auto; scrollbar-width: thin; }
 .table table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: var(--body); line-height: 1.45; }
 .table th, .table td { text-align: left; vertical-align: top; padding: 15px 22px 15px 0; border-bottom: 1px solid var(--bd); }
+/* Words stay whole. A table of many columns takes the smaller size to make room for that. */
+.table :is(th, td) { overflow-wrap: break-word; }
+@media (min-width: 801px) {
+  .prose > .table:has(th:nth-child(6)) :is(table, thead th) { font-size: var(--note); }
+  .prose > .table:has(th:nth-child(6)) :is(th, td) { padding-right: 12px; }
+  .prose > .table:has(th:nth-child(6)) :is(tbody th, td:nth-child(2)) { width: auto; }
+}
 .table thead th { font: 600 var(--subhead)/1.2 var(--text); letter-spacing: calc(-0.015em * var(--track)); padding-bottom: 12px; }
 .table tbody th { width: 20%; font-weight: 600; color: var(--ink-2); }
 .table td:nth-child(2) { width: 40%; color: var(--ink); }
@@ -675,6 +680,8 @@ details.facts-all > ul { padding-bottom: 24px; }
 
 .route { width: min(90%, 1152px); margin: auto; }
 .route h2, .doc:has(.stage) h1 { font: 600 clamp(32px, 3vw, 36px)/1.12 var(--display); letter-spacing: -.022em; }
+/* On a phone the page's own headline stays the largest. */
+@media (max-width: 480px) { .route h2 { font-size: 28px; } }
 .route p, .questions details { color: var(--ink); font-size: var(--body); line-height: 1.6; }
 .route a { font-weight: 600; color: var(--ink); display: inline-block; padding-block: 12px; }
 .route a:hover { text-decoration: underline; text-underline-offset: 4px; }
@@ -727,9 +734,8 @@ details.facts-all > ul { padding-bottom: 24px; }
 /* Install and explore */
 body:has(.summit) { background: linear-gradient(var(--win) 140px,var(--surface) 690px,var(--win) 1300px) no-repeat; }
 .summit { padding-top: clamp(32px,4vw,64px); }
-.route h2, body:has(.summit) .close-h { font-family: var(--mark); letter-spacing: -.025em; }
 .intro { text-align: center; padding-inline: 16px; }
-.intro h1 { font: 600 clamp(26px, 8.2vw, 64px)/1.1 var(--mark); letter-spacing: -.028em; }
+.intro h1 { font: 600 clamp(24px, 7.8vw, 64px)/1.1 var(--display); letter-spacing: -.027em; }
 .together { display: flex; align-items: center; justify-content: center; gap: .24em; margin-top: .06em; }
 .agent-trio { display: flex; border-radius: .22em; }
 .together .agent-tile { width: .88em; }

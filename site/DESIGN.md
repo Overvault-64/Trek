@@ -36,7 +36,7 @@ colors:
   app-muted-night: "#8A97B0"
 typography:
   hero:
-    fontSize: "clamp(26px, 8.2vw, 64px)"
+    fontSize: "clamp(24px, 7.8vw, 64px)"
     fontWeight: 600
     lineHeight: 1.1
   title:
@@ -151,9 +151,9 @@ Use real 2x captures at their native logical size. Position keyboard-accessible 
 The opening Inbox link jumps to the illustrated letter tray before the phone section.
 Two paper slips lead to separate example threads. Keep the tray still while the reader
 decides, show the outcome beside the project and leave the other two projects working.
-Loop the paired computer and Inbox examples while visible. Pause on the result before
+Loop the paired computer, review and Inbox examples while visible. Pause on the result before
 starting over. Leave decisions to the reader once they open a thread. With reduced motion
-both examples wait for input. Without script, show both requests and the link to the Inbox guide.
+the first and last wait for input, and the review shows its three steps at once. Without script, show both requests and the link to the Inbox guide.
 
 ## Colors
 
@@ -161,7 +161,7 @@ Use the app’s Paper and Night tokens above. Keep text and links in ink. Use th
 
 ## Reading system
 
-Use the system face for reading pages and body text, Bricolage Grotesque for the wordmark and home page headings, and JetBrains Mono
+Use the system face for the wordmark, every heading and body text, on the home page as on every other, and JetBrains Mono
 for code. Set text at 400. Use 600 for headings, row labels, current links and the few words a
 reader needs to find a control. A supporting sentence should read in regular ink. Reserve secondary
 ink for metadata, captions and navigation. Keep both inks at AA contrast on all three surfaces.
