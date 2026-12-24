@@ -35,6 +35,9 @@ const IDLE: Duration = Duration::from_secs(180);
 const EVERY: Duration = Duration::from_secs(1);
 /// How often the state thread looks at its recordings and the model while any is around.
 const TICK: Duration = Duration::from_millis(250);
+/// The longest a take's last pass is waited for after ✓. On a slow or busy computer it can take
+/// many seconds; the pass always ends by itself, and ✕ stops it before.
+const LONGEST: Duration = Duration::from_secs(120);
 /// How often a take's thread looks at the recording for new speech, ✓ and ✕.
 const LOOK: Duration = Duration::from_millis(100);
 /// Speech before the first pass: a second.
@@ -148,6 +151,37 @@ struct Gauge {
     level: Arc<AtomicU32>,
     /// The slowest pass so far, in milliseconds.
     slowest: AtomicU64,
+    /// When the pass under way began.
+    running: Mutex<Option<Instant>>,
+    /// Some of the take's words were told already (`Heard::Partial`).
+    told: AtomicBool,
+}
+
+impl Gauge {
+    fn began(&self) {
+        if let Ok(mut running) = self.running.lock() {
+            *running = Some(Instant::now());
+        }
+    }
+
+    /// The pass under way ended, or was stopped part of the way.
+    fn ended(&self) {
+        if let Some(began) = self.running.lock().ok().and_then(|mut r| r.take()) {
+            self.slowest
+                .fetch_max(began.elapsed().as_millis() as u64, Ordering::Relaxed);
+        }
+    }
+
+    /// How long the take's last pass may take (`Take::grace`).
+    fn grace(&self) -> Duration {
+        if !self.told.load(Ordering::Relaxed) {
+            return LONGEST;
+        }
+        let running = self.running.lock().ok().and_then(|r| *r);
+        let slowest = Duration::from_millis(self.slowest.load(Ordering::Relaxed))
+            .max(running.map_or(Duration::ZERO, |began| began.elapsed()));
+        (3 * slowest + Duration::from_millis(1_500)).clamp(Duration::from_secs(3), LONGEST)
+    }
 }
 
 /// One take, as the composer holds it.
@@ -181,10 +215,11 @@ impl Take {
     }
 
     /// After ✓ the take is decoded once more, with more care than as it came: allow three of
-    /// its slowest passes so far and a margin, and never less than 3 s.
+    /// its slowest passes so far (the one under way counts) and a margin, and never less than
+    /// 3 s. With no words told yet there's nothing to put in the last pass's place, so it's
+    /// waited for: giving up would lose what was said.
     pub fn grace(&self) -> Duration {
-        let slowest = self.gauge.slowest.load(Ordering::Relaxed);
-        Duration::from_millis((3 * slowest + 1_500).clamp(3_000, 20_000))
+        self.gauge.grace()
     }
 }
 
@@ -827,8 +862,8 @@ fn decode(model: &Model, rec: &Shared, control: &Control, heard: &Sender<Heard>,
             .is_some_and(|h| h.end > decoded && (last_pass.is_some() || h.len() >= FIRST));
         if fresh && last_pass.is_none_or(|at| at.elapsed() >= EVERY) {
             last_pass = Some(Instant::now());
-            let started = Instant::now();
-            match pass(
+            gauge.began();
+            let passed = pass(
                 &mut decoder,
                 rec,
                 &mut text,
@@ -837,15 +872,15 @@ fn decode(model: &Model, rec: &Shared, control: &Control, heard: &Sender<Heard>,
                 fed,
                 false,
                 control,
-            ) {
+            );
+            gauge.ended();
+            match passed {
                 Ok(end) => {
                     decoded = end;
-                    gauge
-                        .slowest
-                        .fetch_max(started.elapsed().as_millis() as u64, Ordering::Relaxed);
                     let now = text.text();
                     if now != said {
                         said = now.clone();
+                        gauge.told.store(true, Ordering::Relaxed);
                         let _ = heard.try_send(Heard::Partial(in_language(now, &language)));
                     }
                 }
@@ -921,6 +956,42 @@ fn pass(
 
 #[cfg(test)]
 mod tests {
+    /// On a slow or busy computer the first pass may not be through by ✓: the words are waited
+    /// for, not given up as "Nothing heard." after the 3 s that do where some are on screen.
+    #[test]
+    fn a_slow_last_pass_is_waited_for() {
+        use super::{Gauge, LONGEST};
+        use std::sync::atomic::Ordering::Relaxed;
+        use std::time::{Duration, Instant};
+        let gauge = Gauge::default();
+        assert_eq!(
+            gauge.grace(),
+            LONGEST,
+            "nothing told, so nothing to fall back on"
+        );
+        gauge.began();
+        assert_eq!(gauge.grace(), LONGEST);
+        gauge.ended();
+
+        gauge.told.store(true, Relaxed);
+        gauge.slowest.store(0, Relaxed);
+        assert_eq!(gauge.grace(), Duration::from_secs(3));
+        gauge.slowest.store(4_000, Relaxed);
+        assert_eq!(gauge.grace(), Duration::from_millis(13_500));
+
+        // The pass ✓ came in the middle of counts, while it runs and once it's stopped.
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(10));
+        if long_ago.is_some() {
+            *gauge.running.lock().unwrap() = long_ago;
+            assert!(gauge.grace() >= Duration::from_millis(31_500));
+            gauge.ended();
+            assert!(gauge.running.lock().unwrap().is_none());
+            assert!(gauge.grace() >= Duration::from_millis(31_500));
+        }
+        gauge.slowest.store(500_000, Relaxed);
+        assert_eq!(gauge.grace(), LONGEST);
+    }
+
     /// The system's speech synthesizer reads `words` into a WAV file at `wav` (22 kHz, so the
     /// resampler is in what reads it too): espeak-ng on Linux. False where there's none.
     #[cfg(target_os = "linux")]
