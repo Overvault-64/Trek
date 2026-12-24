@@ -244,7 +244,7 @@ pub const ROLES: &[Role] = &[
         title: "Update docs",
         blurb: "Each week, corrects docs the code no longer matches.",
         name: "Sedge",
-        pal: 1,
+        pal: 8,
         instructions: upkeep::DOCS,
         schedule: "mondays 09:00",
         routine: "Find docs the code no longer matches and correct them.",

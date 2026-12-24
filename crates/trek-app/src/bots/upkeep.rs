@@ -23,7 +23,7 @@ const DAYS: [&str; 7] = [
 ];
 
 /// What a job does with its work, whatever its level.
-const ENDS: &str = "Works in its own copy of the project and opens one draft pull request at most. Never merges, releases or comments.";
+const ENDS: &str = "Has its own copy of the project, and opens one draft pull request at most. Never merges, releases or comments.";
 
 /// The projects a job can work in: a worktree needs a repository.
 fn repositories(ws: &Workspace) -> Vec<(String, PathBuf)> {
