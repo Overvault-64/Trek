@@ -151,7 +151,9 @@ Use real 2x captures at their native logical size. Position keyboard-accessible 
 The opening Inbox link jumps to the illustrated letter tray before the phone section.
 Two paper slips lead to separate example threads. Keep the tray still while the reader
 decides, show the outcome beside the project and leave the other two projects working.
-Without script, show both requests and the link to the Inbox guide.
+Loop the paired computer and Inbox examples while visible. Pause on the result before
+starting over. Leave decisions to the reader once they open a thread. With reduced motion
+both examples wait for input. Without script, show both requests and the link to the Inbox guide.
 
 ## Colors
 

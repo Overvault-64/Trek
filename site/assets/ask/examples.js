@@ -9,72 +9,173 @@
     result.textContent = show ? "Updated mascot.svg. Tap to undo." : "Select mascot.svg";
   });
 
+  const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+
+  // Each illustration owns one pending step. Scrolling past it or switching
+  // tabs stops the clock. Re-entering gives the current step its full time.
+  function autoplay(stage, controls, reset) {
+    let visible = false, timer, step, delay, pointing = false;
+    function play() {
+      clearTimeout(timer);
+      const active = visible && !document.hidden && motion.matches;
+      stage.classList.toggle("playing", active);
+      if (!active || !step || pointing || controls.querySelector(":is(button, input, a):focus-visible")) return;
+      timer = setTimeout(step, delay);
+    }
+    controls.addEventListener("pointermove", event => {
+      if (event.pointerType === "touch") return;
+      const over = !!event.target.closest("button, label");
+      if (pointing !== over) {
+        pointing = over;
+        play();
+      }
+    });
+    controls.addEventListener("pointerleave", () => { pointing = false; play(); });
+    controls.addEventListener("click", () => { pointing = false; play(); });
+    controls.addEventListener("focusin", play);
+    controls.addEventListener("focusout", () => queueMicrotask(play));
+    document.addEventListener("visibilitychange", play);
+    motion.addEventListener("change", () => {
+      if (!motion.matches && step && !controls.matches(":focus-within")) reset();
+      play();
+    });
+    new IntersectionObserver(entries => {
+      visible = entries.at(-1).intersectionRatio >= .35;
+      if (!visible) pointing = false;
+      play();
+    }, { threshold: .35 }).observe(stage);
+    return (next, ms) => {
+      step = next;
+      delay = ms;
+      play();
+    };
+  }
+
   const run = document.querySelector(".send-test");
   const bench = document.querySelector(".bench");
   const status = document.querySelector(".machines [role=status]");
-  const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+  const scheduleTest = autoplay(bench, run.parentElement, resetTest);
+  let manual = false;
+  function resetTest() {
+    bench.classList.remove("running", "complete");
+    run.textContent = "Try a test run →";
+    run.removeAttribute("aria-disabled");
+    scheduleTest(() => startTest(false), 1400);
+  }
   function finish() {
+    if (!bench.classList.contains("running")) return;
     bench.classList.remove("running");
     bench.classList.add("complete");
     run.textContent = "Run again ↻";
     run.removeAttribute("aria-disabled");
-    status.textContent = "The paired computer sent back the result. Tests passed.";
+    if (manual) status.textContent = "The paired computer sent back the result. Tests passed.";
+    scheduleTest(resetTest, 3200);
   }
-  run.hidden = false;
-  run.addEventListener("click", () => {
+  function startTest(clicked) {
     if (bench.classList.contains("running")) return;
-    if (!motion.matches) return finish();
+    manual = clicked;
+    scheduleTest(null);
     bench.classList.remove("complete");
     bench.classList.add("running");
     run.textContent = "Running tests…";
     run.setAttribute("aria-disabled", "true");
-    status.textContent = "Running tests on the paired computer.";
-  });
+    if (manual) status.textContent = "Running tests on the paired computer.";
+    if (!motion.matches) finish();
+  }
+  run.hidden = false;
+  run.addEventListener("click", () => startTest(true));
   const packet = bench.querySelector(".cable i");
   packet.addEventListener("animationend", finish);
   packet.addEventListener("animationcancel", finish);
+  resetTest();
 
-  // Opening a slip takes you to that thread. Only a decision removes it.
   const inbox = document.querySelector("#inbox");
   const slips = inbox.querySelector(".slips");
   const count = inbox.querySelector(".waiting");
   const clear = inbox.querySelector(".all-clear");
   const notice = inbox.querySelector("[role=status]");
-  for (const request of slips.querySelectorAll("button")) {
-    const thread = document.getElementById(request.getAttribute("aria-controls"));
+  const scheduleInbox = autoplay(inbox.querySelector(".dispatch"), inbox, resetInbox);
+  const requests = [...slips.querySelectorAll("button")].map(button => {
+    const thread = document.getElementById(button.getAttribute("aria-controls"));
     const state = document.getElementById(thread.id.replace("-thread", "-state"));
-    request.disabled = false;
-    request.addEventListener("click", () => {
+    return { button, thread, state, initial: state.textContent };
+  });
+
+  function resetInbox() {
+    for (const { button, thread, state, initial } of requests) {
+      thread.reset();
+      thread.hidden = true;
+      thread.classList.remove("preview");
+      button.hidden = false;
+      state.textContent = initial;
+      state.classList.remove("resolved");
+    }
+    clear.hidden = true;
+    slips.hidden = false;
+    count.textContent = requests.length;
+    scheduleInbox(demonstrate, 3200);
+  }
+
+  // Illustrate the choice without submitting a form, moving focus or
+  // announcing simulated decisions to someone reading the page.
+  function demonstrate() {
+    const request = requests.find(item => !item.button.hidden);
+    const { thread } = request;
+    slips.hidden = true;
+    thread.hidden = false;
+    scheduleInbox(() => {
+      thread.classList.add("preview");
+      const choice = thread.querySelector("input") || thread.querySelector("[value=Allowed]");
+      scheduleInbox(() => resolve(request, choice.value, false), 1300);
+    }, 1700);
+  }
+
+  function resolve(request, decision, interactive) {
+    const { button, thread, state } = request;
+    state.textContent = decision;
+    state.classList.add("resolved");
+    button.hidden = true;
+    thread.hidden = true;
+    const next = slips.querySelector("button:not([hidden])");
+    count.textContent = next ? "1" : "0";
+    slips.hidden = !next;
+    clear.hidden = !!next;
+    if (interactive) {
+      const project = state.parentElement.querySelector("strong").textContent;
+      notice.textContent = project + ". " + decision + (next ? ". One request left." : ". No requests left.");
+      (next || clear.querySelector("strong")).focus();
+    }
+    if (next) scheduleInbox(demonstrate, interactive ? 6000 : 2200);
+    else scheduleInbox(resetInbox, 4200);
+  }
+
+  for (const request of requests) {
+    const { button, thread } = request;
+    button.disabled = false;
+    button.addEventListener("click", () => {
+      scheduleInbox(null);
       slips.hidden = true;
       thread.hidden = false;
       const target = thread.querySelector(":checked") || thread.querySelector("input, button[type=submit]");
       target.focus();
     });
+    function takeOver() {
+      scheduleInbox(null);
+      thread.classList.remove("preview");
+    }
+    thread.addEventListener("pointerdown", takeOver);
+    thread.addEventListener("focusin", takeOver);
     thread.querySelector("button[type=button]").addEventListener("click", () => {
       thread.hidden = true;
       slips.hidden = false;
-      request.focus();
+      button.focus();
+      scheduleInbox(demonstrate, 6000);
     });
     thread.addEventListener("submit", event => {
       event.preventDefault();
-      const choice = thread.querySelector(":checked")?.value;
-      const decision = choice || event.submitter.value;
-      state.textContent = decision;
-      state.classList.add("resolved");
-      request.hidden = true;
-      thread.hidden = true;
-      const next = slips.querySelector("button:not([hidden])");
-      const outcome = choice ? "Player. " + choice + "." : "Store. Command " + decision.toLowerCase() + ".";
-      notice.textContent = outcome + (next ? " One request left." : " No requests left.");
-      count.textContent = next ? "1" : "0";
-      if (next) {
-        slips.hidden = false;
-        next.focus();
-      } else {
-        clear.hidden = false;
-        clear.querySelector("strong").focus();
-      }
+      resolve(request, thread.querySelector(":checked")?.value || event.submitter.value, true);
     });
   }
+  resetInbox();
   inbox.classList.add("ready");
 })();

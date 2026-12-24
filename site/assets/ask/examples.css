@@ -135,6 +135,7 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
   .bench.running .cable i { animation: send-job 2.2s ease-in-out; }
   @keyframes send-job { 0% { left: 0; } 38%, 62% { left: 100%; } 65%, 100% { background: var(--done); } 100% { left: 0; } }
   .bench.running .mini div { animation: compute .6s .8s var(--spring); }
+  .bench.running:not(.playing) :is(.cable i, .mini div) { animation-play-state: paused; }
   @keyframes compute { to { transform: rotate(90deg); } }
 }
 
@@ -234,7 +235,11 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
   .dispatch.is-in .slips button + button { animation-delay: 180ms; --from: 75%; }
   @keyframes deliver { from { transform: translate(var(--from,-75%), -25%) rotate(-8deg); opacity: 0; } }
   .slips button { transition: translate 180ms var(--out); }
-  .dispatch.is-in .working::before { animation: busy 1s linear 4; }
+  .dispatch.playing .working::before { animation: busy 1s linear infinite; }
+  .slip.preview label:first-of-type input { appearance: none; border-radius: 50%; border: 5px solid #5743bb; }
+  .slip.preview button[type=submit]:last-child {
+    background: #5743bb; box-shadow: 0 0 0 4px #5743bb30; transform: scale(.97);
+  }
   @keyframes busy { to { transform: rotate(1turn); } }
   .slip:not([hidden]), .all-clear:not([hidden]) svg, .resolved { animation: unfold 340ms var(--out); }
   @keyframes unfold { from { transform: translateY(14px); opacity: .3; } }

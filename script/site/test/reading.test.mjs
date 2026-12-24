@@ -103,6 +103,44 @@ test('the sample Inbox opens either thread and clears only after both decisions'
   }
 });
 
+test('the visible computer and Inbox loop without taking focus or announcing example answers', {
+  skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
+}, async () => {
+  const server = await serve(0, ROOT);
+  let browser;
+  try {
+    browser = await openChrome(chrome);
+    await browser.go('http://127.0.0.1:' + server.address().port + '/', 1000, 'dark');
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 1500, deviceScaleFactor: 1, mobile: false });
+    await browser.run(`scrollBy(0, document.querySelector('#inbox').getBoundingClientRect().top - 600)`);
+    await browser.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+    });
+    const result = await browser.run(`new Promise(resolve => {
+      const bench = document.querySelector('.bench');
+      const count = document.querySelector('.waiting');
+      const counts = [count.textContent];
+      let completed = false, restarted = false;
+      const observer = new MutationObserver(() => {
+        if (bench.classList.contains('complete')) completed = true;
+        if (completed && bench.classList.contains('running')) restarted = true;
+        if (counts.at(-1) !== count.textContent) counts.push(count.textContent);
+        if (counts.length < 4 || !restarted) return;
+        observer.disconnect();
+        resolve([counts, document.activeElement.tagName,
+          document.querySelector('.machines [role=status]').textContent,
+          document.querySelector('#inbox [role=status]').textContent]);
+      });
+      observer.observe(bench, { attributes: true });
+      observer.observe(count, { childList: true });
+    })`, 45000);
+    assert.deepEqual(result, [['2', '1', '0', '2'], 'BODY', '', '']);
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});
+
 test('the illustrated examples switch branches, change the mascot and return a local test result', {
   skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
 }, async () => {
