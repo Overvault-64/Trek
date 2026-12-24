@@ -5,7 +5,7 @@
 #   script/sweep-builds.sh                  # a dry run: says what would go, deletes nothing
 #   script/sweep-builds.sh --apply          # deletes it
 #   script/sweep-builds.sh --cap 40         # GiB for every target together (45)
-#   script/sweep-builds.sh --install-agent  # runs it with --apply every Sunday at 4:15 (macOS)
+#   script/sweep-builds.sh --install-agent  # runs it with --apply every night at 4:15 (macOS)
 #   script/sweep-builds.sh --uninstall-agent
 #
 # --apply holds the build lock, waiting up to TREK_SWEEP_LOCK_WAIT seconds (7200) for it: skipping
@@ -20,13 +20,13 @@ LOG="$HOME/Library/Logs/trek-sweep-builds.log"
 
 case "${1:-}" in
   --install-agent)
-    [ "$(uname -s)" = Darwin ] || { echo "sweep-builds: the weekly run is a LaunchAgent, for a Mac" >&2; exit 64; }
+    [ "$(uname -s)" = Darwin ] || { echo "sweep-builds: the nightly run is a LaunchAgent, for a Mac" >&2; exit 64; }
     repo=$(git -C "$here" worktree list --porcelain | sed -n '1s/^worktree //p')
-    # A copy, so the weekly run doesn't depend on which branch a checkout is on.
+    # A copy, so the nightly run doesn't depend on which branch a checkout is on.
     mkdir -p "$KEPT/lib" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
     cp "$here/sweep-builds.sh" "$KEPT/"
     cp "$here/lib/sweep-builds.py" "$here/lib/target-dir.sh" "$KEPT/lib/"
-    [ ! -f "$PLIST" ] || cp "$PLIST" "$KEPT/replaced.plist"
+    [ ! -f "$PLIST" ] || [ -f "$KEPT/replaced.plist" ] || cp "$PLIST" "$KEPT/replaced.plist"
     python3 - "$PLIST" "$LABEL" "$KEPT/sweep-builds.sh" "$repo" "$LOG" <<'PY'
 import plistlib, sys
 path, label, script, repo, log = sys.argv[1:]
@@ -35,19 +35,19 @@ with open(path, "wb") as f:
         "Label": label,
         "ProgramArguments": ["/bin/sh", script, "--apply", "--repo", repo],
         "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},
-        "StartCalendarInterval": {"Weekday": 0, "Hour": 4, "Minute": 15},
+        "StartCalendarInterval": {"Hour": 4, "Minute": 15},
         "RunAtLoad": False, "LowPriorityIO": True, "Nice": 10,
         "StandardOutPath": log, "StandardErrorPath": log,
     }, f)
 PY
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "$PLIST"
-    echo "Sundays at 4:15: $KEPT/sweep-builds.sh --apply --repo $repo (log: $LOG)"
+    echo "Every night at 4:15: $KEPT/sweep-builds.sh --apply --repo $repo (log: $LOG)"
     exit ;;
   --uninstall-agent)
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
     rm -f "$PLIST"
-    echo "The weekly run is off."
+    echo "The nightly run is off."
     exit ;;
 esac
 
