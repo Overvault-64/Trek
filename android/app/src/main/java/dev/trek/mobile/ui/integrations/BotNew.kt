@@ -85,8 +85,7 @@ internal fun NewBot(model: AppModel, nav: Nav, id: String) {
             }
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val animal = cast.getOrNull((role.pal - 1) % cast.size) ?: "bear"
-            Box(Modifier.align(Alignment.CenterHorizontally)) { Character(model, id, BotRow(role.key, role.title, "trek", on = true, look = BotLook(animal, role.pal <= cast.size)), 102, true) }
+            Box(Modifier.align(Alignment.CenterHorizontally)) { Character(model, id, BotRow(role.key, role.title, "trek", on = true, look = BotLook.forRole(role.pal)), 102, true) }
             field(name, "Name", true) { name = it }
             field(about, "What it’s for", subtitle = true) { about = it }
             Text("Start from", color = c.muted, style = TrekType.footnote)

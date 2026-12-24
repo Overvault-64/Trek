@@ -30,7 +30,6 @@ import android.graphics.BitmapFactory
 import dev.trek.mobile.ui.form.SwipeAction
 import dev.trek.mobile.ui.form.Swipeable
 
-internal val cast = listOf("kitten", "bunny", "axolotl", "yeti", "frog", "bear", "dragon", "fox")
 private val pictures = object : android.util.LruCache<String, android.graphics.Bitmap>(12 * 1024 * 1024) {
     override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
 }
@@ -38,7 +37,7 @@ private val pictures = object : android.util.LruCache<String, android.graphics.B
 @Composable
 internal fun Character(model: AppModel, host: String, bot: BotRow, size: Int, large: Boolean = false) {
     val look = bot.look
-    if (look == null || look.character !in cast) {
+    if (look == null || look.character !in BotLook.characters) {
         BotAvatar(model, host, bot.avatar, bot = bot.id, name = bot.name, size = size.dp)
         return
     }

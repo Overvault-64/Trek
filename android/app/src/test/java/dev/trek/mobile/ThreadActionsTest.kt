@@ -10,6 +10,11 @@ import dev.trek.mobile.net.RequestFailed
 import dev.trek.mobile.net.Transport
 import dev.trek.mobile.net.TrekConnection
 import dev.trek.mobile.phone.ComputerPlan
+import dev.trek.mobile.proto.AnswerResponse
+import dev.trek.mobile.proto.BotState
+import dev.trek.mobile.proto.BotsList
+import dev.trek.mobile.proto.ClientMessage
+import dev.trek.mobile.proto.GetBots
 import dev.trek.mobile.proto.Feature
 import dev.trek.mobile.proto.HomeMessage
 import dev.trek.mobile.proto.HostInfo
@@ -55,6 +60,22 @@ class ThreadActionsTest {
     }
 
     private fun TestScope.demo(heard: Heard) = DemoHost(backgroundScope, heard).also { it.start(); advanceTimeBy(1_000); runCurrent() }
+
+    @Test fun theDemoBotFollowsItsApprovalAndTheWorkItStarts() = runTest {
+        val heard = Heard()
+        val host = demo(heard)
+        suspend fun hazel() = (host.request(GetBots, 1_000) as ServerMessage.Reply).read<BotsList>()
+            .bots.single { it.id == "bot-hazel" }
+        assertNull(heard.rows["t-hazel"])
+        assertEquals(BotState.needs_you, hazel().state)
+        assertEquals("approval", heard.rows.getValue("t-hazel").needs?.kind)
+        host.request(ClientMessage.Answer("t-hazel", "r-hazel", AnswerResponse.Approval("allow", true)), 1_000)
+        assertEquals(BotState.working, hazel().state)
+        advanceTimeBy(3_000)
+        val finished = hazel()
+        assertEquals("Finished", finished.words)
+        assertTrue(finished.last!!.text.contains("closed both duplicate reports"))
+    }
 
     @Test fun snoozingMovesTheRowAndWakingBringsItBack() = runTest {
         val heard = Heard()

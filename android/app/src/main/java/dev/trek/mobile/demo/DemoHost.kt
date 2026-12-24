@@ -153,6 +153,10 @@ class DemoHost(
             if (DemoSwitches.asksFail && (message is GetBots || message is GetRules || message is ClientMessage.Basecamp || message is ClientMessage.Settings)) {
                 throw RequestFailed("$name didn't answer.", "timed_out")
             }
+            if (message is GetBots && integrations.showsBotChats) {
+                data.seedBotChats().forEach { deliver(ServerMessage.Thread(it)) }
+                integrations.followThreads(::thread)
+            }
             answer(message)
         }
     }
@@ -204,7 +208,7 @@ class DemoHost(
             if (!bot.on) throw RequestFailed("Resume this bot to send.", "conflict")
             if (bot.platform == "trek") {
                 val reply = newThread(ClientMessage.NewThread("", "claude-code", null, m.text, false))
-                integrations.started(m.bot, (reply as ServerMessage.Ack).threadId!!)
+                integrations.started(m.bot, (reply as ServerMessage.Ack).threadId!!, m.text)
                 reply
             } else integrations.send(m)
         }
@@ -624,7 +628,10 @@ class DemoHost(
             item.kind == "approval" && allowed -> {
                 val run = data.tool("command", "Run", item.detail.orEmpty(), "running")
                 append(tid, run)
-                if (tid == "t-profile-bench") later(tid, 2_200) {
+                if (tid == "t-hazel") later(tid, 2_200) {
+                    replace(tid, run.copy(status = "done", output = "Closed #219 and #221."))
+                    finish(tid, "I closed both duplicate reports and left the original open.", 3)
+                } else if (tid == "t-profile-bench") later(tid, 2_200) {
                     replace(tid, run.copy(status = "done", output = "transcript_scroll/3000  time: [11.8 ms 12.1 ms 12.5 ms]"))
                     finish(tid, "Scrolling 3,000 items takes **12.1 ms** a frame, over the 8.3 ms a 120 Hz screen allows. Most of it is text layout in `thread_view.rs`.", 41)
                 } else later(tid, 2_200) {
@@ -749,6 +756,7 @@ class DemoHost(
     }
 
     private fun finish(tid: String, text: String, took: Int) {
+        integrations.finished(tid, text)
         append(tid, data.assistant(text))
         append(tid, data.turnEnd(took, System.currentTimeMillis()))
         turns.remove(tid)

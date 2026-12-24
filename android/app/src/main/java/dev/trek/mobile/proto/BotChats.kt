@@ -9,7 +9,16 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 @Serializable data class BotLast(val text: String, val at: Long, val mine: Boolean = false, val name: String? = null)
-@Serializable data class BotLook(val character: String, val dressed: Boolean = false, val mood: String = "idle")
+@Serializable data class BotLook(val character: String, val dressed: Boolean = false, val mood: String = "idle") {
+    companion object {
+        val characters = listOf("kitten", "bunny", "axolotl", "yeti", "frog", "bear", "dragon", "fox")
+
+        fun forRole(pal: Int): BotLook {
+            val animal = characters.getOrNull((pal - 1) % characters.size) ?: "bear"
+            return BotLook(animal, pal <= characters.size)
+        }
+    }
+}
 @Serializable data class BotMessage(val id: String, val from: String, val text: String, val at: Long,
     val name: String? = null, val cut: Boolean = false, val files: List<String> = emptyList())
 @Serializable data class BotConversation(val id: String, val title: String? = null, val at: Long, val waits: Boolean = false)

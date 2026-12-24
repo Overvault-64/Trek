@@ -38,6 +38,23 @@ class BotChatsTest {
         assertNotEquals(BotTarget("b", "a"), BotTarget("b", "c"))
     }
 
+    @Test fun demoChatsAppearOnlyOnceAndEveryJobOpensItsOwnThread() {
+        val data = dev.trek.mobile.demo.DemoData(1_800_000_000_000)
+        assertFalse(data.threads.any { it.id == "t-hazel" || it.id == "t-fern" })
+        val rows = data.seedBotChats().associateBy { it.id }
+        assertTrue(rows.getValue("t-fern").atWork)
+        assertEquals("approval", rows.getValue("t-hazel").needs?.kind)
+        val host = DemoIntegrations(data.now)
+        val page = (host.answer(ReadBotPage("bot-fern")) as ServerMessage.Reply).read<BotDetails>()
+        assertEquals(4, page.threads.size)
+        assertTrue(page.threads.last().failed)
+        for (job in page.threads) {
+            assertEquals(job.title, rows.getValue(job.thread_id).title)
+            assertTrue(data.items.getValue(job.thread_id).isNotEmpty())
+        }
+        assertTrue(data.seedBotChats().isEmpty())
+    }
+
     @Test fun orderAndWords() {
         val list = DemoIntegrations(36000000).botsList().bots.chatOrder()
         assertEquals(listOf("Lead", "Hazel", "Market notes", "Trek on Telegram", "Fern", "Dawn"), list.take(6).map { it.name })
