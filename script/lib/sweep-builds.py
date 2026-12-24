@@ -16,9 +16,16 @@ for a built one: it builds the unit again when something needs it.
      may go, everything else after --keep-hours.
   3. Under --notify-below GiB free: a notification.
 
+Cargo reads a unit's record whenever it checks it, which is a use. The disk notes only the first read
+after a file was written, though (macOS as Linux's relatime), so a record that was read may have been
+read again at any time since: it counts as used now, and a run then sets its read time back below its
+write time, for the next read to show. What it saw is kept in `.trek-used.json` in the build folder.
+Running a program always shows.
+
 A file with several names frees nothing until the last name goes, and is counted that way. After
 deleting, everything is measured again, and more goes until the total is under the cap or nothing
-that is left may go.
+that is left may go. (A Mac's clones share their blocks but can't be told from full copies, so the
+total can read a little high.)
 
 --scheduled is for the hourly run: it does nothing at all while the total is under the cap, and
 notifies at most once a day.
@@ -46,6 +53,7 @@ GIB = 1024 ** 3
 UNIT = re.compile(r"^(.+)-([0-9a-f]{16})$")
 IN_FILE = re.compile(r"-([0-9a-f]{16})(?=[.]|$)")
 KEPT_PROFILES = {"release", "bundle"}
+USED = ".trek-used.json"
 
 
 def real_dir(path):
@@ -84,14 +92,36 @@ def size(path, seen=None):
 
 
 def last_used(path):
-    """Cargo reads a unit's record whenever it checks it, so a read counts as a use."""
-    return max((max(st.st_mtime, st.st_atime) for st in files(path)), default=0)
+    """When the record at `path` was last used: now, unless the next read would have shown."""
+    return max((time.time() if st.st_atime_ns >= st.st_mtime_ns else st.st_mtime for st in files(path)), default=0)
+
+
+def show_next_read(path):
+    """Sets the read time of every file under `path` that was read back to before its write time."""
+    for folder, _, names in os.walk(path):
+        for name in names:
+            file = os.path.join(folder, name)
+            with contextlib.suppress(OSError):
+                st = os.lstat(file)
+                if st.st_atime_ns >= st.st_mtime_ns:
+                    os.utime(file, ns=(st.st_mtime_ns - 10**9, st.st_mtime_ns), follow_symlinks=False)
+
+
+def noted(target):
+    """{record folder, from `target`: when a run last saw it used}."""
+    try:
+        seen = json.loads((target / USED).read_text())
+        return {k: float(v) for k, v in seen.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
 
 
 def within(path, roots):
-    """Whether `path` is one of `roots` or in one, by its real name."""
+    """Whether `path` is one of `roots` or in one: the same folder, however its path is written (a
+    link, other capitals, a Mac's /System/Volumes/Data)."""
     path = path.resolve()
-    return any(path == root or root in path.parents for root in roots)
+    known = {(st.st_dev, st.st_ino) for st in (root.stat() for root in roots if root.exists())}
+    return any((st.st_dev, st.st_ino) in known for st in (p.stat() for p in (path, *path.parents) if p.exists()))
 
 
 def profiles(target, others=(), depth=4):
@@ -99,6 +129,9 @@ def profiles(target, others=(), depth=4):
     if not real_dir(target) or depth == 0 or within(target, others):
         return
     if (target / ".fingerprint").is_dir():
+        parts = (".fingerprint", "deps", "build", "examples")
+        if any((target / part).is_symlink() for part in parts):
+            return  # what is behind a link is somebody else's
         if target.name not in KEPT_PROFILES and not has_symbols(target):
             yield target
         return
@@ -163,7 +196,7 @@ def units(profile):
                 unit = found[match[1]] = {"name": name, "used": 0, "test": False, "program": False, "record": False, "paths": []}
             unit["paths"].append(entry.path)
             if not unit["record"]:
-                unit["used"] = max(unit["used"], last_used(entry.path))  # no record: its own age
+                unit["used"] = max([unit["used"], *(max(st.st_mtime, st.st_atime) for st in files(entry.path))])  # no record: its own age
             if folder == "build" or not entry.is_file(follow_symlinks=False):
                 continue
             st = entry.stat(follow_symlinks=False)
@@ -288,13 +321,24 @@ def measure(swept, counted):
     return {str(path): size(path, seen) for path in swept + counted}
 
 
-def sweepable(swept, others, own):
+def sweepable(swept, others, own, note):
+    """Every unit that could go, with when it was last used; `note` keeps that for the next run."""
     found = []
     for target in swept:
+        before, seen = noted(target), {}
         for profile in profiles(target, others):
             for unit in units(profile):
                 unit.update(own=unit["name"] in own or unit["name"].replace("_", "-") in own, profile=profile)
+                if unit["record"]:
+                    key = os.path.relpath(unit["paths"][0], target)
+                    unit["used"] = seen[key] = max(unit["used"], before.get(key, 0))
                 found.append(unit)
+        if note:  # first the note, then the read times it stands for
+            new = target / f"{USED}.new"
+            new.write_text(json.dumps(seen))
+            os.replace(new, target / USED)
+            for key in seen:
+                show_next_read(target / key)
     return found
 
 
@@ -318,7 +362,8 @@ def delete(going, failed):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="script/sweep-builds.sh", description="Keeps build output in a disk budget.")
+    # No short forms: sweep-builds.sh takes the lock when it reads --apply.
+    p = argparse.ArgumentParser(prog="script/sweep-builds.sh", description="Keeps build output in a disk budget.", allow_abbrev=False)
     p.add_argument("--apply", action="store_true", help="delete; without it, only say what would go")
     p.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     p.add_argument("--shared", type=Path, required=True, help="the build folder checkouts share")
@@ -353,6 +398,9 @@ def main(argv=None):
         if words and not opts.no_notify and not (opts.scheduled and notified_today(Path(__file__).with_name("notified"))):
             notify(" ".join(words))
 
+    own = own_crates(trees[0])
+    if opts.check:
+        sweepable(swept, others, own, note=True)  # every hour, so that what is used shows as used
     if (opts.check or opts.scheduled) and total <= opts.cap * GIB:
         print(f"{free / GIB:.1f} GiB free; build output {total / GIB:.1f} GiB, under {opts.cap:g}: nothing to do")
         tell(free, total)
@@ -361,11 +409,10 @@ def main(argv=None):
         print(f"{free / GIB:.1f} GiB free; build output {total / GIB:.1f} GiB, over {opts.cap:g}")
         return 0
 
-    own = own_crates(trees[0])
     gone, failed, after, left_sizes = [], {}, free, sizes
     found = None
     while True:
-        all_units = [u for u in sweepable(swept, others, own) if u["paths"][0] not in failed]
+        all_units = [u for u in sweepable(swept, others, own, note=opts.apply) if u["paths"][0] not in failed]
         found = len(all_units) if found is None else found
         going, left = plan(all_units, free=after, total=sum(left_sizes.values()), now=time.time(), opts=opts)
         if not opts.apply:

@@ -46,7 +46,7 @@ class Sweep(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(os.urandom(MIB) if path.suffix == ".rlib" else b"x")
             when = time.time() - hours * 3600
-            os.utime(path, (when, when))
+            os.utime(path, (when - 1, when))  # as written and not read since
         return made
 
     def program(self, target, name, number, hours, test=False, copy=None):
@@ -61,15 +61,19 @@ class Sweep(unittest.TestCase):
         made[1].chmod(0o755)
         when = time.time() - hours * 3600
         for path in made:
-            os.utime(path, (when, when))
+            os.utime(path, (when - 1, when))  # as written and not read since
         if copy:
             made.append(base / name)
             os.link(made[1], made[2]) if copy == "link" else shutil.copy2(made[1], made[2])
+            for path in made[1:]:  # copying read it
+                os.utime(path, (when - 1, when))
         return made
 
-    def sweep(self, *args, cap=1024, prune_below=0):
+    def sweep(self, *args, cap=1024, prune_below=0, fails=False):
         out = subprocess.run([sys.executable, str(SWEEP), "--repo", str(self.repo), "--shared", str(self.shared), "--json", "--no-notify",
                               "--cap", str(cap / 1024), "--prune-below", str(prune_below), *args], capture_output=True, text=True)
+        if fails:
+            return out.returncode
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
@@ -170,12 +174,53 @@ class Sweep(unittest.TestCase):
         app, app_old = self.program(self.shared, "trek-one", 3, 5), self.program(self.shared, "trek-one", 4, 7)
         checked = self.unit(self.shared, "trek-one", 5, 2)  # `cargo check` of a test: a record, no program
         (self.shared / "debug" / ".fingerprint" / f"trek-one-{5:016x}" / "test-lib-x").write_bytes(b"x")
-        os.utime(self.shared / "debug" / ".fingerprint" / f"trek-one-{5:016x}" / "test-lib-x", (time.time() - 7200,) * 2)
+        os.utime(self.shared / "debug" / ".fingerprint" / f"trek-one-{5:016x}" / "test-lib-x", (time.time() - 7201, time.time() - 7200))
         self.sweep("--apply")
         self.kept(test_old + app_old)  # under the cap
         self.sweep("--apply", cap=0.1)
         self.gone(test_old + app_old)
         self.kept(test_new + app + checked)
+
+    def test_every_later_read_of_a_record_is_a_use(self):
+        # The disk shows only the first read of a file after it was written, so read it for real.
+        made = self.unit(self.shared, "serde", 1, 9 * DAY)
+        record = made[0]
+        record.read_bytes()
+        if record.stat().st_atime <= record.stat().st_mtime:
+            self.skipTest("this disk notes no reads")
+        written, day = record.stat().st_mtime_ns, 86400 * 10**9
+        os.utime(record, ns=(written + day, written))  # read once, eight days ago
+        record.read_bytes()
+        self.sweep("--apply", cap=0.1)
+        self.kept(made)  # it can't be told when it was read last
+        notes = self.shared / ".trek-used.json"
+        for read, stays in ((True, True), (False, False)):
+            notes.write_text(json.dumps({k: 0 for k in json.loads(notes.read_text())}))  # long ago
+            if read:
+                record.read_bytes()
+            self.sweep("--apply", cap=0.1)
+            self.assertEqual(record.exists(), stays)
+        self.gone(made)
+
+    def test_a_use_seen_by_an_earlier_run_is_remembered(self):
+        made = self.unit(self.shared, "serde", 1, 9 * DAY)
+        os.utime(made[0], (time.time(), made[0].stat().st_mtime))
+        for _ in range(3):
+            self.sweep("--apply", cap=0.1)
+        self.kept(made)
+        self.assertEqual(self.sweep("--app", cap=0.1, fails=True), 2)  # only the whole word deletes
+
+    def test_a_worktree_is_known_by_any_spelling_and_behind_a_link(self):
+        kept = self.unit(self.tree / "target", "serde", 1, 90 * DAY)
+        for spelled in (self.tree.parent / "TREE" / "target", Path("/System/Volumes/Data") / str(self.tree)[1:] / "target"):
+            if spelled.exists():  # on a Mac
+                self.shared = spelled
+                self.assertEqual(self.sweep("--apply", cap=0.1, prune_below=1e9)["going"], 0)
+        self.shared = Path(self.tmp.name) / "mine"
+        (self.shared / "debug" / ".fingerprint").mkdir(parents=True)
+        (self.shared / "debug" / "deps").symlink_to(self.tree / "target" / "debug" / "deps")
+        self.sweep("--apply", cap=0.1, prune_below=1e9)
+        self.kept(kept)
 
     def test_running_a_program_is_a_use(self):
         made = self.program(self.shared, "trek-one", 1, 9, test=True)
