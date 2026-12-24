@@ -142,7 +142,7 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
   .bench.running .cable i { animation: send-job 2.2s ease-in-out; }
   @keyframes send-job { 0% { left: 0; } 38%, 62% { left: 100%; } 65%, 100% { background: var(--done); } 100% { left: 0; } }
   .bench.running .mini div { animation: compute .6s .8s var(--spring); }
-  .bench.running:not(.playing) :is(.cable i, .mini div) { animation-play-state: paused; }
+  .bench.running:not(.playing, .manual) :is(.cable i, .mini div) { animation-play-state: paused; }
   @keyframes compute { to { transform: rotate(90deg); } }
 }
 

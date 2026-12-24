@@ -701,7 +701,7 @@ When two agents need to edit the same project, give each task a separate checkou
 
 With Local, the agent edits your open folder. Two local threads can change the same files. A Git worktree gives a thread its own folder and branch, so you can run a second approach without overwriting the first.
 
-- Start a new thread in a Git project. Before sending, open the branch menu below the message box.
+- Start a new thread in a Git project. Before sending, click the Local chip below the message box.
 
 - Choose New worktree. Describe the task and send it.
 
@@ -806,7 +806,7 @@ Open the bot’s settings to check its level and connections. Start with Supervi
 
 ## Schedule a routine
 
-Choose Run it on a schedule. Set when it runs and fill in What it does each time with a complete request, such as “Summarize yesterday’s commits in this project.” Leave the computer awake with Trek running.
+Open the bot’s settings and find Schedule. Set When it runs and fill in What it does each time with a complete request, such as “Summarize yesterday’s commits in this project.” Choose Save. Leave the computer awake with Trek running.
 
 Check the bot’s chat for its answer or a request that needs you. Choose Pause to suspend the schedule while changing the routine, then Resume when it’s ready.
 
@@ -3610,7 +3610,7 @@ Agents | Platforms | Licence
 
 [Paradev (was Superset)](https://trekdesktop.com/compare/superset/) | Claude Code, Codex, OpenCode, Gemini CLI, Copilot, Grok Build and others, 22 built in, plus custom CLI agents | macOS. Linux AppImage experimental. No Windows yet | MIT, since 4 November 2026
 
-[Nimbalyst](https://trekdesktop.com/compare/nimbalyst/) | Claude Agent, Codex, Claude Code CLI (opt-in), and in alpha OpenCode, Copilot, Grok Build and Gemini. LM Studio for local models | macOS 13 or later, Windows, Linux, an iOS app | MIT
+[Nimbalyst](https://trekdesktop.com/compare/nimbalyst/) | Claude Agent, Codex, Claude Code CLI (opt-in), and in alpha OpenCode, Copilot, Grok Build, Cursor Agent and Gemini. LM Studio for local models | macOS 13 or later, Windows, Linux, an iOS app | MIT
 
 [T3 Code](https://trekdesktop.com/compare/t3-code/) | Claude Code, Codex, Grok Build, OpenCode, ACP agents | macOS, Windows, Linux, web, iOS and Android | MIT
 
@@ -4571,7 +4571,7 @@ Runs with your computer off | No. Your own computers only | Not stated
 
 Trek | Nimbalyst
 
-Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Agent, its own built-in Claude coding agent, and OpenAI Codex, with the Claude Code CLI as an opt-in. In alpha, OpenCode, GitHub Copilot, Grok Build and Gemini, which it reaches through Antigravity](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/). [Claude Agent and Codex are built in, with no CLI to install](https://nimbalyst.com/docs/getting-started/quickstart/). [Anthropic, OpenAI or LM Studio models too, which its docs say are not coding agents](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/), and [since 0.86.4 any OpenAI-compatible endpoint for chat](https://github.com/Nimbalyst/nimbalyst/releases/tag/v0.86.4)
+Agents it runs | Claude Code, Codex, OpenCode, Droid, Grok Build, GitHub Copilot and other ACP agents such as Gemini CLI. Also models on an API key, and local models | [Claude Agent, its own built-in Claude coding agent, and OpenAI Codex, with the Claude Code CLI as an opt-in. In alpha, OpenCode, GitHub Copilot, Grok Build, Cursor Agent, and Gemini, which it reaches through Antigravity](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/). [Claude Agent and Codex are built in, with no CLI to install](https://nimbalyst.com/docs/getting-started/quickstart/). [Anthropic, OpenAI or LM Studio models too, which its docs say are not coding agents](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/), and [since 0.86.4 any OpenAI-compatible endpoint for chat](https://github.com/Nimbalyst/nimbalyst/releases/tag/v0.86.4)
 
 Made by | Toby Dokyi, one developer | [Nimbalyst Inc., founded by Karl Wirth and Greg Hinkle](https://nimbalyst.com/llms.txt)
 
@@ -4637,7 +4637,7 @@ Agent CLIs each app names on its own pages, counted from the table on each compa
 
 ### Why, with sources
 
-- Trek runs OpenCode, Droid, Grok Build, GitHub Copilot and Gemini CLI. [Nimbalyst has OpenCode, Copilot, Grok Build and Gemini in alpha](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/), and its list has no Droid.
+- Trek runs OpenCode, Droid, Grok Build, GitHub Copilot and Gemini CLI. [Nimbalyst has OpenCode, Copilot, Grok Build, Cursor Agent and Gemini in alpha](https://nimbalyst.com/docs/setup-nimbalyst/ai-provider-setup-and-notifications/), and its list has no Droid.
 
 - A whole turn can be undone, and in a git repository its files go back too. In Editor mode, Trek’s editor view of a file, you can also keep or undo single hunks. [Nimbalyst keeps or reverts single changes](https://nimbalyst.com/docs/visual-editors-powered-by-ai/markdown-wysiwyg/ai-editing-red-green-diff-approval/).
 
@@ -4802,7 +4802,7 @@ Worktrees | [Local or a new worktree, per thread](https://trekdesktop.com/featur
 
 Review and undo | Each turn’s diff, with line comments to the agent. Undo any turn. In a git repo, its file changes are undone too | [Turn, uncommitted and branch diffs, with line comments for the agent](https://t3.codes/docs/diffs). [Edit from here rewinds the chat, and can revert files in worktree threads that no other session shares](https://t3.codes/docs/composer)
 
-Pull requests | Commit and push. Open a pull request or merge from a worktree thread. A card follows its checks | [Commit, push and open a pull request with one button](https://github.com/pingdotgg/t3code). [GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Grok Origin and TanStack Source, and an agent that can watch a pull request and wake on failed checks](https://t3.codes/docs/source-control)
+Pull requests | Commit and push. Open a pull request or merge from a worktree thread. A card follows its checks | [Commit, push and open a pull request with one button](https://github.com/pingdotgg/t3code). [GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin and TanStack Source, and an agent that can watch a pull request and wake on failed checks](https://t3.codes/docs/source-control)
 
 Waiting on you | [One inbox](https://trekdesktop.com/features/inbox/), each row saying what it needs | [A thread returns to the top of Active when it finishes, fails or needs input](https://t3.codes/docs/thread-sidebar). [Push alerts on iOS and Android](https://t3.codes/docs/mobile-notifications)
 

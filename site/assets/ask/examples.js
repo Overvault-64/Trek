@@ -19,7 +19,7 @@
       clearTimeout(timer);
       const active = visible && !document.hidden && motion.matches;
       stage.classList.toggle("playing", active);
-      if (!active || !step || pointing || controls.querySelector(":is(button, input, a):focus-visible")) return;
+      if (!active || !step || pointing || controls.querySelector(":is(button, input, a, strong):focus-visible")) return;
       timer = setTimeout(step, delay);
     }
     controls.addEventListener("pointermove", event => {
@@ -31,7 +31,8 @@
       }
     });
     controls.addEventListener("pointerleave", () => { pointing = false; play(); });
-    controls.addEventListener("click", () => { pointing = false; play(); });
+    // A control that left the page with the click is no longer under the pointer.
+    controls.addEventListener("click", event => { pointing &&= !!event.target.offsetParent; play(); });
     controls.addEventListener("focusin", play);
     controls.addEventListener("focusout", () => queueMicrotask(play));
     document.addEventListener("visibilitychange", play);
@@ -96,6 +97,7 @@
   function startTest(clicked) {
     if (bench.classList.contains("running")) return;
     manual = clicked;
+    bench.classList.toggle("manual", manual);
     scheduleTest(null);
     bench.classList.remove("complete");
     bench.classList.add("running");
@@ -135,6 +137,7 @@
     clear.hidden = true;
     slips.hidden = false;
     count.textContent = requests.length;
+    notice.textContent = "";
     scheduleInbox(demonstrate, 3200);
   }
 
