@@ -164,6 +164,14 @@ def shared_target():
     return Path(env) if env else HOME / "Library" / "Caches" / "Trek" / "target.nosync"
 
 
+def cargo_target():
+    """Where this checkout's builds go (script/lib/target-dir.sh)."""
+    if os.name == "nt":
+        return Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target")
+    rc, out = run(["sh", str(ROOT / "script" / "lib" / "target-dir.sh")])
+    return ROOT / (out.strip() if rc == 0 and out.strip() else "target")
+
+
 def ps_lines():
     if os.name == "nt":
         return []
@@ -607,9 +615,8 @@ def cmd_disk(a):
         stale = sum(1 for x in inc.iterdir() if x.is_dir() and x.stat().st_mtime < cutoff)
     builds, rustc = cargo_running()
     df = disk_free("/")
-    sweep = HOME / ".claude" / "bin" / "sweep-builds.sh"
     levers = [
-        f"{'~/.claude/bin/sweep-builds.sh' if sweep.exists() else '(sweep-builds.sh missing)'}  # cargo sweep, caps targets at 40G; refuses while cargo/rustc run",
+        "script/sweep-builds.sh  # a dry run of the disk budget (45 GiB for every target); --apply deletes, under the build lock",
         f"find {inc} -mindepth 1 -maxdepth 1 -type d -mmin +15 -exec rm -rf {{}} +  # stale incremental dirs; safe while builds run",
         "export CARGO_INCREMENTAL=0  # before several worktree builds at once",
     ]
@@ -2324,12 +2331,12 @@ def cmd_perf(a):
     if unknown:
         raise CliError(f"unknown measurement {unknown[0]} (one of: {' '.join(PERF_WHAT)})")
     a.thread_counts = [int(n) for n in a.threads.split(",")]
-    target = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "target")
+    target = cargo_target()
     builds = []
     if not a.bin:
-        builds.append(["cargo", "build", "--release", "-p", "trek-app", "--features", "shots", "--locked"])
+        builds.append(cargo_command() + ["build", "--release", "-p", "trek-app", "--features", "shots", "--locked"])
     if not a.tools:
-        builds.append(["cargo", "build", "--release", "-p", "trek-core", "--example", "perf_seed", "--example", "perf_checkpoint", "--locked"])
+        builds.append(cargo_command() + ["build", "--release", "-p", "trek-core", "--example", "perf_seed", "--example", "perf_checkpoint", "--locked"])
     if a.dry_run:
         return {"what": what, "builds": [shlex.join(b) for b in builds], "threads": a.thread_counts, "runs": a.runs,
                 "_text": [f"would build: {shlex.join(b)}" for b in builds] + [f"would measure: {' '.join(what)}"]}

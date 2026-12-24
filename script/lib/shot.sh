@@ -8,13 +8,14 @@ typeset -g SHOT_WORK="" SHOT_DIR="" SHOT_PID=""
 
 die() { print -r -- "capture: $*" >&2; exit 1; }
 
-# Build the app with the shots feature once; prints the binary path (in CARGO_TARGET_DIR when one
-# is set, as in a worktree with a target directory of its own).
+# Build the app with the shots feature once; prints the binary path (in the folder trek-dev builds
+# it into too: script/lib/target-dir.sh, and shots/ under it).
 shot_build() {
-  local bin=${CARGO_TARGET_DIR:-target}/debug/trek
+  local dir=$(script/lib/target-dir.sh)/shots
+  local bin=$dir/debug/trek
   [[ ${BUILD:-1} == 1 ]] || { print -r -- $bin; return; }
   print -r -- "capture: building trek --features shots" >&2
-  cargo build -p trek-app --features shots -q >&2 || die "cargo build failed"
+  CARGO_TARGET_DIR=$dir script/cargo-locked build -p trek-app --features shots -q >&2 || die "cargo build failed"
   [[ -x $bin ]] || die "$bin missing after build"
   print -r -- $bin
 }
