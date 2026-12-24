@@ -3487,6 +3487,12 @@ pub fn page_says(window: &Window, cx: &App) -> anyhow::Result<(bool, &'static st
     Ok((s.loaded, s.health.line().unwrap_or_default()))
 }
 
+/// What's behind "Details" under the first live card's page: the page's own words on what failed.
+#[cfg(feature = "shots")]
+pub fn page_details(window: &Window, cx: &App) -> anyhow::Result<Vec<String>> {
+    Ok(first_live(window, cx)?.read(cx).health.details())
+}
+
 /// The capture build: the links that would have opened in the user's browser (it opens none),
 /// and the hosts each card is asking about.
 #[cfg(feature = "shots")]
