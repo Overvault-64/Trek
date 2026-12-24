@@ -38,6 +38,32 @@ import org.junit.Test
  * wire. Every token and key is made here as the test runs.
  */
 class ChatGPTTest {
+    @Test fun signOutCanBeRetriedAfterAVaultWriteFails() = timed {
+        val prefs = MapPrefs()
+        val file = java.io.File(folder(), "vault")
+        val vault = ChatGPTVault(box(file), prefs)
+        val a = account()
+        assertTrue(vault.save(a))
+        val blocked = java.io.File(file.parentFile, "vault.tmp")
+        assertTrue(blocked.mkdir())
+        Web { says("") }.use { web ->
+            val accounts = ChatGPTAccounts(service(web, vault), prefs, PhoneModelLists(prefs), AccountLabels(prefs),
+                PhoneLimits(prefs), PhoneTally(prefs)) {}
+            accounts.reload()
+            accounts.signOut(a)
+            assertTrue(accounts.state.value.note.orEmpty().contains("Try again"))
+            assertTrue(accounts.state.value.leaving.isEmpty())
+            assertTrue(accounts.state.value.signedIn.single().id == a.id)
+            assertTrue(web.asked.isEmpty())
+            assertTrue(blocked.delete())
+            accounts.signOut(a)
+            assertNull(accounts.state.value.note)
+            assertTrue(accounts.state.value.signedIn.isEmpty())
+            assertEquals(1, web.asked.size)
+            assertFalse(ChatGPTVault(box(file), prefs).account(a.id)!!.signedIn)
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @After fun stop() = scope.cancel()
     private val http = OkHttpClient().forProviders()

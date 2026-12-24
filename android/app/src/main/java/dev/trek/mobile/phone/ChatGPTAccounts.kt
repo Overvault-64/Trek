@@ -128,6 +128,8 @@ class ChatGPTAccounts(
             limits.clear(PhoneAgents.chatGPT(a.id))
             announce()
             if (!confirmed) say("Signed out on this ${ThisDevice.NOUN}. ChatGPT couldn't be told, so also disconnect Trek in ChatGPT's settings.")
+        } catch (e: PhoneProviderError) {
+            say(e.message)
         } finally {
             _state.update { it.copy(leaving = it.leaving - a.id) }
         }

@@ -54,7 +54,7 @@ object OpenRouterSignIn {
         /** Whether a link is this sign-in's: another app's, or an old page's, isn't. */
         fun answers(callback: String): Boolean {
             val values = values(callback) ?: return false
-            return values["state"] == state || values["state"] == null && values["code"] == null
+            return callback.substringBefore('?') == CALLBACK && values["state"] == state
         }
 
         private fun values(callback: String) = runCatching { OAuthCallback("https://callback.invalid/?${callback.substringAfter('?', "")}".asUrl()) }.getOrNull()

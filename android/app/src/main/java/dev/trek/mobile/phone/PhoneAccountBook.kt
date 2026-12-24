@@ -152,15 +152,18 @@ class PhoneAccountBook(
      */
     fun save(typed: String, p: PhoneProviderInfo, into: String? = null, label: String = ""): String? {
         val key = typed.trim().ifEmpty { return null }
-        val mine = all().filter { it.provider == p.id }.map { it.name }
-        val place = into ?: mine.firstOrNull { keys.key(it) == key } ?: AccountKey.next(p.id, mine.toSet(), now())
-        // The very key a sign-in gave is still that sign-in.
+        // Check the destination under the same lock as removal, before writing anything.
         var old: SignInRecord? = null
-        val saved = signIns.whole {
-            old = signIns.record(place)?.takeIf { it.token != key }
-            keys.save(key, place).also { if (it && old != null) signIns.forget(place) }
-        }
-        if (!saved) return null
+        val place = signIns.whole {
+            val mine = all().filter { it.provider == p.id }.map { it.name }
+            if (into != null && into !in mine) return@whole null
+            val target = into ?: mine.firstOrNull { keys.key(it) == key } ?: AccountKey.next(p.id, mine.toSet(), now())
+            // The very key a sign-in gave is still that sign-in.
+            old = signIns.record(target)?.takeIf { it.token != key }
+            if (!keys.save(key, target)) return@whole null
+            if (old != null) signIns.forget(target)
+            target
+        } ?: return null
         clearNote(p.id)
         old?.takeIf { it.live }?.let { was ->
             scope.launch {

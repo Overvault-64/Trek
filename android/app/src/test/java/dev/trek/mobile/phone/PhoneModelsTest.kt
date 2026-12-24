@@ -34,6 +34,16 @@ import org.junit.Test
  * key, their wires and model lists, OpenRouter's sign-in, and the tools a turn can call.
  */
 class PhoneModelsTest {
+    @Test fun onlyAMatchingCallbackEndsOpenRouterSignIn() {
+        val request = OpenRouterSignIn.Request()
+        val back = OpenRouterSignIn.CALLBACK
+        assertFalse(request.answers(back))
+        assertFalse(request.answers("$back?error=cancelled"))
+        assertFalse(request.answers("$back?code=old&state=other"))
+        assertTrue(request.answers("$back?error=cancelled&state=${request.state}"))
+        assertTrue(request.answers("$back?code=ok&state=${request.state}"))
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @After fun stop() = scope.cancel()
 

@@ -46,6 +46,18 @@ import org.junit.Test
  * is made here as the test runs, and nothing but this machine is ever asked.
  */
 class PhoneAccountsTest {
+    @Test fun replacingAKeyCannotBringBackARemovedAccount() = timed {
+        val kit = Kit()
+        val provider = PhoneCatalog.provider("groq")!!
+        val target = "groq#first"
+        assertTrue(kit.keys.save(made("key"), target))
+        val a = kit.book.all().single()
+        kit.book.remove(a)
+        assertNull(kit.book.save(made("replacement"), provider, into = target))
+        assertFalse(kit.keys.has(target))
+        assertTrue(kit.book.all().isEmpty())
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @After fun stop() = scope.cancel()
 

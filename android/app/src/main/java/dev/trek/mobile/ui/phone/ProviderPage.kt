@@ -116,8 +116,8 @@ fun ProviderPage(model: AppModel, nav: Nav, id: String) {
         }
     }
     var had by remember { mutableIntStateOf(accounts.size) }
-    LaunchedEffect(accounts.size) {
-        if (accounts.size > had) done()
+    LaunchedEffect(accounts.map { it.name }, replacing) {
+        if (accounts.size > had || (replacing != null && accounts.none { it.name == replacing })) done()
         had = accounts.size
     }
     // What's to be filled in opens under the accounts: bring it up from behind the tab bar.

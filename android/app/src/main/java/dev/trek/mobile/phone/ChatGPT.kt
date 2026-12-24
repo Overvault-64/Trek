@@ -374,8 +374,12 @@ class ChatGPTService(
      */
     suspend fun signOut(id: String): Boolean = scope.async {
         synchronized(refreshing) { refreshing[id] }?.let { runCatching { it.await() } }
-        val a = vault.account(id) ?: return@async true
-        vault.save(a.withoutTokens())
+        val a = synchronized(vault) {
+            val current = vault.account(id) ?: return@async true
+            if (!vault.save(current.withoutTokens()))
+                throw PhoneProviderError("This phone couldn't sign out of ChatGPT. Try again.")
+            current
+        }
         a.refreshToken?.let { revoke(it, a.clientID) } ?: true
     }.await()
 
