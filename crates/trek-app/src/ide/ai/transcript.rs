@@ -611,7 +611,7 @@ impl AiTranscript {
                         let sent = context::split(said);
                         View::User {
                             key,
-                            text: sent.said.to_string(),
+                            text: trek_core::quotes::readable(sent.said).into_owned(),
                             context: sent.context,
                             ask: sent.ask,
                             images: images.iter().map(PathBuf::from).collect(),

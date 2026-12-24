@@ -401,7 +401,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                         // Trek waking the agent with what came back has nothing to act on.
                                         if (!TurnRows.isWake(b.item.text)) MessageNotes(parts, ui.agents[row?.hostId].orEmpty())
                                         if (!TurnRows.isWake(b.item.text)) MessageActions(
-                                            b.item.id, parts.said, b.item.at, latest = b.id == lastUser, busy = working,
+                                            b.item.id, parts.copied, b.item.at, latest = b.id == lastUser, busy = working,
                                             aside = b.item.aside == true, act = ::perform,
                                         )
                                     }

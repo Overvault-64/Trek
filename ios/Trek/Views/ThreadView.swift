@@ -1116,11 +1116,20 @@ struct BlockRow: View, nonisolated Equatable {
                 let files = attached.files.filter { !block.extras.videos.contains($0) }
                 VStack(alignment: .trailing, spacing: 4) {
                     if botChat, let day { BotDayLine(words: day) }
-                    if !attached.text.isEmpty || images > 0 || attached.files.isEmpty {
+                    ForEach(parts.quotes.indices, id: \.self) { i in
+                        HStack(spacing: 6) {
+                            Image(systemName: "quote.opening").foregroundStyle(Trek.muted)
+                            Text(verbatim: parts.quotes[i]).lineLimit(2)
+                        }
+                        .font(.ui(.footnote))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Trek.border, lineWidth: 0.5))
+                    }
+                    if !attached.text.isEmpty || images > 0 || (attached.files.isEmpty && parts.quotes.isEmpty) {
                         UserBubble(text: attached.text, images: images, threadID: threadID, itemID: block.itemID)
                             .modifier(BotMessageMenu(on: botChat) {
-                                if !parts.said.isEmpty {
-                                    Button("Copy", systemImage: "doc.on.doc") { act(.copy(parts.said)) }
+                                if !parts.copied.isEmpty {
+                                    Button("Copy", systemImage: "doc.on.doc") { act(.copy(parts.copied)) }
                                 }
                                 if botOnline && !aside {
                                     if !busy {
@@ -1136,7 +1145,7 @@ struct BlockRow: View, nonisolated Equatable {
                     }
                     if !files.isEmpty { MessageFileChips(paths: files) }
                     MessageNotes(parts: parts, threadID: threadID)
-                    MessageActions(item: block.itemID, text: parts.said, at: at, latest: latest, busy: busy, aside: aside, act: act)
+                    MessageActions(item: block.itemID, text: parts.copied, at: at, latest: latest, busy: busy, aside: aside, act: act)
                 }
             }
         case .assistant(let text, let streaming):
