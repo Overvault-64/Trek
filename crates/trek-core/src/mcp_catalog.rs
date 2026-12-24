@@ -1321,7 +1321,7 @@ pub const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "searchconsole",
-        name: "Google Search Console",
+        name: "Search Console",
         url: "https://searchconsole.googleapis.com/mcp",
         about: "Your sites' clicks, searches and pages in Google Search, for SEO.",
         access: Access::OwnClient {
