@@ -292,8 +292,9 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// Where dictation runs a speech model of its own (Windows, on the PC): which one, whether
-    /// it's downloaded, and a way to remove it (the mic downloads it again when it's next used).
+    /// Where dictation runs a speech model of its own (Windows and Linux, on the computer): which
+    /// one, whether it's downloaded, and a way to remove it (the mic downloads it again when it's
+    /// next used).
     fn dictation_row(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = crate::dictate::model()?;
         let size = format!("{} MB", crate::dictate::megabytes(model.bytes, false));

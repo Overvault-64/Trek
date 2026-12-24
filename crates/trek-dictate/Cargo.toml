@@ -65,3 +65,14 @@ tracing.workspace = true
 # libclang.dll.
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
 whisper-rs = { version = "0.16", features = ["tracing_backend"] }
+
+# The same engine on Linux, on x86-64 (the AVX2 baseline) and 64-bit Arm. The microphone is
+# libpulse's (PulseAudio, or PipeWire standing in for it), loaded as the mic is first used, so Trek
+# starts without it; the speech model is downloaded as Trek's other downloads are.
+[target.'cfg(target_os = "linux")'.dependencies]
+whisper-rs = { version = "0.16", features = ["tracing_backend"] }
+libloading = "0.8"
+reqwest.workspace = true
+sha2 = "0.11"
+tokio.workspace = true
+tracing.workspace = true

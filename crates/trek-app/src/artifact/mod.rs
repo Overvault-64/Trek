@@ -2266,8 +2266,9 @@ impl ArtifactState {
                 Phase::Asking | Phase::Preparing => core::dictation_event("asking", "", None),
                 Phase::Listening => core::dictation_event("listening", &self.voice.interim, None),
                 Phase::Finishing => core::dictation_event("finishing", &self.voice.interim, None),
-                // A page has no message to send.
-                Phase::Idle | Phase::Sending => String::new(),
+                // A page has no message to send, and never asks about a download: its ask fails
+                // with where to do that (`dictate::offer`).
+                Phase::Idle | Phase::Offering | Phase::Sending => String::new(),
             }
         };
         if !script.is_empty() {
