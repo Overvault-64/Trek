@@ -89,6 +89,8 @@ pub use mcp_accounts::AccountAsk;
 pub use media_setup::MediaSetup;
 pub use node_setup::NodeSetup;
 pub use orchestrate::{TaskState, waiting_label};
+pub use setup::FreeList;
+pub(crate) use setup::on_free_model;
 pub use sign_in::{SignedIn, offers_sign_in, signed_out, without_hint};
 pub use turn_changes::{TurnRange, TurnSpans};
 pub use verification::ago;
@@ -2639,6 +2641,13 @@ pub struct Workspace {
     /// The new-thread screen's "Other ways" to start are shown (an API key, a model on this
     /// computer, another agent).
     pub connect_others: bool,
+    /// What OpenCode last said it offers for nothing (Start free, and after a turn on one failed).
+    pub free_models: FreeList,
+    /// "Start free" was begun and no way to start is done yet: OpenCode isn't one of the agents
+    /// that are ready till then, as nobody has picked its model.
+    free_unfinished: bool,
+    /// "Start free" turned OpenCode on, which was off in Settings.
+    free_was_off: bool,
     /// How far the panel that sets an agent up is scrolled, in a window too short for it.
     pub connect_scroll: gpui_kit::ScrollHandle,
     connect_task: Option<Task<()>>,
@@ -3263,6 +3272,9 @@ impl Workspace {
             permission_poll: None,
             connect: None,
             connect_others: false,
+            free_models: FreeList::default(),
+            free_unfinished: false,
+            free_was_off: false,
             connect_scroll: Default::default(),
             connect_task: None,
             onboarding_return: None,
@@ -5524,7 +5536,7 @@ impl Workspace {
             .flatten()
             .and_then(|m| models.iter().position(|x| x.id == m));
         let free = || {
-            (provider == crate::setup::FREE.provider)
+            (provider == crate::setup::OPENROUTER)
                 .then(|| {
                     models.iter().position(|m| {
                         m.id.ends_with(":free")
@@ -6161,6 +6173,9 @@ impl Workspace {
             out.push(AgentId::Direct(catalog::MOCK_RELAY_PROVIDER.into()));
         }
         out.retain(|a| !self.settings.disabled_agents.contains(&a.key()));
+        if self.free_unfinished {
+            out.retain(|a| *a != crate::setup::free_agent());
+        }
         out
     }
 
@@ -8355,6 +8370,7 @@ impl Workspace {
         if let Some((took, failed)) = stopped {
             if failed {
                 crate::privacy::count_failed_turn(stop_reason.as_deref());
+                self.look_for_free_models(id, cx);
             } else {
                 crate::privacy::count_action("turn-stopped");
             }
@@ -8400,6 +8416,7 @@ impl Workspace {
         // Before anything hands queued messages back: they wait for the reset now.
         let mut paused = hit.is_some() || recovery.is_some();
         if let Some(hit) = hit {
+            self.look_for_free_models(id, cx);
             self.pause_at_limit(id, hit, cx);
         }
         // The network failed it: the thread waits for the connection.

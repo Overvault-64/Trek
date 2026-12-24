@@ -5760,7 +5760,11 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 ws.no_agent_demo = mode != "off";
                 // The agents an earlier mode made up (they have no path), and Codex turned off.
                 ws.agents.retain(|a| {
-                    a.path.is_some() || !matches!(a.agent, AgentId::ClaudeCode | AgentId::Codex)
+                    a.path.is_some()
+                        || !matches!(
+                            a.agent,
+                            AgentId::ClaudeCode | AgentId::Codex | AgentId::OpenCode
+                        )
                 });
                 let codex = AgentId::Codex.key();
                 ws.settings.disabled_agents.retain(|k| *k != codex);
@@ -5794,12 +5798,18 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                     line: line.into(),
                     url: None,
                 };
-                let free = |stage| Connect {
+                let free = |stage, installed, line: &str| Connect {
                     agent: crate::setup::free_agent(),
-                    stage,
-                    installed: true,
-                    line: String::new(),
+                    ..claude(stage, installed, line)
+                };
+                let openrouter = |stage| Connect {
+                    agent: crate::setup::openrouter_agent(),
                     url: Some("https://openrouter.ai/auth".into()),
+                    ..claude(stage, true, "")
+                };
+                let free_models = |ids: &[&str]| {
+                    let of = trek_agents::opencode_free::FreeModel::of;
+                    ids.iter().map(|id| of(id)).collect::<Vec<_>>()
                 };
                 ws.connect = match mode {
                     "no-agent" | "signed-out" | "signed-in" | "turned-off" | "others" | "off" => {
@@ -5828,14 +5838,50 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         true,
                         "",
                     )),
-                    // "Start free" waiting on the browser, and given up on.
-                    "free" => Some(free(Stage::SigningIn)),
-                    "free-failed" => Some(free(Stage::Failed(
+                    // "Start free": installing OpenCode, asking it what's free, the choice when
+                    // Trek has no pick, and nothing free there.
+                    "free-installing" => Some(free(
+                        Stage::Installing,
+                        false,
+                        "Downloading the installer…",
+                    )),
+                    "free" => Some(free(
+                        Stage::Choosing,
+                        true,
+                        "Asking OpenCode which models are free…",
+                    )),
+                    "free-choose" => Some(free(
+                        Stage::Choose(free_models(&[
+                            "opencode/muse-ember-1.1-free",
+                            "opencode/big-pickle",
+                            "opencode/nemotron-3.5-lightning-free",
+                        ])),
+                        true,
+                        "",
+                    )),
+                    "free-install-failed" => Some(free(
+                        Stage::Failed("The install stopped: it exited with code 1.".into()),
+                        false,
+                        "",
+                    )),
+                    "free-failed" => Some(free(
+                        Stage::Failed(
+                            "OpenCode has no free model right now, and Trek won't start you on a paid one."
+                                .into(),
+                        ),
+                        true,
+                        "",
+                    )),
+                    // OpenRouter's sign-in waiting on the browser, and given up on.
+                    "openrouter" => Some(openrouter(Stage::SigningIn)),
+                    "openrouter-failed" => Some(openrouter(Stage::Failed(
                         "The sign-in page was closed before it finished.".into(),
                     ))),
                     other => anyhow::bail!(
                         "setup-demo {other}: no-agent|signed-out|signed-in|turned-off|others|\
-                         installing|install-failed|sign-in|signing-in|failed|free|free-failed|off"
+                         installing|install-failed|sign-in|signing-in|failed|free|free-installing|\
+                         free-choose|free-install-failed|free-failed|openrouter|\
+                         openrouter-failed|off"
                     ),
                 };
                 if mode != "off" {
@@ -5845,6 +5891,9 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             }
             // A thread on Claude Code (`sign-in-demo claude-code`, or `codex`) whose turn failed
             // because its login is gone, as the agent says it: its Sign in button. Nothing runs.
+            // A thread whose turn failed on one of OpenCode's free models: another one to retry on,
+            // and the other ways to start. The model is gone, or (`limit`) the free limit is reached.
+            ("free-model-demo", mode) => ws.free_model_demo(mode == "limit", cx)?,
             ("sign-in-demo", key) => ws.sign_in_demo(&trek_core::AgentId::from_key(key), cx)?,
             // A feature's permissions asked for in context, as its first use asks
             // (`ask computer-use|dictation|banners|protected-folder`; `ask off` puts it away).

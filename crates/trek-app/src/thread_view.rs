@@ -2433,6 +2433,32 @@ impl ThreadView {
                         .unwrap_or_else(|_| div().into_any_element())
                 })
         };
+        // A free model that didn't answer, on the thread's last row: another one, or another way to
+        // start.
+        let free_help = |ix: usize, turn: bool, limited: bool| -> Option<AnyElement> {
+            if !turn || at.busy || !live.is_some_and(|l| l.items.len() == ix + 1) {
+                return None;
+            }
+            (at.workspace.read(cx).thread(&at.thread))
+                .filter(|t| crate::workspace::on_free_model(t))?;
+            let end = live?.items.id_at(ix)?.to_string();
+            let view = view.clone();
+            let retry = move |model: String, cx: &mut App| {
+                let end = end.clone();
+                let _ = view.update(cx, |this, cx| {
+                    this.open_confirm(Ask::Retry(Some(model)), end, cx)
+                });
+            };
+            let current = at.model.as_deref();
+            Some(crate::setup::free_help(
+                &at.workspace,
+                ix,
+                current,
+                limited,
+                retry,
+                cx,
+            ))
+        };
         // Undo, retry (or with another model) and fork for the turn ending at item `ix` (its
         // footer, its error, or its interruption). The latest turn's are always there; earlier
         // ones show on hover.
@@ -3962,6 +3988,7 @@ impl ThreadView {
                 let turn =
                     live.is_some_and(|l| trek_core::rewind::turn_start(&l.items, ix).is_some());
                 let copy_text = text.shown().into_owned();
+                let limited = trek_agents::opencode_free::limit_reached(&text);
                 // The agent's login is gone: the thread's last word offers its sign-in, in place
                 // of the line that sends the user to Settings for it. Not once it's signed in
                 // again (from Settings, say), nor on an account added beside the normal login,
@@ -3976,6 +4003,7 @@ impl ThreadView {
                     Some(agent) => crate::workspace::without_hint(&text, &agent.display_name()),
                     None => text.shown().into_owned(),
                 };
+                let free_help = free_help(ix, turn, limited);
                 let sign_in = sign_in.map(|agent| {
                     let ws = at.workspace.clone();
                     Button::new(("error-sign-in", ix))
@@ -4011,6 +4039,7 @@ impl ThreadView {
                                 .text_size(to_rems(text::LABEL))
                                 .child(text),
                         )
+                        .children(free_help)
                         .child(
                             h_flex()
                                 .gap(px(2.))
@@ -4078,6 +4107,7 @@ impl ThreadView {
                                 )
                                 .child(div().min_w_0().truncate().text_color(muted).child(when)),
                         )
+                        .children(free_help(ix, turn, true))
                         .when(turn, |el| el.child(turn_actions(ix))),
                 )
                 .into_any_element()
