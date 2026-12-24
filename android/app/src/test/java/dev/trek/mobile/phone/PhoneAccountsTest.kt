@@ -296,6 +296,35 @@ class PhoneAccountsTest {
         }
     }
 
+    @Test fun aLateSignInCannotBringBackARemovedAccount() = timed {
+        val key = made("new")
+        Web { if (it.path == "/oauth/revoke") says("{}") else says(json("key" to key, "client_id" to "issued").toString()) }.use { web ->
+            val kit = Kit(web.base)
+            val name = "nanogpt#first"
+            assertTrue(kit.keys.save(made("old"), name))
+            val attempt = SignInAttempt(kit.nano)
+            attempt.url(9)
+            kit.book.remove(kit.book.all().single())
+            val callback = "${attempt.redirect}?code=c&state=${attempt.state}".toHttpUrl()
+            val error = fails<PhoneProviderError> { kit.signIns.finish(attempt, callback, http, name) }
+            assertTrue(error.message.contains("removed"))
+            assertTrue(kit.book.all().isEmpty())
+            assertEquals(key, web.asked.single { it.path == "/oauth/revoke" }.form["token"])
+        }
+    }
+
+    @Test fun aLateOpenRouterSignInExplainsWhereTheKeyStays() = timed {
+        val kit = Kit()
+        val name = kit.signIns.keep(SignInRecord(token = made("old")), "openrouter").name
+        kit.book.remove(kit.book.all().single())
+        val error = fails<PhoneProviderError> {
+            kit.signIns.keep(SignInRecord(token = made("new")), "openrouter", name)
+        }
+        assertTrue(error.message.contains("removed"))
+        assertTrue(error.message.contains("stays in your OpenRouter account until you delete it there"))
+        assertTrue(kit.book.all().isEmpty())
+    }
+
     @Test fun nanoGPTsKeyIsTreksOwnAndEndedAtNanoGPT() = timed {
         val key = made("key")
         Web { if (it.path == "/oauth/revoke") says("{}") else says(json("key" to key, "client_id" to "issued").toString()) }.use { web ->
@@ -454,6 +483,10 @@ class PhoneAccountsTest {
             fails<PhoneProviderError> { kit.tokens.token("kilo#a") }
             assertTrue(kit.signIns.record("kilo#a")!!.run { ended && name == "ada" && token.isEmpty() && refresh == null } && !kit.keys.has("kilo#a"))
             assertTrue(kit.book.all().single().ended)
+            val fresh = record(made("new"), 600)
+            assertEquals("kilo#a", kit.signIns.keep(fresh, "kilo", "kilo#a").name)
+            assertEquals(fresh.token, kit.keys.key("kilo#a"))
+            assertFalse(kit.book.all().single().ended)
         }
     }
 

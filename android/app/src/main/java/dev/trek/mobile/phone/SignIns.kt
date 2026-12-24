@@ -185,12 +185,16 @@ class SignIns(
     }
 
     fun keep(r: SignInRecord, provider: String, again: String? = null): Kept = whole {
+        val taken = (keys.names() + names()).filterTo(mutableSetOf()) { AccountKey.base(it) == provider }
+        if (again != null && again !in taken) {
+            val note = if (provider == "openrouter") " The new key stays in your OpenRouter account until you delete it there." else ""
+            throw PhoneProviderError("That account was removed, so nothing was changed.$note")
+        }
         // An account whose owner is known isn't given a sign-in that may be somebody else's.
         if (again != null && record(again)?.known == true && !r.known) {
             val name = PhoneCatalog.provider(provider)?.name ?: "The service"
             throw PhoneProviderError("$name didn't say whose account that is, so nothing was changed. Try again.")
         }
-        val taken = (keys.names() + names()).filterTo(mutableSetOf()) { AccountKey.base(it) == provider }
         val same = taken.sorted().firstOrNull { name ->
             val old = record(name) ?: return@firstOrNull false
             if (old.subject != null && r.subject != null) old.subject == r.subject else old.name != null && old.name == r.name

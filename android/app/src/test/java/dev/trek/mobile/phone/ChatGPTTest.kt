@@ -218,6 +218,43 @@ class ChatGPTTest {
         }
     }
 
+    @Test fun aLateSignInCannotBringBackARemovedChatGPTAccount() = timed {
+        val vault = vault()
+        val issuer = Issuer()
+        val prefs = MapPrefs()
+        Web { says("", 500) }.use { web ->
+            val service = service(web, vault)
+            val accounts = ChatGPTAccounts(service, prefs, PhoneModelLists(prefs), AccountLabels(prefs), PhoneLimits(prefs), PhoneTally(prefs)) {}
+            for (remove in listOf(false, true)) {
+                val a = account().withoutTokens()
+                assertTrue(vault.save(a))
+                val attempt = ChatGPTSignIn(a, null, "x")
+                attempt.url(endpoints(web.base), 9)
+                val id = issuer.token(claims(mapOf("aud" to a.id, "nonce" to attempt.nonce), web.base))
+                val refresh = made("refresh")
+                val tokens = json("access_token" to made("access"), "refresh_token" to refresh, "id_token" to id, "expires_in" to 3600)
+                web.answer = { when (it.path) {
+                    "/jwks" -> says(issuer.keys)
+                    "/revoke" -> says("")
+                    else -> says(tokens.toString())
+                } }
+                val callback = "${attempt.redirect}?code=c&state=${attempt.state}".toHttpUrl()
+                if (!remove) {
+                    assertTrue(service.finish(attempt, callback).signedIn)
+                    assertEquals(refresh, vault.account(a.id)?.refreshToken)
+                    continue
+                }
+                accounts.forget(a)
+                val error = fails<PhoneProviderError> { service.finish(attempt, callback) }
+                assertTrue(error.message.contains("removed"))
+                assertNull(vault.account(a.id))
+                val revoke = web.asked.single { it.path == "/revoke" }.form
+                assertEquals(refresh, revoke["token"])
+                assertEquals(a.id, revoke["client_id"])
+            }
+        }
+    }
+
     /** One login, two workspaces: OpenAI's answer doesn't say which one an account is. */
     @Test fun aRemovedAccountsThreadsGoToNoOtherAccountOfTheSameLogin() = timed {
         val vault = vault()

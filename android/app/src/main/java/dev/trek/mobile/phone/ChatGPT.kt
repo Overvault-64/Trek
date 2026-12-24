@@ -93,6 +93,7 @@ class ChatGPTVault(private val box: SealedBox, private val prefs: Prefs) {
     fun accounts(): List<ChatGPTAccount> = box.names(ACCOUNT).mapNotNull { box.readAs<ChatGPTAccount>(it) }
     fun account(id: String): ChatGPTAccount? = box.readAs(ACCOUNT + id)
     fun save(a: ChatGPTAccount): Boolean = box.writeAs(ACCOUNT + a.id, a)
+    @Synchronized
     fun forget(id: String): Boolean = box.remove(ACCOUNT + id)
 
     /** Which account is in use isn't a secret. */
@@ -282,10 +283,17 @@ class ChatGPTService(
             clientID, who.subject, who.email ?: attempt.account?.email, who.name ?: attempt.account?.name,
             idToken, tokens.access, tokens.refresh, tokens.expires, tokens.refreshAfter, tokens.scopes.orEmpty(),
         )
-        if (!synchronized(vault) { vault.save(account) }) throw PhoneProviderError("This phone didn't keep the sign-in. Try again.")
-        vault.pending = null
-        vault.settle(account.id)
-        return account
+        synchronized(vault) {
+            if (attempt.account == null || vault.account(account.id) != null) {
+                if (!vault.save(account)) throw PhoneProviderError("This phone didn't keep the sign-in. Try again.")
+                vault.pending = null
+                vault.settle(account.id)
+                return account
+            }
+        }
+        // Removed while the browser was open. End the new session outside the vault lock.
+        tokens.refresh?.let { revoke(it, clientID) }
+        throw PhoneProviderError("That account was removed, so nothing was changed.")
     }
 
     /**
