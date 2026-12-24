@@ -1,7 +1,8 @@
 //! A custom OpenAI-compatible endpoint, from adding it to a thread's answer: its models listed
 //! (and typed), its row in Settings › Models, a thread on it streamed from a stand-in server on
-//! this computer, and its removal. One test runs it all: the endpoints are registered process-wide
-//! (`trek_core::custom_endpoint`), so two tests would take each other's away.
+//! this computer, and its removal. The endpoints are registered process-wide
+//! (`trek_core::custom_endpoint`), so the tests here take turns: two at once would take each
+//! other's away.
 
 mod common;
 
@@ -12,6 +13,9 @@ use std::sync::{Arc, Mutex};
 use trek_app::workspace::SettingsSection;
 use trek_app::workspace::custom_endpoints::EndpointStatus;
 use trek_core::{AgentId, RunState};
+
+/// Held by a test for as long as it runs. One that failed doesn't fail the next.
+static TURN: Mutex<()> = Mutex::new(());
 
 /// What the stand-in server was asked: each request's line and its `Authorization` header.
 type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
@@ -97,6 +101,7 @@ async fn status_is(trek: &Trek, cx: &mut gpui_kit::TestAppContext, id: &str, wan
 
 #[test]
 fn a_custom_endpoint_is_added_listed_used_and_removed() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     run(async |cx| {
         let (port, seen) = stand_in();
         let trek = open(cx);
@@ -262,6 +267,7 @@ fn a_custom_endpoint_is_added_listed_used_and_removed() {
 /// removed: nothing under its id stays in a store that lists what it holds.
 #[test]
 fn removing_an_endpoint_leaves_no_key_under_its_id() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     run(async |cx| {
         let (port, _) = stand_in();
         let (other_port, _) = stand_in();
