@@ -3,6 +3,8 @@
 made-up target folders: python3 script/tests/sweep-builds.py"""
 import json
 import os
+import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SWEEP = ROOT / "script" / "lib" / "sweep-builds.py"
+SCRIPT = ROOT / "script" / "sweep-builds.sh"
 MIB = 1024 ** 2
 DAY = 24.0
 
@@ -43,12 +46,34 @@ class Sweep(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(os.urandom(MIB) if path.suffix == ".rlib" else b"x")
             when = time.time() - hours * 3600
-            os.utime(path, (when, when))
+            os.utime(path, (when - 1, when))  # as written and not read since
         return made
 
-    def sweep(self, *args, cap=1024, prune_below=0):
+    def program(self, target, name, number, hours, test=False, copy=None):
+        """A 1 MiB program of `name` last used `hours` ago; `copy` leaves the plain one Cargo leaves."""
+        base, mark = target / "debug", f"{number:016x}"
+        record = base / ".fingerprint" / f"{name}-{mark}" / ("test-lib-x" if test else "bin-x")
+        made = [record, base / "deps" / f"{name.replace('-', '_')}-{mark}"]
+        for path in made:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        record.write_bytes(b"x")
+        made[1].write_bytes(os.urandom(MIB))
+        made[1].chmod(0o755)
+        when = time.time() - hours * 3600
+        for path in made:
+            os.utime(path, (when - 1, when))  # as written and not read since
+        if copy:
+            made.append(base / name)
+            os.link(made[1], made[2]) if copy == "link" else shutil.copy2(made[1], made[2])
+            for path in made[1:]:  # copying read it
+                os.utime(path, (when - 1, when))
+        return made
+
+    def sweep(self, *args, cap=1024, prune_below=0, fails=False):
         out = subprocess.run([sys.executable, str(SWEEP), "--repo", str(self.repo), "--shared", str(self.shared), "--json", "--no-notify",
                               "--cap", str(cap / 1024), "--prune-below", str(prune_below), *args], capture_output=True, text=True)
+        if fails:
+            return out.returncode
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
@@ -104,6 +129,159 @@ class Sweep(unittest.TestCase):
         (self.shared / "link").symlink_to(Path(self.tmp.name) / "elsewhere")
         self.assertEqual(self.sweep("--apply", cap=0.1, prune_below=1e9)["going"], 0)
         self.kept(kept + elsewhere)
+
+    def test_a_shared_folder_that_is_another_worktrees_is_only_counted(self):
+        kept = self.unit(self.tree / "target", "serde", 1, 90 * DAY) + self.unit(self.tree / "out", "serde", 2, 90 * DAY)
+        alias = Path(self.tmp.name) / "alias"
+        alias.symlink_to(self.tree / "target")
+        for shared in (self.tree / "target", alias, self.tree / "out", self.tree, self.tree.parent):
+            self.shared = shared
+            with self.subTest(shared=shared.name):
+                result = self.sweep("--apply", cap=0.1, prune_below=1e9)
+                self.assertEqual(result["going"], 0)
+                self.assertGreaterEqual(result["left_bytes"], MIB)  # counted all the same
+                self.kept(kept)
+
+    def test_nothing_goes_when_the_worktrees_cannot_be_listed(self):
+        old = self.unit(self.shared, "serde", 1, 90 * DAY)
+        shutil.rmtree(self.repo / ".git")
+        out = subprocess.run([sys.executable, str(SWEEP), "--repo", str(self.repo), "--shared", str(self.shared), "--apply",
+                              "--no-notify", "--cap", "0"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 1)
+        self.kept(old)
+
+    def test_a_program_goes_with_the_copy_beside_it(self):
+        for number, copy in enumerate(("link", "copy"), 1):
+            with self.subTest(copy=copy):
+                made = self.program(self.shared, f"trek-{copy}", number, 9, copy=copy)
+                result = self.sweep("--apply", cap=0.5)
+                self.gone(made)
+                self.assertLess(result["left_bytes"], MIB / 2)
+
+    def test_a_file_that_keeps_another_name_frees_nothing_so_more_goes(self):
+        linked = self.program(self.shared, "trek-one", 1, 3 * DAY)
+        other = self.shared / "elsewhere"
+        os.link(linked[1], other)
+        next_one = self.unit(self.shared, "trek-one", 2, 2 * DAY)
+        result = self.sweep("--apply", cap=1.5)
+        self.gone(linked + next_one)
+        self.kept([other])
+        on_disk = sum(p.lstat().st_blocks * 512 for p in self.shared.rglob("*") if p.is_file())
+        self.assertEqual(result["left_bytes"], on_disk)  # what is there, not what was planned
+
+    def test_test_programs_may_go_after_an_hour_and_the_rest_after_six(self):
+        test_old, test_new = self.program(self.shared, "trek-one", 1, 2, test=True), self.program(self.shared, "trek-one", 2, 0.5, test=True)
+        app, app_old = self.program(self.shared, "trek-one", 3, 5), self.program(self.shared, "trek-one", 4, 7)
+        checked = self.unit(self.shared, "trek-one", 5, 2)  # `cargo check` of a test: a record, no program
+        (self.shared / "debug" / ".fingerprint" / f"trek-one-{5:016x}" / "test-lib-x").write_bytes(b"x")
+        os.utime(self.shared / "debug" / ".fingerprint" / f"trek-one-{5:016x}" / "test-lib-x", (time.time() - 7201, time.time() - 7200))
+        self.sweep("--apply")
+        self.kept(test_old + app_old)  # under the cap
+        self.sweep("--apply", cap=0.1)
+        self.gone(test_old + app_old)
+        self.kept(test_new + app + checked)
+
+    def test_every_later_read_of_a_record_is_a_use(self):
+        # The disk shows only the first read of a file after it was written, so read it for real.
+        made = self.unit(self.shared, "serde", 1, 9 * DAY)
+        record = made[0]
+        record.read_bytes()
+        if record.stat().st_atime <= record.stat().st_mtime:
+            self.skipTest("this disk notes no reads")
+        written, day = record.stat().st_mtime_ns, 86400 * 10**9
+        os.utime(record, ns=(written + day, written))  # read once, eight days ago
+        record.read_bytes()
+        self.sweep("--apply", cap=0.1)
+        self.kept(made)  # it can't be told when it was read last
+        notes = self.shared / ".trek-used.json"
+        for read, stays in ((True, True), (False, False)):
+            notes.write_text(json.dumps({k: 0 for k in json.loads(notes.read_text())}))  # long ago
+            if read:
+                record.read_bytes()
+            self.sweep("--apply", cap=0.1)
+            self.assertEqual(record.exists(), stays)
+        self.gone(made)
+
+    def test_a_use_seen_by_an_earlier_run_is_remembered(self):
+        made = self.unit(self.shared, "serde", 1, 9 * DAY)
+        os.utime(made[0], (time.time(), made[0].stat().st_mtime))
+        for _ in range(3):
+            self.sweep("--apply", cap=0.1)
+        self.kept(made)
+        self.assertEqual(self.sweep("--app", cap=0.1, fails=True), 2)  # only the whole word deletes
+
+    def test_a_worktree_is_known_by_any_spelling_and_behind_a_link(self):
+        kept = self.unit(self.tree / "target", "serde", 1, 90 * DAY)
+        for spelled in (self.tree.parent / "TREE" / "target", Path("/System/Volumes/Data") / str(self.tree)[1:] / "target"):
+            if spelled.exists():  # on a Mac
+                self.shared = spelled
+                self.assertEqual(self.sweep("--apply", cap=0.1, prune_below=1e9)["going"], 0)
+        self.shared = Path(self.tmp.name) / "mine"
+        (self.shared / "debug" / ".fingerprint").mkdir(parents=True)
+        (self.shared / "debug" / "deps").symlink_to(self.tree / "target" / "debug" / "deps")
+        self.sweep("--apply", cap=0.1, prune_below=1e9)
+        self.kept(kept)
+
+    def test_running_a_program_is_a_use(self):
+        made = self.program(self.shared, "trek-one", 1, 9, test=True)
+        os.utime(made[1], (time.time(), made[1].stat().st_mtime))
+        self.sweep("--apply", cap=0.1)
+        self.kept(made)
+
+    def test_a_folder_cargo_builds_in_is_left_alone(self):
+        import fcntl
+        old = self.unit(self.shared, "serde", 1, 9 * DAY)
+        (self.shared / "debug" / ".cargo-lock").touch()
+        with open(self.shared / "debug" / ".cargo-build-lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            out = subprocess.run([sys.executable, str(SWEEP), "--repo", str(self.repo), "--shared", str(self.shared), "--apply",
+                                  "--no-notify", "--cap", "0"], capture_output=True, text=True)
+        self.assertIn("Cargo is building there", out.stderr)
+        self.kept(old)
+        self.sweep("--apply", cap=0.1)
+        self.gone(old)
+
+    def scheduled(self, *args, **env):
+        env = {"HOME": self.tmp.name, "PATH": os.environ["PATH"], "TREK_SHARED_TARGET": str(self.shared),
+               "TREK_CARGO_LOCK": str(Path(self.tmp.name) / "lock"), **env}
+        if sys.platform != "darwin":  # where only CARGO_TARGET_DIR moves the folder, and the sweep drops that
+            args = ("--shared", str(self.shared), *args)
+        return subprocess.run(["sh", str(SCRIPT), "--apply", "--scheduled", "--no-notify", "--repo", str(self.repo), *args],
+                              capture_output=True, text=True, env=env, timeout=60)
+
+    def test_the_hourly_run_does_nothing_under_the_cap(self):
+        old = self.unit(self.shared, "serde", 1, 90 * DAY)
+        out = self.scheduled("--prune-below", "1000000000")
+        self.assertEqual((out.returncode, "nothing to do" in out.stdout), (0, True), out.stdout + out.stderr)
+        self.kept(old)
+        self.assertFalse((Path(self.tmp.name) / "lock").exists())  # nor takes the lock
+
+    @unittest.skipUnless(shutil.which("lockf") or shutil.which("flock"), "no lock to take")
+    def test_the_hourly_run_waits_for_a_build_then_leaves_it(self):
+        import fcntl
+        old = self.unit(self.shared, "serde", 1, 90 * DAY)
+        with open(Path(self.tmp.name) / "lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            out = self.scheduled("--cap", "0.0001", TREK_SWEEP_LOCK_WAIT="1")
+        self.assertEqual((out.returncode, "a build held the lock" in out.stdout), (0, True), out.stdout + out.stderr)
+        self.kept(old)
+        out = self.scheduled("--cap", "0.0001", TREK_SWEEP_LOCK_WAIT="1")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.gone(old)
+
+    def test_the_agent_keeps_the_lock_and_the_folder_it_was_installed_with(self):
+        def agent(**extra):
+            env = {"HOME": self.tmp.name, "PATH": os.environ["PATH"], **extra}
+            out = subprocess.run(["sh", str(SCRIPT), "--print-agent"], capture_output=True, env=env, cwd=self.tmp.name)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return plistlib.loads(out.stdout)
+        plain = agent()
+        self.assertEqual(list(plain["EnvironmentVariables"]), ["PATH"])
+        self.assertEqual(plain["StartCalendarInterval"], {"Minute": 15})
+        self.assertIn("--scheduled", plain["ProgramArguments"])
+        kept = agent(TREK_CARGO_LOCK="/tmp/mine.lock", TREK_SHARED_TARGET="mine & more")["EnvironmentVariables"]
+        self.assertEqual(kept["TREK_CARGO_LOCK"], "/tmp/mine.lock")
+        self.assertEqual(Path(kept["TREK_SHARED_TARGET"]).resolve(), Path(self.tmp.name).resolve() / "mine & more")
 
     def test_the_nested_shots_folder_is_swept_too(self):
         old = self.unit(self.shared / "shots", "gpui", 1, 9 * DAY)

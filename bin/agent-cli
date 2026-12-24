@@ -2340,20 +2340,23 @@ def cmd_perf(a):
     if a.dry_run:
         return {"what": what, "builds": [shlex.join(b) for b in builds], "threads": a.thread_counts, "runs": a.runs,
                 "_text": [f"would build: {shlex.join(b)}" for b in builds] + [f"would measure: {' '.join(what)}"]}
+    work = Path(tempfile.mkdtemp(prefix="trek-perf-"))
+    built = work / "built"  # cargo-locked copies out what it built: another build may replace it mid-run
+    keep = {**os.environ, "TREK_BUILT_TO": str(built)}
     for cmd in builds:
-        rc, out = run(cmd, cwd=str(ROOT), timeout=a.timeout)
+        what_built = "release/trek" if "trek-app" in cmd else "release/examples/perf_seed release/examples/perf_checkpoint"
+        rc, out = run(cmd, cwd=str(ROOT), timeout=a.timeout, env={**keep, "TREK_BUILT": what_built})
         if rc != 0:
             raise CliError(f"{shlex.join(cmd)} failed: {out.strip()[-400:]}")
     if a.bin and not Path(a.bin).exists():
         raise CliError(f"no Trek at {a.bin}")
-    work = Path(tempfile.mkdtemp(prefix="trek-perf-"))
-    # Copied out: another build in this target folder may replace them mid-run.
+    here = built if built.exists() else target / "release"  # cargo by itself keeps nothing aside
     trek_bin = work / "trek"
-    shutil.copy2(a.bin or target / "release" / "trek", trek_bin)
+    shutil.copy2(a.bin or here / "trek", trek_bin)
     tools = work / "tools"
     tools.mkdir()
     for tool in ("perf_seed", "perf_checkpoint"):
-        src = Path(a.tools or target / "release" / "examples") / tool
+        src = Path(a.tools or (here if here == built else here / "examples")) / tool
         if src.exists():
             shutil.copy2(src, tools / tool)
     seed_bin = tools / "perf_seed"
