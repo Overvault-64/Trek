@@ -33,4 +33,48 @@
   const packet = bench.querySelector(".cable i");
   packet.addEventListener("animationend", finish);
   packet.addEventListener("animationcancel", finish);
+
+  // Opening a slip takes you to that thread. Only a decision removes it.
+  const inbox = document.querySelector("#inbox");
+  const slips = inbox.querySelector(".slips");
+  const count = inbox.querySelector(".waiting");
+  const clear = inbox.querySelector(".all-clear");
+  const notice = inbox.querySelector("[role=status]");
+  for (const request of slips.querySelectorAll("button")) {
+    const thread = document.getElementById(request.getAttribute("aria-controls"));
+    const state = document.getElementById(thread.id.replace("-thread", "-state"));
+    request.disabled = false;
+    request.addEventListener("click", () => {
+      slips.hidden = true;
+      thread.hidden = false;
+      const target = thread.querySelector(":checked") || thread.querySelector("input, button[type=submit]");
+      target.focus();
+    });
+    thread.querySelector("button[type=button]").addEventListener("click", () => {
+      thread.hidden = true;
+      slips.hidden = false;
+      request.focus();
+    });
+    thread.addEventListener("submit", event => {
+      event.preventDefault();
+      const choice = thread.querySelector(":checked")?.value;
+      const decision = choice || event.submitter.value;
+      state.textContent = decision;
+      state.classList.add("resolved");
+      request.hidden = true;
+      thread.hidden = true;
+      const next = slips.querySelector("button:not([hidden])");
+      const outcome = choice ? "Player. " + choice + "." : "Store. Command " + decision.toLowerCase() + ".";
+      notice.textContent = outcome + (next ? " One request left." : " No requests left.");
+      count.textContent = next ? "1" : "0";
+      if (next) {
+        slips.hidden = false;
+        next.focus();
+      } else {
+        clear.hidden = false;
+        clear.querySelector("strong").focus();
+      }
+    });
+  }
+  inbox.classList.add("ready");
 })();

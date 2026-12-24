@@ -54,6 +54,55 @@ test('every guide appears in Docs or Compare at its original address', () => {
 });
 
 const chrome = findChrome();
+test('the sample Inbox opens either thread and clears only after both decisions', {
+  skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
+}, async () => {
+  const server = await serve(0, ROOT);
+  let browser;
+  try {
+    browser = await openChrome(chrome);
+    const url = 'http://127.0.0.1:' + server.address().port + '/';
+    for (const [width, scheme, choice, command] of [
+      [320, 'dark', 'Repeat', 'Denied'], [1280, 'light', 'Stop', 'Allowed'],
+    ]) {
+      await browser.go(url, width, scheme);
+      const click = selector => browser.run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+      await click('.intro a[href="#inbox"]');
+      const snapshot = () => browser.run(`(() => {
+        const inbox = document.querySelector('#inbox');
+        return [inbox.querySelector('.waiting').textContent,
+          inbox.querySelectorAll('.working').length, inbox.offsetHeight,
+          document.activeElement.getAttribute('aria-controls') || document.activeElement.textContent.trim()];
+      })()`);
+      const height = await browser.run('document.querySelector("#inbox").offsetHeight');
+      await click('[aria-controls="player-thread"]');
+      assert.equal(await browser.run('document.querySelector("#player-thread").checkValidity()'), false);
+      await click('#player-thread [type=button]');
+      assert.deepEqual(await snapshot(), ['2', 2, height, 'player-thread']);
+      const question = async () => {
+        await click('[aria-controls="player-thread"]');
+        await click(`#player-thread [value="${choice}"]`);
+        await click('#player-thread [type=submit]');
+      };
+      const approval = async () => {
+        await click('[aria-controls="store-thread"]');
+        await click(`#store-thread [value="${command}"]`);
+      };
+      const playerFirst = choice === 'Repeat';
+      await (playerFirst ? question : approval)();
+      assert.deepEqual(await snapshot(), ['1', 2, height, playerFirst ? 'store-thread' : 'player-thread']);
+      await (playerFirst ? approval : question)();
+      assert.deepEqual(await snapshot(), ['0', 2, height, 'You’re caught up.']);
+      assert.deepEqual(await browser.run(`[...document.querySelectorAll('.desks .resolved')].map(el => el.textContent)`),
+        [choice, command]);
+      assert.equal(await browser.run('location.hash'), '#inbox');
+    }
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});
+
 test('the illustrated examples switch branches, change the mascot and return a local test result', {
   skip: !chrome || !!process.env.SITE_TEST_NO_BROWSER,
 }, async () => {

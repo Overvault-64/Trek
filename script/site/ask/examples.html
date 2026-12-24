@@ -101,3 +101,60 @@
   <span class="vh" role="status"></span>
   <a href="/docs/machines/">Pair a computer →</a>
 </section>
+
+<section id="inbox" aria-labelledby="inbox-title">
+  <h2 id="inbox-title">Four agents. One Inbox.</h2>
+  <p>Questions and approvals from every project land here.<span class="try-inbox"> Open a slip to try it yourself.</span></p>
+  <div class="dispatch" data-animate>
+    <div class="tray">
+      <div class="slips">
+        <button type="button" aria-controls="player-thread" disabled>
+          <span>Player · Claude Code</span>
+          What plays after the album?
+        </button>
+        <button type="button" aria-controls="store-thread" disabled>
+          <span>Store · Codex</span>
+          Run <code>cargo test</code>?
+        </button>
+      </div>
+      <form class="slip" id="player-thread" aria-label="Player thread" hidden>
+        <button type="button">← Inbox</button>
+        <fieldset>
+          <legend>What plays after the album?</legend>
+          <label><input type="radio" name="play" value="Repeat" required>Repeat album</label>
+          <label><input type="radio" name="play" value="Stop">Stop playback</label>
+        </fieldset>
+        <button type="submit">Answer</button>
+      </form>
+      <form class="slip" id="store-thread" aria-label="Store thread" hidden>
+        <button type="button">← Inbox</button>
+        <strong>Codex wants to run</strong>
+        <code>cargo test</code>
+        <div>
+          <button type="submit" value="Denied">Deny</button>
+          <button type="submit" value="Allowed">Allow</button>
+        </div>
+      </form>
+      <div class="all-clear" hidden>
+        <svg viewBox="0 0 144 94" aria-hidden="true">
+          <path d="M3 83C53 88 65 55 44 56S31 99 76 66" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="5 5"/>
+          <path d="M33 29 141 3 87 81 75 57 53 69 55 45Z" fill="#fffefa"/>
+          <path d="M55 45 141 3 68 49 53 69Z" fill="#beb6fe"/>
+          <path d="M53 69 68 49 75 57Z" fill="#6656b4"/>
+          <path d="M68 49 141 3 87 81Z" fill="#e3deff"/>
+        </svg>
+        <strong tabindex="-1">You’re caught up.</strong>
+        <span>Maps and Studio kept working.</span>
+      </div>
+      <div class="tray-front">Inbox <span class="vh">Needs you</span><span class="waiting">2</span></div>
+    </div>
+    <ul class="desks" aria-label="Example projects">
+      <li><span class="agent-tile"><!--claude--></span><strong>Player</strong><span class="vh">Claude Code</span><span id="player-state">Question</span></li>
+      <li><span class="agent-tile"><!--codex--></span><strong>Store</strong><span class="vh">Codex</span><span id="store-state">Approval</span></li>
+      <li><span class="agent-tile"><!--opencode--></span><strong>Maps</strong><span class="vh">OpenCode</span><span class="working">Working</span></li>
+      <li><span class="agent-tile"><!--goose--></span><strong>Studio</strong><span class="vh">Goose</span><span class="working">Working</span></li>
+    </ul>
+    <span class="vh" role="status"></span>
+  </div>
+  <a href="/features/inbox/">How the Inbox works →</a>
+</section>

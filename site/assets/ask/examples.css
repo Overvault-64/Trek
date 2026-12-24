@@ -137,3 +137,105 @@ html:not(.js) .mascot { pointer-events: none; outline: none; }
   .bench.running .mini div { animation: compute .6s .8s var(--spring); }
   @keyframes compute { to { transform: rotate(90deg); } }
 }
+
+/* A physical letter tray, with space for the tallest open thread in every state. */
+#inbox { text-align: center; scroll-margin-top: 48px; }
+#features #inbox p { text-wrap: balance; }
+#inbox:not(.ready) .try-inbox { display: none; }
+.dispatch {
+  position: relative; isolation: isolate; overflow: hidden; border-radius: 24px;
+  margin: 36px auto 8px; padding: 64px 20px 52px;
+  background: radial-gradient(#65589526 1px, transparent 1.2px) center / 18px 18px, #e7e4fa;
+  color: #241e49; --blue: #2157ab; --path: #a9a1d6;
+}
+.tray {
+  position: relative; display: grid; width: min(100%, 400px); margin: auto;
+  padding: 0 clamp(12px, 2vw, 24px) 60px; isolation: isolate;
+}
+.tray::before {
+  content: ""; position: absolute; z-index: -1; inset: 25% 0 0; border-radius: 20px;
+  background: linear-gradient(#504399,#31256d); border: 5px solid #9286ed;
+  box-shadow: 0 24px 32px -16px #30256170, inset 0 6px 12px #25196c80;
+}
+.tray-front {
+  position: absolute; inset: auto 0 0; height: 76px; display: flex; justify-content: center;
+  align-items: center; gap: 10px; background: linear-gradient(#8a7af0,#5c4ac1);
+  box-shadow: inset 0 2px 1px #ffffff66, 0 5px #463599, 0 -3px 8px #26195f33;
+  border-radius: 10px 10px 20px 20px; color: white; font: 600 22px/1 var(--mark);
+}
+.waiting {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: #fefcf6; color: #b73a0b; font: 600 16px/1 var(--text);
+}
+.slips, .slip, .all-clear { grid-area: 1 / 1; display: grid; align-self: end; gap: 10px; }
+.tray > [hidden] { visibility: hidden; }
+.slips { padding-bottom: 8px; }
+.slips button, .slip {
+  position: relative; background: #fffef9; color: #211d37; text-align: left;
+  border-radius: 10px; box-shadow: 0 2px 2px #24195329, 0 8px 20px -6px #25175240;
+  font-size: 18px; font-weight: 600; line-height: 1.35;
+}
+.slips button { padding: 24px 42px 30px 22px; rotate: -2.5deg; }
+.slips button + button { rotate: 2deg; padding-bottom: 40px; }
+.slips button:disabled { cursor: default; opacity: 1; }
+.slips button:enabled::after { content: "→"; position: absolute; right: 6%; top: 38%; font-size: 22px; }
+.slips button span { display: block; font: 600 14px/1.4 var(--text); color: #a6380e; margin-bottom: 6px; }
+.slips button span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #ee5a24; margin-right: 8px; }
+.slips code { font-size: .9em; }
+.slip { color-scheme: light; padding: 8px 20px 36px; gap: 8px; }
+.slip legend { margin-bottom: 4px; padding: 0; }
+.slip button, .slip label { display: flex; align-items: center; min-height: 44px; font-size: 16px; cursor: pointer; }
+.slip label { font-weight: 400; gap: 10px; }
+.slip input { margin: 0; width: 18px; height: 18px; accent-color: #5743bb; }
+.slip button { justify-self: start; }
+.slip button[type=submit] { justify-self: end; padding: 0 18px; border-radius: 12px; background: #271f4e; color: white; }
+.slip div { display: flex; justify-content: flex-end; gap: 8px; }
+.slip button[value=Denied] { background: #ece9f9; color: #271f4e; }
+.slip code { padding: 14px; font-size: 16px; font-weight: 400; background: #efedf7; border-radius: 8px; margin-bottom: 14px; }
+.tray :focus-visible { outline: 3px solid #245dc7; outline-offset: 2px; }
+.slips button:enabled:hover { translate: 0 -5px; }
+.slip button:hover { text-decoration: underline; }
+.all-clear { align-self: center; justify-items: center; color: white; gap: 4px; }
+.all-clear svg { width: 128px; margin-bottom: 8px; }
+.all-clear strong { font: 600 26px/1.2 var(--mark); }
+.tray:has(.all-clear:not([hidden]))::before { top: 0; }
+.all-clear strong:focus-visible { outline-color: white; }
+.all-clear:not([hidden]) + .tray-front .waiting { color: #514399; }
+.desks {
+  position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 400px 1fr;
+  align-items: center; padding-block: 24px; z-index: -1;
+}
+.desks li { position: relative; display: grid; justify-items: center; font-size: 14px; }
+.desks li:nth-child(even) { grid-column: 3; }
+.desks li:nth-child(-n+2)::before {
+  content: ""; position: absolute; left: 50%; top: 28px; width: 50%;
+  border-top: 2px dashed var(--path); z-index: -1;
+}
+.desks li:nth-child(2)::before { left: 0; }
+.desks .agent-tile { width: 56px; margin-bottom: 10px; }
+.desks strong { font-size: 16px; }
+.working, .resolved { color: var(--blue); }
+.working::before { content: ""; display: inline-block; vertical-align: -1px; margin-right: 6px; width: 12px; height: 12px; border: 2px solid; border-right-color: transparent; border-radius: 50%; }
+@media (prefers-color-scheme: dark) {
+  .dispatch { background-color: #211e40; background-image: radial-gradient(#afa3ff2b 1px, transparent 1.2px); color: #edeaff; --blue: #9ec6ff; --path: #645c90; }
+}
+@media (max-width: 800px) {
+  .dispatch { padding: 32px 12px 24px; margin-top: 24px; }
+  .desks { position: static; grid-template-columns: 1fr 1fr; padding: 0; gap: 20px 4px; margin: 32px auto 0; max-width: 400px; }
+  .desks li { grid-template-columns: auto 1fr; justify-items: start; column-gap: 10px; text-align: left; }
+  .desks li:nth-child(even) { grid-column: auto; }
+  .desks li::before { display: none; }
+  .desks .agent-tile { grid-row: span 2; align-self: center; width: clamp(32px, 10vw, 44px); margin: 0; }
+  .slips button { padding-inline: 14px 34px; font-size: 16px; }
+  .slip { padding-inline: 14px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dispatch.is-in .slips button { animation: deliver 680ms var(--out) backwards; }
+  .dispatch.is-in .slips button + button { animation-delay: 180ms; --from: 75%; }
+  @keyframes deliver { from { transform: translate(var(--from,-75%), -25%) rotate(-8deg); opacity: 0; } }
+  .slips button { transition: translate 180ms var(--out); }
+  .dispatch.is-in .working::before { animation: busy 1s linear 4; }
+  @keyframes busy { to { transform: rotate(1turn); } }
+  .slip:not([hidden]), .all-clear:not([hidden]) svg, .resolved { animation: unfold 340ms var(--out); }
+  @keyframes unfold { from { transform: translateY(14px); opacity: .3; } }
+}

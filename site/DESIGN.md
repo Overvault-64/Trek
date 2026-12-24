@@ -148,6 +148,11 @@ Centre the two-line headline above the system selector, download and real deskto
 
 Use real 2x captures at their native logical size. Position keyboard-accessible controls over the matching pixels. Keep the capture visible without script and skip motion when requested. The four steps advance while the window is in view. Hover and keyboard focus pause it. With reduced motion the Inbox waits for a click.
 
+The opening Inbox link jumps to the illustrated letter tray before the phone section.
+Two paper slips lead to separate example threads. Keep the tray still while the reader
+decides, show the outcome beside the project and leave the other two projects working.
+Without script, show both requests and the link to the Inbox guide.
+
 ## Colors
 
 Use the app’s Paper and Night tokens above. Keep text and links in ink. Use the quieter ink for secondary text. Ember belongs to the download and to requests waiting for an answer. Use blue to show focus and work in progress.

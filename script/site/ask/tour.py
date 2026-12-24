@@ -158,6 +158,8 @@ def stage(version):
     examples = Path(__file__).with_name("examples.html").read_text()
     return (examples.replace("<!--claude-->", mark("Claude Code"))
             .replace("<!--codex-->", mark("Codex"))
+            .replace("<!--opencode-->", mark("OpenCode"))
+            .replace("<!--goose-->", mark("Goose"))
             .replace("<!--remote-->", extra))
 
 
@@ -213,7 +215,7 @@ def workspace():
 
 # The first screen's words. The closing band keeps "Every agent. One trail."
 LEDE = ('Trek is a free, open-source desktop app for Claude Code, Codex and more. '
-        'Check <a href="/features/inbox/">one Inbox</a> for questions and approvals instead of watching every thread.')
+        'Check <a href="#inbox">one Inbox</a> for questions and approvals instead of watching every thread.')
 
 
 def home(rows, installer, sponsors_enabled, version=""):

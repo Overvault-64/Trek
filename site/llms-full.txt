@@ -11,7 +11,7 @@ Updated: 2026-12-16
 
 # Run your coding agents side by side.
 
-Trek is a free, open-source desktop app for Claude Code, Codex and more. Check [one Inbox](https://trekdesktop.com/features/inbox/) for questions and approvals instead of watching every thread.
+Trek is a free, open-source desktop app for Claude Code, Codex and more. Check [one Inbox](https://trekdesktop.com#inbox) for questions and approvals instead of watching every thread.
 
 Codex fixed checkout. Three threads are still running. Four projects. One question in your Inbox. Claude Code asks what the dashboard should show first. Question answered. Two threads still running. You’re caught up.
 
@@ -82,6 +82,12 @@ Pick an element in Trek’s Browser and send it to the agent. It can edit the co
 Start a thread from your laptop and run it on a paired computer. The files and tools stay on that machine.
 
 [Pair a computer →](https://trekdesktop.com/docs/machines/)
+
+## Four agents. One Inbox.
+
+Questions and approvals from every project land here.
+
+[How the Inbox works →](https://trekdesktop.com/features/inbox/)
 
 ## Trek for iPhone and iPad
 
