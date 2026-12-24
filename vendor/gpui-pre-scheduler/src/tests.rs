@@ -982,6 +982,48 @@ fn test_spawn_dedicated_detached_child_runs_after_root_completes() {
     );
 }
 
+// Trek: a block with a timeout (every app's shutdown is one) and a wake from another thread, each
+// held at the random generator in the order that left both waiting for good.
+#[test]
+fn test_block_with_timeout_lets_another_thread_schedule() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let moment = Duration::from_millis(100);
+    let (ready, scheduler) = mpsc::channel();
+    let (go, start) = mpsc::channel::<()>();
+    let (done, blocked) = mpsc::channel();
+    thread::spawn(move || {
+        let scheduler = Arc::new(TestScheduler::new(TestSchedulerConfig {
+            allow_parking: true,
+            timeout_ticks: 1..=1,
+            ..TestSchedulerConfig::default()
+        }));
+        scheduler.allow_parking();
+        ready.send(scheduler.clone()).unwrap();
+        start.recv().unwrap();
+        let _ = scheduler
+            .foreground()
+            .block_with_timeout(Duration::from_millis(1), future::pending::<()>());
+        done.send(()).unwrap();
+    });
+    let scheduler = scheduler.recv().unwrap();
+
+    // The block comes to the generator first and waits for it, then the other thread does.
+    let rng = scheduler.rng();
+    let held = rng.lock();
+    go.send(()).unwrap();
+    thread::sleep(moment);
+    let background = scheduler.background();
+    let wake = thread::spawn(move || background.spawn(async {}).detach());
+    thread::sleep(moment);
+    drop(held);
+
+    blocked
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the block and the other thread wait for each other");
+    wake.join().unwrap();
+}
+
 // The production smoke test for `spawn_dedicated` lives in the `gpui` crate
 // alongside `PlatformScheduler`, which is the real production implementation
 // of the `Scheduler` trait. See `crates/gpui/src/platform_scheduler.rs`.

@@ -110,9 +110,11 @@ impl TestScheduler {
         });
         let waker = unsafe { Waker::new(Box::into_raw(waker) as *const (), &WAKER_VTABLE) };
         let max_ticks = if timeout.is_some() {
-            self.rng
-                .lock()
-                .random_range(self.state.lock().timeout_ticks.clone())
+            // Trek: the state is let go of before the generator is taken. A wake from another thread
+            // takes the state and then the generator (`schedule_background_with_priority`), so
+            // the other order here left each waiting for the other, for good.
+            let timeout_ticks = self.state.lock().timeout_ticks.clone();
+            self.rng.lock().random_range(timeout_ticks)
         } else {
             usize::MAX
         };
