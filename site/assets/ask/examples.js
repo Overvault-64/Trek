@@ -165,6 +165,7 @@
     }
     thread.addEventListener("pointerdown", takeOver);
     thread.addEventListener("focusin", takeOver);
+    thread.addEventListener("change", takeOver);
     thread.querySelector("button[type=button]").addEventListener("click", () => {
       thread.hidden = true;
       slips.hidden = false;
