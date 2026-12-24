@@ -186,3 +186,79 @@ predict-why-old = Apple's on-device model needs macOS 26 or later.
 predict-why-unavailable = Apple's on-device model isn't available.
 predict-why-or-a-server = { $why } A model server works too: start Ollama, LM Studio or llama.cpp, then turn this on.
 predict-why-a-server = To have one, start Ollama, LM Studio or llama.cpp, then turn this on.
+
+## Agent updates
+
+settings-check-now = Check now
+# $last is the agent-updates- messages below it.
+settings-agent-updates-note = At launch and every 12 hours, Trek checks each agent CLI against where it came from (npm, { $manager } or its maker) and each agent added from the ACP Registry against the registry. Updates wait for running turns to end. { $last }
+agent-updates-checking = Checking now…
+agent-updates-never-checked = Not checked yet.
+agent-updates-checked = Checked { $ago }.
+agent-updates-checked-current = Checked { $ago }: every agent is up to date.
+agent-updates-checked-current-some = Checked { $ago }: every agent Trek checks is up to date.
+agent-updates-unchecked = Couldn't check { $names }.
+agent-updates-unchecked-why = Couldn't check { $names }: { $why }.
+agent-updates-unchecked-version = Couldn't check { $names }: { $count ->
+    [one] it didn't say its version
+   *[other] they didn't say their versions
+}.
+agent-updates-own-command = { $names } { $count ->
+    [one] runs your own command, which Trek doesn't check.
+   *[other] run your own commands, which Trek doesn't check.
+}
+agent-updates-not-yet = { $names } { $count ->
+    [one] hasn't been checked yet: Check now compares it.
+   *[other] haven't been checked yet: Check now compares them.
+}
+agent-updates-unknown = { $count ->
+    [one] Trek can't tell how { $names } was installed, so it doesn't check it.
+   *[other] Trek can't tell how { $names } were installed, so it doesn't check them.
+}
+
+## When something happened
+
+# $when is `time-when-now`, `time-ago` or `time-when-on`.
+share-link-when = Shared { $when }. Update replaces it with the thread as it is now.
+share-link-update = Update link
+passwords-added = added { $when }
+passwords-last-filled = last filled { $when }
+settings-passkeys-used = last used { $when }
+managers-key-used = { $allowed } · used { $when }
+managers-key-unused = { $allowed } · not used yet
+settings-privacy-last-sent-what = { $when }, { $count ->
+    [one] 1 event
+   *[other] { $count } events
+}, as it went (Trek's project key shortened).
+add-agent-registry-updated-now = Updated just now
+add-agent-registry-updated-ago = Updated { $time } ago
+add-agent-registry-updated-on = Updated { $date }
+
+## Paired phones, machines and people
+
+mobile-connected-now = Connected now
+mobile-seen-now = Last seen now
+mobile-seen-ago = Last seen { $time }
+mobile-seen-on = Last seen { $date }
+mobile-web-seen = Web remote · { $seen }
+mobile-update-last = Last update: { $line } · { $when }
+mobile-update-last-failed = Last update failed: { $line } · { $when }
+bot-paired-ago = Paired { $when }
+# $time is `time-minutes` and its like, or `time-short-date`.
+seal-device = { $kind ->
+    [phone] A phone
+   *[computer] A computer
+}, paired { $when ->
+    [now] just now
+    [ago] { $time } ago
+   *[on] { $time }
+}. It could read your threads and say yes for you.
+
+## Liquid glass
+
+settings-glass = Liquid glass
+settings-glass-covered = Your desktop shows through the window, blurred. Hidden while the background art fills the window.
+settings-glass-frost = Frost
+settings-glass-frost-note = Clear lets more of your desktop through; frosted keeps more of the theme's colour.
+settings-glass-clear = Clear
+settings-glass-frosted = Frosted

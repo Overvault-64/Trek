@@ -496,7 +496,7 @@ impl Onboarding {
                 div()
                     .text_size(to_rems(text::META))
                     .text_color(theme.muted_foreground)
-                    .child("Clear"),
+                    .child(t!("settings-glass-clear")),
             )
             .child(div().flex_1().child(
                 gpui_kit::component::slider::Slider::new(&self.glass_slider).disabled(!glass),
@@ -505,7 +505,7 @@ impl Onboarding {
                 div()
                     .text_size(to_rems(text::META))
                     .text_color(theme.muted_foreground)
-                    .child("Frosted"),
+                    .child(t!("settings-glass-frosted")),
             );
         let sample = div()
             .mt(px(10.))
@@ -520,8 +520,22 @@ impl Onboarding {
         // Windows starts opaque, with glass to turn on in Settings, so there's no glass to choose.
         if !cfg!(windows) {
             window_rows.extend([
-                row(None, "Liquid glass", t!("platform-glass-note"), switch("ob-glass", glass, |s, v| s.appearance.glass = v), cx).into_any_element(),
-                row(None, "Frost", "Clear lets more of your desktop through; frosted keeps more of the theme's colour.", frost, cx).into_any_element(),
+                row(
+                    None,
+                    t!("settings-glass"),
+                    t!("platform-glass-note"),
+                    switch("ob-glass", glass, |s, v| s.appearance.glass = v),
+                    cx,
+                )
+                .into_any_element(),
+                row(
+                    None,
+                    t!("settings-glass-frost"),
+                    t!("settings-glass-frost-note"),
+                    frost,
+                    cx,
+                )
+                .into_any_element(),
             ]);
         }
         window_rows.push(
