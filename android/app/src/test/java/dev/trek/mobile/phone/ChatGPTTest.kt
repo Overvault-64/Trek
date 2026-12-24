@@ -192,6 +192,34 @@ class ChatGPTTest {
         }
     }
 
+    /** One login, two workspaces: OpenAI's answer doesn't say which one an account is. */
+    @Test fun aRemovedAccountsThreadsGoToNoOtherAccountOfTheSameLogin() = timed {
+        val vault = vault()
+        val issuer = Issuer()
+        val prefs = MapPrefs()
+        val own = account(id = "own")
+        for (a in listOf(account(id = "work"), own)) vault.save(a)
+        vault.setActive("work")
+        Web { says("", 500) }.use { web ->
+            val service = service(web, vault)
+            val accounts = ChatGPTAccounts(service, prefs, PhoneModelLists(prefs), AccountLabels(prefs), PhoneLimits(prefs), PhoneTally(prefs)) {}
+            val thread = accounts.pinned(PhoneAgents.CHATGPT)
+            assertEquals(PhoneAgents.chatGPT("work"), thread)
+            vault.forget("work")
+            // The one that stayed, signed in to again; then one more of that login.
+            for ((known, client) in listOf(own to "own", null to "third")) {
+                val attempt = ChatGPTSignIn(known, null, "x")
+                attempt.url(endpoints(web.base), 9)
+                val token = issuer.token(claims(mapOf("aud" to client, "nonce" to attempt.nonce), web.base))
+                val tokens = json("access_token" to made("access"), "id_token" to token, "expires_in" to 3600, "scope" to ChatGPTSignIn.SCOPES.joinToString(" "))
+                web.answer = { if (it.path == "/jwks") says(issuer.keys) else says(tokens.toString()) }
+                val a = service.finish(attempt, "${attempt.redirect}?code=c&state=${attempt.state}&client_id=$client".toHttpUrl())
+                assertTrue(a.id == client && a.subject == own.subject && a.ready)
+                assertEquals(client, thread, accounts.pinned(thread))
+            }
+        }
+    }
+
     @Test fun aSignInWithoutPlanUseRunsNothing() {
         val v = vault()
         val a = account(plan = false)
@@ -208,14 +236,15 @@ class ChatGPTTest {
         v.save(work)
         v.save(own)
         v.setActive(work.id)
-        assertEquals(work.id, v.active()?.id)
+        v.settle(own.id)
+        assertEquals("one more account doesn't take new threads over", work.id, v.active()?.id)
         v.save(work.withoutTokens())
         assertNull("not the other one", v.active())
         assertEquals("it's the one to sign in to again", work.id, v.last()?.id)
         v.forget(work.id)
         assertNull(v.active())
-        v.setActive(own.id)
-        assertEquals(own.id, v.active()?.id)
+        v.settle(own.id)
+        assertEquals("signing in to it when none can run is choosing it", own.id, v.active()?.id)
     }
 
     // Tokens
@@ -388,17 +417,14 @@ class ChatGPTTest {
         p.answer(PhoneAsk("gpt-6", null, "", listOf(PhoneMessage(PhoneMessage.Role.USER, "q")))).toList().filterIsInstance<PhoneEvent.Text>().joinToString("") { it.text }
 
     @Test fun aRefusedTokenIsRenewedOnceAndTheLimitIsSaid() = timed {
-        val limits = CopyOnWriteArrayList<Boolean>()
         val half = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n"
         val whole = "${half}data: {\"type\":\"response.completed\",\"response\":{}}\n\n"
         Web { if (it.auth == "Bearer old") says("{}", 401) else says(whole) }.use { web ->
-            val p = ResponsesProvider("me", "${web.base}/v1/responses", http, pause = {}, limited = { limits.add(it) }) { refused -> if (refused == null) "old" else "new" }
+            val p = ResponsesProvider("me", "${web.base}/v1/responses", http, pause = {}) { refused -> if (refused == null) "old" else "new" }
             assertEquals("ok", collect(p))
             assertEquals(2, web.asked.size)
-            assertEquals(listOf(false), limits.toList())
             web.answer = { says("""{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"x"}}""", 429) }
-            assertTrue(fails<PhoneProviderError> { collect(p) }.message.startsWith("Usage limit reached"))
-            assertEquals(listOf(false, true), limits.toList())
+            assertTrue(fails<PhoneLimitReached> { collect(p) }.message.startsWith("Usage limit reached"))
             // Busy: tried again, then said. A stream that stops half way isn't an answer.
             web.asked.clear()
             web.answer = { says("{}", 503) }

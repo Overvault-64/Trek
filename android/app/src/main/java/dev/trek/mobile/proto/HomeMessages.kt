@@ -14,6 +14,9 @@ data class UpdatePhone(val version: String?) : ClientMessage {
 }
 
 object Feature {
+    const val LIMIT_ACTIONS = "limit_actions"
+    const val CONTINUE_ON_ACCOUNT = "continue_on_account"
+    const val AGENT_SIGN_IN = "agent_sign_in"
     const val SEARCH = "search"
     const val SUB_AGENTS = "sub_agents"
     const val SNOOZE = "snooze"
@@ -97,6 +100,10 @@ sealed interface HomeMessage : ClientMessage {
 
     data object MachineInfo : HomeMessage {
         override fun encode(id: String?) = obj("machine_info", id) {}
+    }
+
+    data class AgentSignIn(val agent: String) : HomeMessage {
+        override fun encode(id: String?) = obj("agent_sign_in", id) { put("agent", agent) }
     }
 
     /** Spend one of the resets an agent granted. */

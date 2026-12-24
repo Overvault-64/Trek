@@ -305,6 +305,10 @@ data class AgentOption(
     val logo: String? = null,
     /** As [AgentRef.icon]. */
     val icon: String? = null,
+    /** Which account runs this agent when the service has several. */
+    val account: String? = null,
+    /** Require a choice before starting a new thread. */
+    val unchosen: Boolean = false,
 )
 
 @Serializable

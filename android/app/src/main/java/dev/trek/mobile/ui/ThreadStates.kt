@@ -20,8 +20,13 @@ import dev.trek.mobile.model.*
 import dev.trek.mobile.proto.*
 import dev.trek.mobile.ui.theme.Trek
 import dev.trek.mobile.ui.theme.TrekType
-import java.time.Instant
-import java.time.ZoneId
+import dev.trek.mobile.phone.PhoneHost
+import dev.trek.mobile.phone.PhoneAgents
+import dev.trek.mobile.phone.PhoneCatalog
+import dev.trek.mobile.phone.PhoneUsage
+import dev.trek.mobile.phone.ChatGPTEndpoints
+import dev.trek.mobile.ui.form.openUrl
+import androidx.compose.ui.platform.LocalContext
 
 @Composable
 internal fun LinkedRow(model: AppModel, key: String, link: Item, onOpen: (String) -> Unit) {
@@ -89,11 +94,33 @@ internal fun WakeRow(text: String) {
     }
 }
 
+object LimitWords {
+    fun title(p: LimitPause): String = when {
+        p.cleared == true -> "Usage limit reset"
+        p.wrapped -> "Wrapped up before the limit"
+        else -> "Usage limit reached"
+    }
+
+    /** "Resumes at 4:30 PM (in 2h 14m)", "Resets 4:30 PM (in 2h 14m)", "Reset time unknown". */
+    fun detail(p: LimitPause, now: Long): String {
+        val at = p.resets_at ?: return if (p.cleared == true) "Ready to go on" else "Reset time unknown"
+        val left = maxOf(0, (at - now) / 1000)
+        val clock = TurnRows.clock(at)
+        val whenThen = if (left > 0) "$clock (in ${Clock.duration(left)})" else clock
+        return if (p.resume) "Resumes at $whenThen" else "Resets $whenThen"
+    }
+
+    /** "Work · Resets 4:30 PM (in 2h 14m)". `account`: whose limit it is, where there are several. */
+    fun onPhone(p: LimitPause, account: String?, now: Long): String =
+        listOfNotNull(account, if (p.resets_at != null && p.resets_at <= now) "It should be ready again" else detail(p, now)).joinToString(" · ")
+}
+
 @Composable
 internal fun PauseNotice(model: AppModel, row: HostThread) {
     val t = row.thread
     val cut = t.cut_short?.takeIf { model.actions.serves(row, "resume_interrupted") }
     val pause = t.pause
+    val phone = row.hostId == PhoneHost.HOST_ID
     if (cut == null && pause == null) return
     val c = Trek.colors
     val tint = if (cut?.state == "failed") c.failed else if (cut != null) c.ember else c.caution
@@ -113,22 +140,15 @@ internal fun PauseNotice(model: AppModel, row: HostThread) {
         }
     } else {
         checkNotNull(pause)
-        title = when {
-            pause.cleared == true -> "Usage limit reset"
-            pause.wrapped -> "Wrapped up before the limit"
-            else -> "Usage limit reached"
-        }
+        title = LimitWords.title(pause)
         val now = rememberNow()
-        detail = pause.resets_at?.let { at ->
-            val time = Clock.time(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
-            val left = (at - now) / 1000
-            (if (pause.resume) "Resumes at " else "Resets ") + time + if (left > 0) " (in ${Clock.duration(left)})" else ""
-        } ?: if (pause.cleared == true) "Ready to go on" else "Reset time unknown"
+        val account = model.ui.value.agents[row.hostId]?.firstOrNull { it.key == t.agent.key }?.account
+        detail = if (phone) LimitWords.onPhone(pause, account, now) else LimitWords.detail(pause, now)
     }
     var switch by remember(row.key) { mutableStateOf(false) }
     if (switch) ModelPickerSheet(model.ui.value.agents[row.hostId].orEmpty(), t.agent.key, t.model, t.effort,
         onModel = { a, m -> model.setPrefs(row.key, ClientMessage.SetPrefs("", agent = a.takeIf { it != t.agent.key }, model = m)) },
-        onEffort = { model.setPrefs(row.key, ClientMessage.SetPrefs("", effort = it)) }, onDismiss = { switch = false })
+        onEffort = { model.setPrefs(row.key, ClientMessage.SetPrefs("", effort = it)) }, onDismiss = { switch = false }, phone = model.phone.takeIf { phone })
     Column(Modifier.fillMaxWidth().background(c.raised, shape).border(.75.dp, if (cut == null) c.border else tint.copy(.6f), shape)
         .padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -143,10 +163,10 @@ internal fun PauseNotice(model: AppModel, row: HostThread) {
                 Text(detail, style = TrekType.footnote, color = c.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
-        @Composable fun action(label: String, strong: Boolean, act: ThreadAction?) {
+        @Composable fun action(label: String, strong: Boolean, act: ThreadAction?, open: (() -> Unit)? = null) {
             Text(label, Modifier.clip(CircleShape).background(if (strong) c.accent else c.text.copy(alpha = .06f))
                 .clickable { when (act) {
-                    null -> switch = true
+                    null -> if (open != null) open() else switch = true
                     ThreadAction.ResumeInterrupted, ThreadAction.DismissInterrupted -> model.actions.interrupted(row, act)
                     else -> model.actions.act(row, act)
                 } }
@@ -158,8 +178,21 @@ internal fun PauseNotice(model: AppModel, row: HostThread) {
                 action(if (cut.state == "failed") "Retry" else if (cut.waiting) "Ask again" else "Resume", true, ThreadAction.ResumeInterrupted)
                 action("Dismiss", false, ThreadAction.DismissInterrupted)
             }
-        } else if (pause != null && model.actions.serves(row, "limit_actions")) {
-            val other = pause.other_account?.takeIf { model.actions.serves(row, "continue_on_account") }
+        } else if (pause != null && model.actions.serves(row, Feature.LIMIT_ACTIONS)) {
+            val other = pause.other_account?.takeIf { model.actions.serves(row, Feature.CONTINUE_ON_ACCOUNT) }
+            if (phone) {
+                val context = LocalContext.current
+                val chatGPT = PhoneAgents.isChatGPT(t.agent.key)
+                val page = if (chatGPT) ChatGPTEndpoints.USAGE else PhoneCatalog.ofAgent(t.agent.key)?.let { PhoneUsage.page(it.id) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (chatGPT && page != null) action("Manage usage", true, null) { openUrl(context, page) }
+                    if (other != null) action("Continue on ${other.label}", !chatGPT, ThreadAction.ContinueOnAccount(other.account))
+                    action("Try again", !chatGPT && other == null, ThreadAction.TryAgain)
+                    action("Switch…", false, null)
+                    if (!chatGPT && page != null) action("See usage", false, null) { openUrl(context, page) }
+                }
+                return@Column
+            }
             if (other != null) action("Continue on ${other.label}", true, ThreadAction.ContinueOnAccount(other.account))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (pause.resets_at == null) action(if (pause.cleared == true) "Resume" else "Try again", true, ThreadAction.TryAgain)

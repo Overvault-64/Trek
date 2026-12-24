@@ -24,7 +24,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import dev.trek.mobile.ui.phone.ChatGPTPlanRow
-import dev.trek.mobile.phone.PhoneAgents
 import dev.trek.mobile.model.ArtSurface
 import dev.trek.mobile.model.ThreadStore
 import dev.trek.mobile.model.CommandRules
@@ -599,9 +598,10 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                     })
                 } else {
                     if (canConsult) ConsultLine(agents, consult) { consult = consult.copy(with = emptyList()) }
-                    model.phone?.takeIf { host?.isPhone == true && row?.thread?.agent?.key == PhoneAgents.CHATGPT }?.let { p ->
+                    model.phone?.takeIf { host?.isPhone == true && row?.thread?.pause == null }?.let { p ->
                         val plan by p.accounts.state.collectAsStateWithLifecycle()
-                        ChatGPTPlanRow(plan.limited, Modifier.padding(horizontal = 6.dp), compact = true)
+                        val agent = row?.thread?.agent?.key
+                        if (agent != null && plan.of(agent)?.ready == true) ChatGPTPlanRow(p, agent, Modifier.padding(horizontal = 6.dp))
                     }
                     if (botHeader == null) row?.let { r ->
                         ThreadChips(

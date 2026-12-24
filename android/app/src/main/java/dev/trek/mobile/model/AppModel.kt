@@ -1198,6 +1198,12 @@ class AppModel(
             PhoneHost(models.threads, scope, listener, object : PhoneAnswers {
                 override fun agents() = models.available()
                 override fun provider(agent: String) = models.provider(agent)
+                override fun pinned(agent: String) = models.pinned(agent)
+                override fun signedOut(agent: String) = models.signedOut(agent)
+                override fun out() = models.out()
+                override fun ranOut(agent: String, until: Long?) = models.ranOut(agent, until)
+                override fun answered(agent: String) = models.answered(agent)
+                override fun used(agent: String, tokens: Int) = models.used(agent, tokens)
                 override fun recipient(agent: String): String = recipient(PhoneHost.HOST_ID, AgentRef(agent)).id
                 override fun mayShare(agent: String): Boolean = sharing.allows(recipient(PhoneHost.HOST_ID, AgentRef(agent)))
                 override suspend fun run(call: PhoneToolCall, limit: Int) = models.tools.run(call, limit)

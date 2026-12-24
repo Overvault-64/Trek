@@ -44,12 +44,16 @@ import dev.trek.mobile.ui.place
 import dev.trek.mobile.ui.theme.TrekTheme
 import java.io.File
 import java.nio.file.Files
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Rule
 import dev.trek.mobile.ui.Breath
@@ -222,6 +226,12 @@ class ScreenShots(private val name: String, private val mode: String) {
             phone("phone-providers", place(Places.PROVIDERS)),
             phone("phone-provider", place(Places.PROVIDERS), place(Places.PROVIDER, "anthropic")),
             phone("phone-server", place(Places.SERVER)),
+            phone("phone-subscriptions", place(Places.SUBSCRIPTIONS)),
+            phone("phone-subscriptions-end", place(Places.SUBSCRIPTIONS)),
+            phone("phone-kilo", place(Places.PROVIDER, "kilo")),
+            phone("phone-nanogpt", place(Places.PROVIDER, "nanogpt")),
+            phone("phone-huggingface", place(Places.PROVIDER, "huggingface")),
+            phone("phone-accounts", place(Places.PROVIDER, "minimax")),
             phone("phone-chatgpt", place(Places.CHATGPT)),
             Triple("sharing", Tab.Threads, thread("t-wrap")),
             Triple("sharing-phone", Tab.Threads, emptyList()),
@@ -295,6 +305,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             "appearance-own" to { onNodeWithTag("form-list").performScrollToKey("own-top") },
             "study-start-end" to { end() },
             "phone-models-end" to { end() },
+            "phone-subscriptions-end" to { end() },
             "computer-2" to { onNodeWithTag("form-list").performScrollToKey("interruptions-top") },
             "computer-end" to { end() },
             "computer-rules-end" to { end() },
@@ -365,11 +376,27 @@ class ScreenShots(private val name: String, private val mode: String) {
 
     @After fun stop() { scope.cancel(); dev.trek.mobile.demo.DemoSwitches.bots = null; dev.trek.mobile.demo.DemoSwitches.cut = null }
 
+    /** The services themselves are never asked: this answers for them, the second account at its limit. */
+    private val services = OkHttpClient.Builder().addInterceptor { chain ->
+        val r = chain.request()
+        val out = "#b" in r.header("Authorization").orEmpty()
+        val resets = System.currentTimeMillis() + 130 * 60_000
+        val body = if (r.url.encodedPath.endsWith("/models")) """{"data":[{"id":"MiniMax-M4"}]}"""
+        else """{"base_resp":{"status_code":0},"model_remains":[{"current_interval_status":${if (out) 2 else 1},"current_interval_used_percent":${if (out) 100 else 38},"end_time":$resets,"current_weekly_status":1,"current_weekly_used_percent":61,"weekly_end_time":${resets + 3 * 86_400_000}}]}"""
+        Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+    }.build()
+
     private fun demo(): AppModel {
         val dir = Files.createTempDirectory("trek").toFile()
         val http = OkHttpClient()
         val phone = if (!name.startsWith("phone-")) null
-        else PhoneModels(MapPrefs(), SealedBox(File(dir, "phone.bin"), Plain), http, scope, PhoneStore(File(dir, "PhoneThreads")))
+        else PhoneModels(MapPrefs(), SealedBox(File(dir, "phone.bin"), Plain), services, scope, PhoneStore(File(dir, "PhoneThreads"))).also {
+            if (name != "phone-accounts") return@also
+            for ((account, label) in listOf("minimax" to "Default", "minimax#b" to "Work")) {
+                it.keys.save("made-$account-${UUID.randomUUID()}", account)
+                it.book.rename(account, label)
+            }
+        }
         return AppModel(PairingStore(File(dir, "p.bin"), Plain), http, scope, "shots", { "Phone" }, phone = phone)
             .also { it.startDemo(if (name.endsWith("-no-threads")) DemoStage.EMPTY else DemoStage.BUSY, second = name.endsWith("-two-machines")) }
     }

@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import dev.trek.mobile.R
+import dev.trek.mobile.phone.AccountKey
 import dev.trek.mobile.ui.theme.LocalCalm
 import dev.trek.mobile.ui.theme.TrekType
 import androidx.compose.foundation.background
@@ -379,7 +380,8 @@ private fun agentIcon(key: String, hash: String): IconStore.Icon? {
 /** Which bundled logo an agent key draws (Trek on iPhone's `AgentLogo`). */
 object AgentLogos {
     private val aliases = mapOf(
-        "phone:chatgpt" to "openai", "gemini-cli" to "gemini", "copilot" to "github-copilot",
+        "phone:chatgpt" to "openai", "kimi-code" to "kimi", "opencode-go" to "opencode", "ollama-cloud" to "ollama",
+        "antigravity" to "gemini", "gemini-cli" to "gemini", "copilot" to "github-copilot",
         "qwen" to "qwen-code", "factory" to "droid",
     )
     private val known = mapOf(
@@ -392,9 +394,13 @@ object AgentLogos {
         "mistral" to R.drawable.logo_mistral, "ollama" to R.drawable.logo_ollama, "openai" to R.drawable.logo_openai,
         "opencode" to R.drawable.logo_opencode, "openrouter" to R.drawable.logo_openrouter, "pi" to R.drawable.logo_pi,
         "qwen-code" to R.drawable.logo_qwen_code, "xai" to R.drawable.logo_xai,
+        "kilo" to R.drawable.logo_kilo,
+        "minimax" to R.drawable.logo_minimax,
+        "nanogpt" to R.drawable.logo_nanogpt,
     )
 
-    fun name(key: String): String {
+    fun name(agent: String): String {
+        val key = AccountKey.base(agent)
         val id = key.removePrefix("acp:").removePrefix("direct:")
         return aliases[key] ?: aliases[id] ?: id
     }
@@ -409,6 +415,9 @@ object AgentLogos {
         "mistral" to R.drawable.logo_mistral_dark, "ollama" to R.drawable.logo_ollama_dark, "openai" to R.drawable.logo_openai_dark,
         "opencode" to R.drawable.logo_opencode_dark, "openrouter" to R.drawable.logo_openrouter_dark, "pi" to R.drawable.logo_pi_dark,
         "qwen-code" to R.drawable.logo_qwen_code_dark, "xai" to R.drawable.logo_xai_dark,
+        "kilo" to R.drawable.logo_kilo_dark,
+        "minimax" to R.drawable.logo_minimax_dark,
+        "nanogpt" to R.drawable.logo_nanogpt_dark,
     )
 
     private val glyphs = mapOf(
@@ -421,6 +430,9 @@ object AgentLogos {
         "ollama" to R.drawable.glyph_ollama, "openai" to R.drawable.glyph_openai, "opencode" to R.drawable.glyph_opencode,
         "openrouter" to R.drawable.glyph_openrouter, "pi" to R.drawable.glyph_pi, "qwen-code" to R.drawable.glyph_qwen_code,
         "xai" to R.drawable.glyph_xai,
+        "kilo" to R.drawable.glyph_kilo,
+        "minimax" to R.drawable.glyph_minimax,
+        "nanogpt" to R.drawable.glyph_nanogpt,
     )
 
     /** Its outline in one colour, as a menu's symbols are drawn. */

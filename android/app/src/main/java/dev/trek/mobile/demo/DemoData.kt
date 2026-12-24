@@ -38,7 +38,7 @@ internal class DemoData(val now: Long) {
 
     private val efforts = listOf("low", "medium", "high", "xhigh", "max")
 
-    val agents = listOf(
+    var agents = listOf(
         agent("claude-code", "Claude Code", "claude-opus-5-5", "claude-code",
             "claude-opus-5-5" to "Opus 5.5", "claude-sonnet-5-5" to "Sonnet 5.5", "claude-haiku-4-5" to "Haiku 4.5"),
         agent("codex", "Codex", "gpt-6-astra", "codex",

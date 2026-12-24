@@ -53,6 +53,8 @@ sealed interface Screen {
     data class ScanAgain(val name: String) : Screen
     data object EnterCode : Screen
     data object NewThread : Screen
+    /** The same, on one of a computer's agents (a plan picked in Settings). */
+    data class NewThreadOn(val hostId: String, val agent: String) : Screen
     data class Thread(val key: String, val plain: Boolean = false) : Screen
     /** A screen pushed by name ([Places]), with an optional argument (an id). */
     data class Place(val route: String, val arg: String? = null) : Screen
@@ -218,7 +220,7 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
         )
         Screen.EnterCode -> EnterCodeScreen(model, onBack = ::popScreen)
         // Drawn over the rest, below.
-        is Screen.NewStudy, Screen.NewThread -> Unit
+        is Screen.NewStudy, is Screen.NewThreadOn, Screen.NewThread -> Unit
     }
 
     val still = reduceMotion()
@@ -261,7 +263,8 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
             onStarted = { if (stack.last() == sheet) go(stack.dropLast(1) + Screen.Thread(it)) },
             onSetUp = { pushScreen(place(Places.PHONE_MODELS)) },
             startStudy = (sheet as? Screen.NewStudy)?.let { StudyKind.of(it.kind) },
-            startOn = (sheet as? Screen.NewStudy)?.hostId,
+            startOn = (sheet as? Screen.NewStudy)?.hostId ?: (sheet as? Screen.NewThreadOn)?.hostId,
+            startAgent = (sheet as? Screen.NewThreadOn)?.agent,
         )
     }
     }
@@ -274,12 +277,13 @@ fun TrekRoot(model: AppModel, startTab: Tab = Tab.Threads, start: List<Screen> =
 private fun List<Screen>.places() = takeWhile { it is Screen.Place }.filterIsInstance<Screen.Place>()
 
 /** New thread comes up from the bottom, over the screen it was opened from. */
-private val Screen.isSheet get() = this is Screen.NewThread || this is Screen.NewStudy
+private val Screen.isSheet get() = this is Screen.NewThread || this is Screen.NewStudy || this is Screen.NewThreadOn
 
 /** A screen's name for its saved state. */
 private fun screenKey(s: Screen) = when (s) {
     is Screen.Thread -> (if (s.plain) "PlainThread:" else "Thread:") + s.key
     is Screen.ScanAgain -> "ScanAgain:" + s.name
+    is Screen.NewThreadOn -> "NewThreadOn:" + s.hostId + "/" + s.agent
     is Screen.NewStudy -> "NewStudy:" + s.kind + "/" + s.hostId
     is Screen.Place -> "Place:" + s.route + (s.arg?.let { "/$it" } ?: "")
     else -> s.javaClass.simpleName
@@ -299,6 +303,7 @@ internal val ScreenStackSaver = androidx.compose.runtime.saveable.Saver<List<Scr
                     it.startsWith("Thread:") -> Screen.Thread(it.removePrefix("Thread:"))
                     it.startsWith("PlainThread:") -> Screen.Thread(it.removePrefix("PlainThread:"))
                     it.startsWith("ScanAgain:") -> Screen.ScanAgain(it.removePrefix("ScanAgain:"))
+                    it.startsWith("NewThreadOn:") -> it.removePrefix("NewThreadOn:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (h, a) -> Screen.NewThreadOn(h, a) }
                     it.startsWith("NewStudy:") -> it.removePrefix("NewStudy:").split('/', limit = 2).takeIf { p -> p.size == 2 }?.let { (k, h) -> Screen.NewStudy(k, h) }
                     it.startsWith("Place:") -> it.removePrefix("Place:").split('/', limit = 2).let { p -> Screen.Place(p[0], p.getOrNull(1)) }
                     else -> null

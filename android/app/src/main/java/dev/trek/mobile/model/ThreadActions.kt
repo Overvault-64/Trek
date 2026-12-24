@@ -99,10 +99,8 @@ class ThreadActions(private val model: AppModel) {
         }
     }
 
-    private suspend fun request(row: HostThread, action: ThreadAction) {
-        val link = model.connection(row.hostId) ?: throw RequestFailed("That computer isn't paired any more.")
-        link.request(HomeMessage.Act(row.thread.id, action), timeoutMs = 60_000)
-    }
+    /** Asks before it goes, where it sends the conversation on (Try again). */
+    private suspend fun request(row: HostThread, action: ThreadAction) = model.tell(row.hostId, HomeMessage.Act(row.thread.id, action), timeoutMs = 60_000)
 
     companion object {
         /** "Snoozed for 1 hour", "Snoozed until tomorrow morning". */
