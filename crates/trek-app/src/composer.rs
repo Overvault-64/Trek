@@ -434,7 +434,9 @@ impl Composer {
                     let running = ws
                         .thread_id_in(&this.scope)
                         .is_some_and(|id| ws.turn_running(id));
-                    let prompt = if ws.is_study_in(&this.scope) {
+                    let prompt = if ws.no_agent_yet(&this.scope) {
+                        Prompt::NoAgent
+                    } else if ws.is_study_in(&this.scope) {
                         Prompt::Study(ws.study.kind)
                     } else if ws.is_study_session_in(&this.scope) {
                         Prompt::Session
@@ -610,6 +612,22 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Nothing could answer: what's typed stays for when an agent is ready.
+        if self.workspace.read(cx).no_agent_yet(&self.scope) {
+            let written = !state.read(cx).value().trim().is_empty() || !self.outbox.is_empty();
+            if written {
+                let looking = self.workspace.read(cx).first_look();
+                self.toast(
+                    match looking {
+                        true => "Trek is still looking for your agents. Your message stays here.",
+                        false => "Set up an agent first. Your message stays here until then.",
+                    }
+                    .into(),
+                    cx,
+                );
+            }
+            return;
+        }
         let target = self.target(cx);
         if self.outbox.hold_send(target) {
             cx.notify();
@@ -5384,6 +5402,10 @@ impl Render for Composer {
         let study = ws.is_study_in(&self.scope);
         // A study session: the learner thinks out loud here; no branch, changes or plan mode.
         let session = ws.is_study_session_in(&self.scope);
+        // No agent is ready: the message can be written, and nothing here names an agent.
+        let no_agent = ws.no_agent_yet(&self.scope);
+        let first_look = ws.first_look();
+        let has_machines = !ws.machines.list.is_empty();
         let main = self.scope.in_main_window();
         let follow_up = ws.settings.general.follow_up;
         let own_turn = thread
@@ -5596,6 +5618,18 @@ impl Render for Composer {
                         this.workspace.update(cx, |ws, cx| ws.interrupt(&id, cx));
                     }
                 }))
+                .into_any_element()
+        } else if no_agent {
+            square("send")
+                .test_support()
+                .aria_disabled(true)
+                .tip("Set up an agent above to send this")
+                .bg(theme.foreground.opacity(0.08))
+                .child(
+                    Icon::new(IconName::ArrowUp)
+                        .size(px(16.))
+                        .text_color(theme.muted_foreground.opacity(0.6)),
+                )
                 .into_any_element()
         } else {
             square("send")
@@ -6009,6 +6043,19 @@ impl Render for Composer {
                     .gap(px(look::GAP))
                     .min_w_0()
                     .overflow_hidden()
+                    .when(no_agent, |el| el.child(
+                        h_flex()
+                            .id("no-agent")
+                            .test_support()
+                            .h(px(look::CONTROL))
+                            .min_w_0()
+                            .gap(px(7.))
+                            .text_size(px(look::LABEL))
+                            .text_color(theme.muted_foreground)
+                            .child(Icon::new(crate::icons::Mark::Models).size(px(look::ICON)))
+                            .child(div().min_w_0().truncate().child(if first_look { "Looking for agents…" } else { "No agent yet" })),
+                    ))
+                    .when(!no_agent, |el| el
                     .child(self.plus_button(cx))
                     // Short of room (a split's pane) the name gives way: the send button stays.
                     .child(div().min_w(px(56.)).child(model_pill))
@@ -6054,7 +6101,7 @@ impl Render for Composer {
                             .child(Icon::new(crate::assets::Lucide::MessageSquare).size(px(look::ICON)).text_color(theme.muted_foreground))
                             .when(!narrow, |p| p.child("Aside"))
                             .on_click(cx.listener(|this, _, window, cx| this.send_aside(window, cx))),
-                    ))
+                    )))
                     .children(plugin_actions)
                     .child(div().flex_1().min_w(px(4.)))
                     .when_some(
@@ -6107,7 +6154,8 @@ impl Render for Composer {
             .and_then(|t| self.queue_bar(&t.id, compact, cx));
         // Capy-style context chips above the card on a new thread.
         // The AI side bar's new chat works in the IDE folder: it has no project to pick.
-        let chips = (is_draft && !study).then(|| {
+        // With no agent here they'd only be in the way, unless a paired machine's could answer.
+        let chips = (is_draft && !study && (!no_agent || has_machines)).then(|| {
             div()
                 .pb(px(8.))
                 .child(self.env_chips(self.scope != Scope::Ide, cx))
@@ -6161,7 +6209,7 @@ impl Render for Composer {
         // Status strip under the card (threads and drafts). Over the user's art, each end of it on
         // the card's own ground.
         let on_art = self.workspace.read(cx).draft_on_art(&self.scope);
-        let status = Some({
+        let status = (!no_agent).then(|| {
             h_flex()
                 .id("composer-status")
                 .test_support()
@@ -6443,13 +6491,16 @@ impl Render for Composer {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Prompt {
     Plain,
+    /// No agent is ready to answer yet (`Workspace::no_agent_yet`).
+    NoAgent,
     Study(trek_core::study::Kind),
     Session,
 }
 
 /// The prompt's placeholder: what to type, or mid-turn (`running`: the default way a message
 /// goes), where a message sent now goes. On Study, what to learn or practise (the row under the
-/// card adds material and voice); in a session, that the learner's thinking is what helps.
+/// card adds material and voice); in a session, that the learner's thinking is what helps; with
+/// no agent ready, that the message can be written already.
 fn placeholder(running: Option<FollowUp>, prompt: Prompt) -> std::borrow::Cow<'static, str> {
     if running.is_none()
         && let Prompt::Study(kind) = prompt
@@ -6460,6 +6511,7 @@ fn placeholder(running: Option<FollowUp>, prompt: Prompt) -> std::borrow::Cow<'s
         None if prompt == Prompt::Session => {
             "Think out loud, ask a question, or say you're stuck".into()
         }
+        None if prompt == Prompt::NoAgent => "Write now, and send once an agent is ready".into(),
         None => "Ask or build · / commands · @ files".into(),
         Some(FollowUp::Steer) => {
             crate::keys::localize("Steer the running turn · ⌥↩ queues for after it")
