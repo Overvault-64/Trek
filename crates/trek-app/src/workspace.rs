@@ -5172,7 +5172,10 @@ impl Workspace {
                 Ok((items, to_index)) => (items, to_index),
                 Err(e) => (
                     vec![Item::Error {
-                        text: said!("error-thread-not-loaded", why = e.to_string()),
+                        text: permission_requests::error_text(said!(
+                            "error-thread-not-loaded",
+                            why = e.to_string()
+                        )),
                     }],
                     None,
                 ),
@@ -7402,7 +7405,20 @@ impl Workspace {
         }
     }
 
-    fn apply_agent_events(&mut self, id: &str, events: Vec<AgentEvent>, cx: &mut Context<Self>) {
+    fn apply_agent_events(
+        &mut self,
+        id: &str,
+        mut events: Vec<AgentEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        // Clean the batch before any part of it goes its own way, including a plan
+        // returned by an advising agent and a background task's output.
+        let secrets = trek_core::session_secrets::known();
+        if !secrets.is_empty() {
+            for ev in &mut events {
+                permission_requests::scrub_event(ev, &secrets);
+            }
+        }
         // A session ended for being idle (`reap_idle_sessions`) has nothing to say to its thread:
         // its exit, or a complaint about being stopped, only lets its orchestration key go. No
         // row, no redraw: nothing on screen changes.
@@ -7553,12 +7569,7 @@ impl Workspace {
                 .turn_started
                 .map(|t| now_ms() - t.elapsed().as_millis() as i64);
             let now = cx.background_executor().now();
-            // What agents were given in secret stays out of what any of them says.
-            let secrets = trek_core::session_secrets::known();
-            for mut ev in events {
-                if !secrets.is_empty() {
-                    permission_requests::scrub_event(&mut ev, &secrets);
-                }
+            for ev in events {
                 // Whatever comes after a reasoning item ends its time.
                 if let (Some(ix), false) =
                     (live.reasoning, matches!(ev, AgentEvent::ReasoningDelta(_)))

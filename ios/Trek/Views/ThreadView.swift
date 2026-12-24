@@ -9,14 +9,33 @@ struct ThreadView: View {
     var threadID: String
     /// Shown in a side chat's sheet (`SideChatSheet`): what its bar's buttons do there.
     var side: SideChatHost? = nil
+    /// Shown as a bot's chat (`BotChatScreen`): the bot stands in the bar, over its name.
+    var bot: BotSeat? = nil
+    /// Always the thread as it is, also where it's a bot's (opened from that bot's page).
+    var plain = false
     @Environment(AppModel.self) private var model
+    /// The page of the bot this thread turned out to be the chat of.
+    @State private var botPage = false
 
     var body: some View {
+        // A bot's thread opened from elsewhere (its alert, the list of threads) is that bot's
+        // chat: it gets the bot's header once the computer's bots are known.
+        let asks = bot == nil && side == nil && !plain
+        let own = asks ? model.botOwning(threadID) : nil
+        let seat = bot ?? own.map { BotSeat(link: $0.link, feed: $0.feed, botId: $0.botId, page: { botPage = true }) }
         // One identity per thread: when a thread replaces another in the path (a fork, a
         // notification), the screen is made anew, subscribes, and has its own composer: the one
         // the model keeps for the thread, with what was typed there before.
-        ThreadScreen(store: model.store(threadID), side: side, composer: model.composer(threadID))
+        ThreadScreen(store: model.store(threadID), side: side, bot: seat, composer: model.composer(threadID))
+            .environment(\.isBotChat, seat != nil)
             .id(threadID)
+            .task(id: threadID) { if asks { model.learnBots(for: threadID) } }
+            // Its header follows the bot (at work, needing you) while it's on screen.
+            .task(id: own?.botId) { if let own { await own.feed.run(model) } }
+            .asksAgainOnConnect(model.link(for: threadID)) { if asks { model.learnBots(for: threadID) } }
+            .sheet(isPresented: $botPage) {
+                if let own { BotPageSheet(link: own.link, feed: own.feed, botId: own.botId) }
+            }
     }
 }
 
@@ -165,6 +184,8 @@ private struct ThreadScreen: View {
     let store: ThreadStore
     /// It's a side chat, in its sheet over the thread it's beside.
     var side: SideChatHost? = nil
+    /// It's a bot's chat: its header is the bot's, and what's sent asks the bot by name.
+    var bot: BotSeat? = nil
     /// The side chat beside this thread, asked for (`/side`, the menu): its sheet is up.
     @State private var sideChat: SideChatAsk?
     @Namespace private var growing
@@ -216,18 +237,22 @@ private struct ThreadScreen: View {
             .clearsColumn()
             .safeAreaBar(edge: .top, spacing: 0) {
                 let link = unreachable
-                if t != nil || link != nil {
-                    VStack(spacing: 6) {
+                if t != nil || link != nil || bot != nil {
+                    VStack(spacing: bot == nil ? 6 : 8) {
+                        // A bot's chat has the bot's name where a thread says how it stands, and
+                        // first: the bot in the bar stands on it.
+                        if let bot { BotNameplate(seat: bot) }
                         // The machine's own banner, as the list has it: what's wrong, and Try now.
                         if let link {
                             ConnectionBanner(state: link.connection, detail: link.connectionText, host: link.name,
                                              retry: { model.retryNow(link) }, pairAgain: { model.pairAgain(link) },
                                              opensSettings: link.detailOpensSettings, notLetIn: link.notLetIn, floats: true)
                         }
-                        if let t { ThreadStatusStrip(thread: t) }
+                        if bot == nil, let t { ThreadStatusStrip(thread: t) }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+                    .padding(.top, bot == nil ? 6 : -BotChatBar.lift)
+                    .padding(.bottom, 6)
                     .readableWidth(extra: 40)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
                 }
@@ -237,7 +262,7 @@ private struct ThreadScreen: View {
                              newPromptSent: { composer.newPrompt = $0 },
                              // A side chat has none of its own.
                              offersSide: side == nil && model.serves(.sideChat, on: threadID),
-                             openSide: { sideChat = $0 })
+                             openSide: { sideChat = $0 }, asks: bot?.bot?.name)
                     .readableWidth(extra: 40)
             }
             // Between the title bar and the keyboard (or the screen's foot): what the requests
@@ -266,8 +291,8 @@ private struct ThreadScreen: View {
                     if model.link(for: threadID)?.listed == true, !store.loaded { gone = true; return }
                 }
             }
-            .navigationTitle(t?.title ?? "Thread")
-            .navigationSubtitle(subtitle)
+            .navigationTitle(bot?.bot?.name ?? t?.title ?? "Thread")
+            .navigationSubtitle(bot == nil ? subtitle : "")
             .navigationBarTitleDisplayMode(.inline)
             // On an iPhone the thread has the screen; beside a sidebar (an iPad) the tabs stay in reach.
             .toolbarVisibility(sizeClass == .regular ? .automatic : .hidden, for: .tabBar)
@@ -370,6 +395,8 @@ private struct ThreadScreen: View {
                 Button("New side chat", systemImage: "square.and.pencil") { side.startNew() }
                     .accessibilityHint("This one stays on your Mac, in the Side Chat panel's history")
             }
+        } else if let bot {
+            BotChatBar(seat: bot)
         } else {
             threadToolbar
         }
@@ -468,6 +495,7 @@ private struct TranscriptList: View, nonisolated Equatable {
     @Environment(\.compactRows) private var compact
     @Environment(\.openThread) private var openThread
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isBotChat) private var botChat
     @State private var groupOpen: [String: Bool] = [:]
     /// Each changes card's folded folders, by item.
     @State private var folded: [String: Set<String>] = [:]
@@ -488,7 +516,7 @@ private struct TranscriptList: View, nonisolated Equatable {
             TranscriptCollection(rows: rows, generation: store.generation, store: store,
                                  environment: TranscriptEnvironment(model: model, projectHue: projectHue, liveThreadID: liveThreadID,
                                                                     calm: calm, compact: compact, openThread: openThread,
-                                                                    dynamicTypeSize: dynamicTypeSize),
+                                                                    dynamicTypeSize: dynamicTypeSize, botChat: botChat),
                                  scroller: scroller,
                                  loadEarlier: { [model, store] in model.loadEarlier(store.id) },
                                  edges: { e in if e.awayFromBottom != awayFromBottom { awayFromBottom = e.awayFromBottom } },
@@ -565,6 +593,10 @@ private struct TranscriptList: View, nonisolated Equatable {
         var rows: [TranscriptRow] = []
         rows.reserveCapacity(blocks.count + 3)
         rows.append(.header(store))
+        // A bot's chat says where each day starts, as a chat does.
+        let answers = botChat ? BotAnswerActions.byMessage(blocks, ends: ends) : [:]
+        let online = botChat && model.link(for: store.id)?.connection == .connected
+        var lastDay: String?
         if !store.loaded {
             // Not in the cache, and the machine can't be asked, or was and didn't send it: say so,
             // rather than spin for ever.
@@ -593,6 +625,12 @@ private struct TranscriptList: View, nonisolated Equatable {
                                act: perform)
             if block.id == lastTurn, block.isTurnEnd { row.goAhead = goAhead }
             row.linkNote = block.id == linkTurn
+            row.botOnline = online
+            row.botAnswer = answers[block.id]
+            if botChat, case .user(let text, _, let at?, _) = block.kind, !WakeNote.isWake(text) {
+                let day = BotTalkRows.day(at, now: .now, calendar: .current)
+                if day != lastDay { (row.day, lastDay) = (day, day) }
+            }
             // A long answer goes in as parts, a few paragraphs each: laid out a part at a time as
             // the reader comes to it, not several screens at once. Not while it's being written.
             if case .assistant(let text, false) = block.kind, let parts = AnswerPart.split(text, key: block.id, version: block.version) {
@@ -983,6 +1021,7 @@ struct EarlierMarker: View {
 /// itself, so its ticking activity doesn't redraw the transcript.
 struct WorkingFooter: View {
     let store: ThreadStore
+    @Environment(\.isBotChat) private var botChat
 
     var body: some View {
         if let t = store.summary {
@@ -994,7 +1033,12 @@ struct WorkingFooter: View {
                     SubAgentsCard(agents: agents)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                if store.showsWorking {
+                if store.showsWorking, botChat {
+                    // The bot is at it, in the bar above: one quiet line says for how long and at what.
+                    BotWorkingLine(since: t.workingSince, activity: t.activity)
+                        .padding(.top, 6)
+                        .transaction { $0.animation = nil }
+                } else if store.showsWorking {
                     WorkingLine(threadID: t.id, agentKey: t.agent.logo ?? t.agent.key, since: t.workingSince, activity: t.activity,
                                 model: t.modelLabel, subAgents: (t.runningSubAgents.count, agents.count))
                         .padding(.top, 2)
@@ -1032,10 +1076,15 @@ struct BlockRow: View, nonisolated Equatable {
     nonisolated(unsafe) var goAhead: String? = nil
     /// Under this turn, once in the thread: opening links comes with Plus.
     nonisolated(unsafe) var linkNote = false
+    /// In a bot's chat, the day this message starts ("Today"): said on a line over it.
+    nonisolated(unsafe) var day: String? = nil
+    nonisolated(unsafe) var botOnline = false
+    nonisolated(unsafe) var botAnswer: BotAnswerActions? = nil
+    @Environment(\.isBotChat) private var botChat
 
     nonisolated static func == (a: BlockRow, b: BlockRow) -> Bool {
         a.block == b.block && a.part == b.part && a.expanded == b.expanded && a.folded == b.folded && a.endsTurn == b.endsTurn
-            && a.latest == b.latest
+            && a.latest == b.latest && a.day == b.day && a.botOnline == b.botOnline && a.botAnswer == b.botAnswer
             && a.busy == b.busy && a.projectName == b.projectName && a.retryModels == b.retryModels && a.goAhead == b.goAhead && a.linkNote == b.linkNote
     }
 
@@ -1066,8 +1115,21 @@ struct BlockRow: View, nonisolated Equatable {
                 let attached = MessageFiles.split(parts.said)
                 let files = attached.files.filter { !block.extras.videos.contains($0) }
                 VStack(alignment: .trailing, spacing: 4) {
+                    if botChat, let day { BotDayLine(words: day) }
                     if !attached.text.isEmpty || images > 0 || attached.files.isEmpty {
                         UserBubble(text: attached.text, images: images, threadID: threadID, itemID: block.itemID)
+                            .modifier(BotMessageMenu(on: botChat) {
+                                if !parts.said.isEmpty {
+                                    Button("Copy", systemImage: "doc.on.doc") { act(.copy(parts.said)) }
+                                }
+                                if botOnline && !aside {
+                                    if !busy {
+                                        Button("Edit", systemImage: "pencil") { act(.rewind(user: block.itemID, edit: true)) }
+                                        Button("Rewind to here", systemImage: "arrow.uturn.backward") { act(.rewind(user: block.itemID, edit: false)) }
+                                    }
+                                    Button("Fork from here", systemImage: "arrow.triangle.branch") { act(.fork(item: block.itemID)) }
+                                }
+                            })
                     }
                     if !block.extras.videos.isEmpty {
                         AttachedVideos(paths: block.extras.videos, threadID: threadID)
@@ -1078,9 +1140,21 @@ struct BlockRow: View, nonisolated Equatable {
                 }
             }
         case .assistant(let text, let streaming):
-            MarkdownText(text: part?.text ?? text, live: streaming)
-                .equatable()
-                .textSelection(.enabled)
+            let answerText = MarkdownText(text: part?.text ?? text, live: streaming).equatable()
+            if botChat {
+                answerText.modifier(BotMessageMenu(on: true) {
+                    Button("Copy", systemImage: "doc.on.doc") { act(.copy(text)) }
+                    if botOnline, let answer = botAnswer {
+                        if !busy && answer.hasPrompt {
+                            Button("Try again", systemImage: "arrow.clockwise") { act(.retry(end: answer.end, model: nil)) }
+                            Button("Undo this turn", systemImage: "arrow.uturn.backward") { act(.undo(end: answer.end)) }
+                        }
+                        Button("Fork from here", systemImage: "arrow.triangle.branch") { act(.fork(item: answer.end)) }
+                    }
+                })
+            } else {
+                answerText.textSelection(.enabled)
+            }
         case .group(let items):
             ToolGroupView(items: items, expanded: expanded, toggle: toggle)
         case .resolved(let item):
@@ -1155,6 +1229,8 @@ private struct ComposerArea: View {
     /// `/side` opens a side chat beside this thread (its Mac serves them, and it isn't one itself).
     var offersSide = false
     var openSide: (SideChatAsk) -> Void = { _ in }
+    /// The bot this thread is the chat of: the box asks it by name.
+    var asks: String? = nil
     @Environment(AppModel.self) private var model
     /// The requests' own height, and that of what's under them (queued, settings, composer).
     @State private var requestsHeight: CGFloat = 0
@@ -1245,7 +1321,8 @@ private struct ComposerArea: View {
                                 }
                             }
                             ForEach(pending) { item in
-                                PendingRequestCard(item: item, agentName: thread?.agent.name ?? "The agent", threadID: threadID) { response in
+                                // In a bot's chat it's the bot that asks, by its name.
+                                PendingRequestCard(item: item, agentName: asks ?? thread?.agent.name ?? "The agent", threadID: threadID) { response in
                                     if let rid = Self.requestId(item) { answer(item.id, requestId: rid, response) }
                                 }
                                 .transition(requestTransition)
@@ -1379,17 +1456,26 @@ private struct ComposerArea: View {
                             .glassPanel()
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
-                                      consult: $c.consult, consultRequest: composer.consultRequest)
-                        .transition(.afterPanel)
+                    // A bot's model and what it may do are its own, set where it was made.
+                    if asks == nil {
+                        ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
+                                          consult: $c.consult, consultRequest: composer.consultRequest)
+                            .transition(.afterPanel)
+                    }
                 }
                 Composer(text: $c.draft.timed("keystroke"), mode: $c.mode, photos: $c.photos, files: $c.files,
-                         placeholder: "Message \(thread?.agent.name ?? "the agent")",
+                         placeholder: asks.map { "Ask \($0)" } ?? "Message \(thread?.agent.name ?? "the agent")",
                          working: working, uploads: model.serves(.uploads, on: threadID), uploading: composer.uploading,
                          focusRequest: composer.focusRequest, echoDropped: composer.echoDropped, send: send, stop: {
                              felt = Felt(feedback: .impact(weight: .medium))
                              model.interrupt(threadID)
                          })
+                    .background {
+                        if asks != nil, let thread {
+                            ThreadSettingsBar(thread: thread, pickRequest: composer.pickModelRequest,
+                                              consult: $c.consult, consultRequest: composer.consultRequest, showsChips: false)
+                        }
+                    }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { restHeight = $0 }
             // Over the requests: one coming up comes from behind the composer, not across it.

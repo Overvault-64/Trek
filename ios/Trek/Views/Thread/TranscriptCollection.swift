@@ -25,10 +25,13 @@ struct TranscriptEnvironment {
     var compact: Bool
     var openThread: OpenThreadAction?
     var dynamicTypeSize: DynamicTypeSize
+    /// The thread is a bot's chat (`isBotChat`): its working line is the bot's.
+    var botChat = false
 
     func apply(_ view: some View) -> some View {
         view
             .environment(model)
+            .environment(\.isBotChat, botChat)
             .environment(\.projectHue, projectHue)
             .environment(\.liveThreadID, liveThreadID)
             .environment(\.trekCalm, calm)

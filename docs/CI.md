@@ -29,6 +29,8 @@ The first job, **Plan** (`script/ci-plan.py`, tests in `script/tests/ci-plan.py`
   so what depends on the crate runs too; one read at run time runs that crate alone. Tests that build
   their paths piece by piece are listed in `WALKERS` (a plan test fails when a new one isn't), and
   programs a crate starts without depending on them in `LAUNCHES` (trek-app starts trek-mcp).
+- **The Android app** (`android/`) is built by its own job when a file in `android/` or `ci.yml`
+  changes, and on a push, a dispatch or `ci:full`; no crate reads it, so it builds no Rust.
 - **Moved files** count at both paths (`git diff --no-renames`).
 - Docs, the site, `ios/` and the like that no crate reads build nothing; scripts run the script tests
   (`Scripts (…)`). There are no path filters on the triggers: a push to main of the docs alone runs
@@ -68,6 +70,7 @@ old event and its old labels.
 | Check (Linux, Arm) | `cargo check` of trek-app and trek-mcp on Arm | either is affected |
 | Rust dependency audit | `cargo audit` | `Cargo.lock` changed, or full runs |
 | Scripts (macOS / Windows / Linux) | the scripts' own tests | a script or what they test changed, or full runs |
+| Android (tests, debug build) | the Android app's unit tests and `assembleDebug`, on Linux, with Gradle's cache | `android/` or `ci.yml` changed, or a push, a dispatch or `ci:full` |
 | CI result | every job above passed or was skipped | always |
 
 The Intel Mac check (`Clippy`'s last step) runs on full runs only.

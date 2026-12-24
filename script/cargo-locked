@@ -14,6 +14,10 @@
 # (each unless already set) and a refusal under 20 GB free where the build writes
 # (TREK_CARGO_MIN_FREE_GB; 0 turns it off; `./bin/agent-cli disk` says what to trim).
 #
+# Outside CI, output goes where script/lib/target-dir.sh says (on a Mac, one folder for every
+# checkout), and test, check and clippy leave debug info out (CARGO_PROFILE_DEV_DEBUG=0 unless set):
+# a failed test still names its file and line; only a backtrace's frames lose theirs.
+#
 # In a target folder checkouts share (CARGO_TARGET_DIR set, outside CI), cargo is started through
 # script/lib/own-sources.py, so it never takes a crate another checkout built for this one's.
 #
@@ -42,6 +46,17 @@ export CARGO_INCREMENTAL
 if [ -z "${CI:-}" ]; then
   : "${CARGO_BUILD_JOBS:=6}"
   export CARGO_BUILD_JOBS
+  if [ -z "${CARGO_TARGET_DIR:-}" ]; then
+    target=$(sh "$(dirname "$0")/lib/target-dir.sh" 2>/dev/null) || target=target
+    [ "$target" = target ] || export CARGO_TARGET_DIR="$target"
+  fi
+  for arg in "$@"; do
+    case "$arg" in
+      +* | -*) continue ;; # a toolchain or a flag before the command
+      test | t | check | c | clippy) export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}" ;;
+    esac
+    break
+  done
   min="${TREK_CARGO_MIN_FREE_GB:-20}"
   dir="${CARGO_TARGET_DIR:-.}"
   [ -d "$dir" ] || dir=.

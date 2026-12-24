@@ -214,7 +214,9 @@ impl TrekWindow {
         window.set_window_title(trek_core::APP_NAME);
         let sidebar = cx.new(|cx| Sidebar::new(workspace.clone(), window, cx));
         let composer = cx.new(|cx| Composer::new(workspace.clone(), Scope::Main, window, cx));
-        let thread_view = cx.new(|cx| ThreadView::new(workspace.clone(), Scope::Main, window, cx));
+        let thread_view = cx.new(|cx| {
+            ThreadView::new(composer.clone(), workspace.clone(), Scope::Main, window, cx)
+        });
         let card = thread_view.read(cx).card_reach();
         composer.update(cx, |c, _| c.reach_card(card));
         let working_bar = cx.new(|cx| WorkingBar::new(workspace.clone(), Scope::Main, window, cx));

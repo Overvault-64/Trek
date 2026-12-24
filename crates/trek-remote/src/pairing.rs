@@ -393,12 +393,13 @@ impl DeviceInfo {
         self.can.iter().any(|c| c == what)
     }
 
-    /// A phone: Trek on iPhone (`ios`, or one from before devices said what they are) or the web
-    /// remote (`web`). A machine that paired with this one to start threads here isn't one.
+    /// A phone: Trek on iPhone (`ios`, or one from before devices said what they are), Trek on
+    /// Android (`android`) or the web remote (`web`). A machine that paired with this one to start
+    /// threads here isn't one.
     pub fn is_phone(&self) -> bool {
         self.platform
             .as_deref()
-            .is_none_or(|p| p == "ios" || p == "web")
+            .is_none_or(|p| p == "ios" || p == "android" || p == "web")
     }
 
     /// The web remote, in a phone's browser.
@@ -969,6 +970,35 @@ mod tests {
             hash_token("abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn phones_are_told_from_machines_by_what_they_run_on() {
+        let mut r = DeviceRegistry::in_memory();
+        for (id, platform) in [
+            ("old", None),
+            ("iphone", Some("ios")),
+            ("android", Some("android")),
+            ("browser", Some("web")),
+            ("mac", Some("macos")),
+            ("pc", Some("windows")),
+        ] {
+            r.register(id, id, 1).unwrap();
+            r.connected(id, 2, None, platform, &[]);
+        }
+        let phone = |id: &str| {
+            r.list()
+                .iter()
+                .find(|d| d.device_id == id)
+                .unwrap()
+                .is_phone()
+        };
+        assert!(phone("old"), "one from before devices said what they are");
+        assert!(phone("iphone"));
+        assert!(phone("android"));
+        assert!(phone("browser"));
+        assert!(!phone("mac"));
+        assert!(!phone("pc"));
     }
 
     #[test]

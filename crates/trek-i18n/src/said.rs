@@ -5,23 +5,18 @@
 
 use crate::{current_index, format_in, format_whole};
 use fluent_bundle::{FluentArgs, FluentValue};
-use serde::de::IgnoredAny;
+use serde::de::{Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// A text of Trek's, in English and, unless it's someone else's words, as messages of the catalog.
 /// Made by [`said!`](crate::said); reads as its English `str`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Said {
     text: String,
     /// Absent for words that aren't the catalog's: an agent's, a system error's.
-    #[serde(
-        rename = "said",
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "known"
-    )]
+    #[serde(rename = "said", skip_serializing_if = "Option::is_none")]
     value: Option<Value>,
 }
 
@@ -40,19 +35,59 @@ pub enum Value {
     Parts(Vec<Value>),
 }
 
-/// A value of a shape this build doesn't know (a later one's) leaves the English text alone,
-/// rather than losing the whole item.
-fn known<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Maybe {
-        Known(Value),
-        Unknown(IgnoredAny),
+/// A `said` of a shape this build doesn't know (a later one's), given twice, or that doesn't make
+/// the English text beside it leaves that text alone, rather than losing or replacing it.
+impl<'de> Deserialize<'de> for Said {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Said, D::Error> {
+        d.deserialize_struct("Said", &["text", "said"], SaidVisitor)
     }
-    Ok(match Maybe::deserialize(d)? {
-        Maybe::Known(v) => Some(v),
-        Maybe::Unknown(_) => None,
-    })
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "lowercase")]
+enum Field {
+    Text,
+    Said,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Maybe {
+    Known(Value),
+    Unknown(IgnoredAny),
+}
+
+struct SaidVisitor;
+
+impl<'de> Visitor<'de> for SaidVisitor {
+    type Value = Said;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a text of Trek's")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Said, A::Error> {
+        let mut text: Option<String> = None;
+        let mut read: Vec<Maybe> = vec![];
+        while let Some(field) = map.next_key()? {
+            match field {
+                Field::Text if text.is_some() => return Err(A::Error::duplicate_field("text")),
+                Field::Text => text = Some(map.next_value()?),
+                Field::Said => read.push(map.next_value()?),
+                Field::Other => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        let text = text.ok_or_else(|| A::Error::missing_field("text"))?;
+        let value = match <[Maybe; 1]>::try_from(read) {
+            Ok([Maybe::Known(value)]) if value.text_in(0).as_ref() == Some(&text) => Some(value),
+            _ => None,
+        };
+        Ok(Said { text, value })
+    }
 }
 
 impl Value {

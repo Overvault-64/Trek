@@ -546,6 +546,11 @@ enum When {
         return dateTime.string(from: date)
     }
 
+    /// The time of day alone ("10:42"), under a line that says the day.
+    static func hour(_ ms: Int64) -> String {
+        time.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    }
+
     static func duration(_ secs: Int) -> String {
         if secs < 60 { return "\(secs)s" }
         if secs < 3600 { return "\(secs / 60)m \(secs % 60)s" }

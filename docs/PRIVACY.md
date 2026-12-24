@@ -172,6 +172,12 @@ Threads on the device itself (`ios/Trek/Phone`, Settings › This iPhone, This i
 
 What's typed, dictated or attached on the iPhone goes to the paired computer and from there to the agent chosen on it, so to that agent's provider when it is a cloud one; Trek has no server in that path. The app asks before the first message, and again before the first to a provider it hasn't named (`ios/Trek/Model/Sharing.swift`; the yes is kept with the wording's version, and Settings › Privacy and feedback withdraws it). Its privacy manifest is `ios/Trek/PrivacyInfo.xcprivacy`; `ios/README.md` has the App Store notes.
 
+### On Android
+
+The Android app has the same form in Settings › Send feedback…. It sends the `feedback` event straight to PostHog (`$lib: trek-android`, a new random id each time) with the project key it was built with: `TREK_POSTHOG_KEY` and `TREK_POSTHOG_HOST` in the build's environment. A debug build has no key unless `TREK_POSTHOG_IN_DEBUG=1` was set too. Its diagnostics are the app's version, the Android version and the processor's architecture; it has no log to send. Without a key, and in the demo, nothing is sent and the button copies the report. The Android app has no usage data or crash reports.
+
+Threads on the phone itself (`android/app/src/main/java/dev/trek/mobile/phone`, Settings › This phone): the thread's messages go straight from the phone to the service the user set up: a provider with the user's own key or sign-in (`PhoneCatalog.kt`), the user's ChatGPT plan (`api.openai.com`, signed in at `auth.openai.com`), or a server whose address the user typed. Keys and sign-ins are in one file sealed with a key in the Android Keystore (`SealedBox.kt`): this device only, left out of backups and of a move to a new phone, and never sent to Trek or to a paired computer. A ChatGPT sign-in also sends OpenAI a random id made for this device (`ext_agent_host_id`) and Trek's name. The threads stay in the app's own folder (`PhoneStore.kt`), left out of backups too. The app asks before the first message to each service (`model/Sharing.kt`).
+
 ## Other hosts the app talks to
 
 Apart from PostHog, and apart from the agents' and model providers' own servers (which receive what the user sends them, as in a terminal; a custom endpoint the user added is one, at the address they typed, and its models are asked for with its key, if it has one), Trek makes these requests. The privacy page on the site lists them in plain words; keep the two in step.

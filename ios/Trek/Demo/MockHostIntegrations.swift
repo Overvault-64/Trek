@@ -8,7 +8,7 @@ extension MockHost {
         typealias D = DemoIntegrations
         switch message {
         case .bots:
-            deliver(.bots(re: id, D.botsList), after: 0.25)
+            deliver(.bots(re: id, botsNow()), after: 0.25)
         case .botAction(let action):
             switch action {
             case .pause(let b): D.setBot(b) { $0.on = false; $0.state = .paused; $0.words = "Paused" }
@@ -57,9 +57,14 @@ extension MockHost {
             }
             deliver(.bots(re: id, D.botsList), after: 0.4)
         case .botHire(let hire):
-            D.bots.insert(BotRow(id: "bot-\(D.nextId())", name: hire.name, platform: "trek",
+            // Newest last, as a Mac lists them, with the character its picture number means.
+            let cast = ["kitten", "bunny", "axolotl", "yeti", "frog", "bear", "dragon", "fox"]
+            let pal = max(hire.pal ?? 1, 1)
+            D.bots.append(BotRow(id: "bot-\(D.nextId())", name: hire.name, platform: "trek",
                                  detail: hire.role.isEmpty ? nil : hire.role, state: .connected,
-                                 words: hire.schedule.isEmpty ? "Ready" : "Next run: \(hire.schedule)", on: true, canPause: true), at: 0)
+                                 words: hire.schedule.isEmpty ? "Ready" : "Next run: \(hire.schedule)", on: true, canPause: true,
+                                 look: BotLook(character: cast[(pal - 1) % cast.count], dressed: pal <= cast.count, mood: .idle),
+                                 schedule: hire.schedule.isEmpty ? nil : hire.schedule))
             deliver(.bots(re: id, D.botsList), after: 0.5)
         case .connections:
             D.settle()
@@ -171,22 +176,79 @@ enum DemoIntegrations {
     static var signingSince: [String: Date] = [:]
     static var checkingSince: [String: Date] = [:]
 
-    static var bots: [BotRow] = [
-        BotRow(id: "bot-routine", name: "Morning brief", platform: "grok-bot", state: .connected,
-               words: "Finished", on: true, answer: "Three things today. **This is plain text**, including <script> and https://example.com."),
-        BotRow(id: "bot-lead", name: "Lead", platform: "trek", detail: "Plans the week", state: .connected,
-               words: "Next run: weekdays 08:30", on: true, canPause: true),
-        BotRow(id: "bot-tg", name: "Trek on Telegram", platform: "telegram", detail: "@trek_home_bot", state: .needsYou,
-               words: "A message waits for you", on: true, canPause: true),
-        BotRow(id: "bot-manus", name: "Research", platform: "manus", state: .needsKey,
-               words: "Needs its key again", on: true, canPause: true),
-        BotRow(id: "bot-scout", name: "Scout", platform: "trek", detail: "Watches the issue tracker", state: .paused,
-               words: "Paused", on: false, canPause: true),
-    ]
+    /// `-TrekDemoBots none`, `one` or `many`: no bot, one bot, or two dozen, for a look at each.
+    static let botsWord = UserDefaults.standard.string(forKey: "TrekDemoBots") ?? ""
+
+    /// Oldest first, as a Mac sends them. Between them: every state, one with a picture of its own,
+    /// one with a long name, chats on other platforms and threads of Trek's own.
+    static var bots: [BotRow] = {
+        let now = RemoteCard.nowMs()
+        let (m, h): (Int64, Int64) = (60_000, 3_600_000)
+        let monday = Calendar.current.nextDate(after: .now, matching: DateComponents(hour: 9, minute: 0, weekday: 2),
+                                               matchingPolicy: .nextTime)
+        let fern = BotRow(id: "bot-fern", name: "Fern", platform: "trek", detail: "Research", state: .working,
+                          words: "Working", on: true, canPause: true,
+                          last: BotLast(text: "I’ll read all three and line them up by seats, storage and price.", at: now - 4 * m),
+                          threadId: "t-fern", look: BotLook(character: "frog", dressed: true, wears: "Glasses", mood: .working),
+                          schedule: "Mondays at 09:00", nextRun: monday.map { Int64($0.timeIntervalSince1970 * 1000) },
+                          doing: "Reading the third page", since: now - 4 * m)
+        switch botsWord {
+        case "none": return []
+        case "one": return [fern]
+        default: break
+        }
+        let all = [
+            BotRow(id: "bot-lead", name: "Lead", platform: "trek", detail: "Plans the week", state: .connected,
+                   words: "Next run: weekdays 08:30", on: true, canPause: true,
+                   last: BotLast(text: "Three ran this morning. Hazel has a question for you, and Dawn’s brief is ready.", at: now - 70 * m),
+                   look: BotLook(character: "bear", dressed: true, wears: "Glasses", mood: .idle), lead: true,
+                   schedule: "weekdays at 08:30", nextRun: now + 14 * h),
+            BotRow(id: "bot-moss", name: "Moss", platform: "trek", detail: "Tidies the Downloads folder", state: .paused,
+                   words: "Paused", on: false, canPause: true,
+                   last: BotLast(text: "Cleared 14 old downloads", at: now - 4 * 24 * h),
+                   look: BotLook(character: "bunny", dressed: true, wears: "Bow", mood: .resting), schedule: "Fridays at 17:00"),
+            BotRow(id: "bot-routine", name: "Dawn", platform: "grok-bot", detail: "Morning brief", state: .connected,
+                   words: "Finished", on: true, answer: "Three things today. **This is plain text**, including <script> and https://example.com.",
+                   last: BotLast(text: "Three things today. The printer’s invoice is due on Friday.", at: now - 71 * m), unread: 1,
+                   look: BotLook(character: "axolotl", dressed: true, wears: "Headphones", mood: .idle)),
+            BotRow(id: "bot-tg", name: "Trek on Telegram", platform: "telegram", detail: "@trek_home_bot", state: .working,
+                   words: "Working", on: true, canPause: true,
+                   last: BotLast(text: "Is the invoice out yet?", at: now - m, name: "Ana"), unread: 1,
+                   look: BotLook(character: "yeti", dressed: true, wears: "Scarf", mood: .thinking), since: now - m),
+            // No character of Trek's: it keeps its own picture.
+            BotRow(id: "bot-manus", name: "Market notes", platform: "manus", state: .needsKey,
+                   words: "Needs its key again", on: true, canPause: true),
+            BotRow(id: "bot-hazel", name: "Hazel", platform: "trek", detail: "Watches the issue tracker", state: .needsYou,
+                   words: "Needs you", on: true, canPause: true,
+                   last: BotLast(text: DemoBotChats.hazelAsks, at: now - 5 * m), unread: 1, threadId: "t-hazel",
+                   look: BotLook(character: "fox", dressed: true, wears: "Beanie", mood: .alert), schedule: "every day at 09:30", nextRun: now + 23 * h,
+                   doing: DemoBotChats.hazelAsks, since: now - 5 * m),
+            fern,
+            BotRow(id: "bot-numbers", name: "The shop’s weekly numbers, with last year’s beside them", platform: "api",
+                   detail: "numbers.example", state: .error, words: "Stopped: the address didn’t answer", on: true, canPause: true,
+                   last: BotLast(text: "Week 50 is in: 412 orders, 6% over last year.", at: now - 8 * 24 * h),
+                   look: BotLook(character: "dragon", dressed: true, wears: "Bow tie", mood: .sad)),
+        ]
+        guard botsWord == "many" else { return all }
+        let names = ["Ivy", "Reed", "Sage", "Wren", "Olive", "Jasper", "Pearl", "Cedar", "Flint", "Maple", "Lark", "Heath",
+                     "Juniper", "Birch", "Clover", "Robin"]
+        let jobs = ["Sorts the receipts", "Reads the release notes", "Keeps the reading list", "Checks the calendar"]
+        let said = ["Nothing new since Monday.", "Filed 9 receipts under December.", "Two meetings moved to Thursday.",
+                    "The notes for version 3.2 are ready to read."]
+        let cast = ["kitten", "bunny", "axolotl", "yeti", "frog", "bear", "dragon", "fox"]
+        return all + names.enumerated().map { i, name in
+            let paused = i % 5 == 4
+            return BotRow(id: "bot-more-\(i)", name: name, platform: "trek", detail: jobs[i % jobs.count],
+                          state: paused ? .paused : .connected, words: paused ? "Paused" : "Finished", on: !paused, canPause: true,
+                          last: BotLast(text: said[i % said.count], at: now - Int64(i + 2) * 7 * h),
+                          look: BotLook(character: cast[i % cast.count], dressed: i % 3 == 0, mood: paused ? .resting : .idle))
+        }
+    }()
 
     static var botsList: BotsList {
         BotsList(bots: bots, platforms: platforms, roles: roles,
-                 agents: [BotAgent(key: "claude", name: "Claude Code"), BotAgent(key: "codex", name: "Codex")], muse: muse)
+                 agents: [BotAgent(key: "claude", name: "Claude Code"), BotAgent(key: "codex", name: "Codex")],
+                 muse: ["none", "one"].contains(botsWord) ? nil : muse)
     }
 
     static var muse = MuseRow(
@@ -210,11 +272,11 @@ enum DemoIntegrations {
     ]
 
     static let roles: [BotRole] = [
-        BotRole(key: "lead", title: "Lead", blurb: "Plans the work and hands it out", name: "Lead", pal: 1,
+        BotRole(key: "lead", title: "Lead", blurb: "Plans the work and hands it out", name: "Alder", pal: 6,
                 instructions: "Keep a plan for the week and say each morning what's next."),
-        BotRole(key: "writer", title: "Writer", blurb: "Drafts posts, notes and replies", name: "Writer", pal: 2,
+        BotRole(key: "writer", title: "Writer", blurb: "Drafts posts, notes and replies", name: "Linden", pal: 2,
                 instructions: "Draft in my voice: short sentences, no jargon."),
-        BotRole(key: "study", title: "Study partner", blurb: "Quizzes you and keeps your notes", name: "Study partner", pal: 3),
+        BotRole(key: "study", title: "Study partner", blurb: "Quizzes you and keeps your notes", name: "Laurel", pal: 3),
         BotRole(key: "own", title: "Your own", blurb: "Start from nothing", name: "", pal: 4),
     ]
 

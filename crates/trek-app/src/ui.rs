@@ -1047,6 +1047,15 @@ fn group_rows(rows: Vec<AnyElement>, cx: &App) -> Div {
     )
 }
 
+fn release_day(date: &str, zone: &impl chrono::TimeZone) -> Option<String> {
+    chrono::DateTime::parse_from_rfc3339(date).ok().map(|d| {
+        d.with_timezone(zone)
+            .date_naive()
+            .format("%B %-d")
+            .to_string()
+    })
+}
+
 /// Several releases' notes, newest first, each under its version and date, in one scrolling
 /// column: what an update brings, or the release history. This copy's version says "Installed".
 pub fn releases_notes(
@@ -1067,9 +1076,7 @@ pub fn releases_notes(
             v_flex()
                 .gap(px(14.))
                 .children(releases.iter().enumerate().map(|(i, r)| {
-                    let date = chrono::DateTime::parse_from_rfc3339(&r.date)
-                        .ok()
-                        .map(|d| d.format("%B %-d").to_string());
+                    let date = release_day(&r.date, &chrono::Local);
                     v_flex()
                         .gap(px(4.))
                         .when(i > 0, |el| {
@@ -1831,6 +1838,26 @@ mod tests {
         quiet_text, reveal_alphas, see_through_reads,
     };
     use gpui_kit::{Hsla, rgb};
+
+    #[test]
+    fn evening_release_uses_the_previous_local_day() {
+        let west = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
+        assert_eq!(
+            super::release_day("2026-12-23T00:57:32Z", &west).as_deref(),
+            Some("December 22")
+        );
+    }
+
+    #[test]
+    fn release_day_can_cross_into_a_new_local_year() {
+        let east = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+        assert_eq!(
+            super::release_day("2026-12-31T18:00:00Z", &east).as_deref(),
+            Some("January 1")
+        );
+        assert_eq!(super::release_day("", &east), None);
+        assert_eq!(super::release_day("invalid", &east), None);
+    }
 
     /// The Frost slider moves Windows' glass all the way along, every one of its hundred steps:
     /// from a breath of the theme's colour at Clear, where nothing's blurred, to the middle, from

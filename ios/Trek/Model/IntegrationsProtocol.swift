@@ -33,6 +33,65 @@ nonisolated struct BotRow: Decodable, Hashable, Identifiable {
     var avatar: String?
     /// Verified on the computer; rendered verbatim, never as Markdown or a link.
     var answer: String?
+
+    // What a computer with `bot_chats` adds (BotChatsProtocol.swift). Each may be missing, and one
+    // in a shape this app doesn't know reads as missing: the bot is still listed.
+    /// The newest thing said. None: nothing was said yet.
+    var last: BotLast? = nil
+    /// How many things are new.
+    var unread = 0
+    /// One of Trek's own: the thread its chat opens on, as the computer names it (`HostLink.qualified`
+    /// makes it this app's). None: nothing was said yet, or it lives on another platform.
+    var threadId: String? = nil
+    /// The thread that needs the user or is at work, when it's another one than `threadId`.
+    var aboutThreadId: String? = nil
+    /// Trek's character. None: it has a picture of its own (`icon` with `bot`).
+    var look: BotLook? = nil
+    var lead = false
+    /// In words, to follow "Runs".
+    var schedule: String? = nil
+    /// Milliseconds since 1970. None while paused.
+    var nextRun: Int64? = nil
+    /// At work: the step it's at. Needs the user: what it asks for.
+    var doing: String? = nil
+    /// When the work it's at began, or when it began to need the user.
+    var since: Int64? = nil
+}
+
+nonisolated extension BotRow {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, platform, detail, state, words, on, canPause, canTakeOver, busy, avatar, answer
+        case last, unread, threadId, aboutThreadId, look, lead, schedule, nextRun, doing, since
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(String.self, forKey: .id),
+                  name: try c.decode(String.self, forKey: .name),
+                  platform: try c.decode(String.self, forKey: .platform),
+                  detail: try c.decodeIfPresent(String.self, forKey: .detail),
+                  state: try c.decode(BotState.self, forKey: .state),
+                  words: try c.decode(String.self, forKey: .words),
+                  on: try c.decode(Bool.self, forKey: .on),
+                  canPause: try c.decodeIfPresent(Bool.self, forKey: .canPause),
+                  canTakeOver: try c.decodeIfPresent(Bool.self, forKey: .canTakeOver),
+                  busy: try c.decodeIfPresent(Bool.self, forKey: .busy),
+                  avatar: try c.decodeIfPresent(String.self, forKey: .avatar),
+                  answer: try c.decodeIfPresent(String.self, forKey: .answer))
+        func known<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> T? {
+            (try? c.decodeIfPresent(type, forKey: key)) ?? nil
+        }
+        last = known(BotLast.self, .last)
+        unread = max(0, known(Int.self, .unread) ?? 0)
+        threadId = known(String.self, .threadId)
+        aboutThreadId = known(String.self, .aboutThreadId)
+        look = known(BotLook.self, .look)
+        lead = known(Bool.self, .lead) ?? false
+        schedule = known(String.self, .schedule)
+        nextRun = known(Int64.self, .nextRun)
+        doing = known(String.self, .doing)
+        since = known(Int64.self, .since)
+    }
 }
 
 nonisolated struct BotPlatform: Decodable, Hashable, Identifiable {

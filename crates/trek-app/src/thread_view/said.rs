@@ -29,7 +29,9 @@ pub(super) struct Said {
     /// Muse's words, when it's Muse's message.
     pub muse: Option<String>,
     /// Where the user's own words end in the text as sent.
+    start: usize,
     end: usize,
+    pub quotes: Vec<String>,
     pub consult: Option<orch::Consult>,
     pub restated: bool,
     /// Videos it names, on this computer.
@@ -46,7 +48,9 @@ impl Said {
         if let Some(said) = trek_core::bots::muse_control::said_by_muse(full) {
             return Said {
                 of,
+                start: 0,
                 end: said.len(),
+                quotes: vec![],
                 muse: Some(said),
                 consult: None,
                 restated: false,
@@ -60,7 +64,11 @@ impl Said {
         let (said, restated) = trek_core::restate::split_restate(said);
         // What the editor's AI side bar added to it (its context chips, Ask mode) stays off.
         let said = crate::ide::ai::context::split(said).said;
+        let end = said.len();
+        let (quotes, said) = crate::quotes::split(said);
         Said {
+            quotes,
+            start: end - said.len(),
             videos: match elsewhere {
                 true => vec![],
                 false => trek_core::media::mentioned_videos(said, of.3.as_deref()),
@@ -70,7 +78,7 @@ impl Said {
                 && trek_core::study::submission(said).is_none(),
             of,
             muse: None,
-            end: said.len(),
+            end,
             consult,
             restated,
             cuts: OnceCell::new(),
@@ -81,8 +89,7 @@ impl Said {
     pub fn words<'a>(&'a self, full: &'a str) -> &'a str {
         match &self.muse {
             Some(said) => said,
-            // Everything Trek adds comes after them.
-            None => full.get(..self.end).unwrap_or(full),
+            None => full.get(self.start..self.end).unwrap_or(full),
         }
     }
 
@@ -98,7 +105,7 @@ impl Said {
 /// A message as copied: its words, files and all, without what Trek added.
 pub(super) fn copied(full: &str) -> String {
     let said = Said::read(full, (0, 0, 0, None), true);
-    said.words(full).to_string()
+    crate::quotes::prepend(&said.quotes, said.words(full).to_string())
 }
 
 impl ThreadView {

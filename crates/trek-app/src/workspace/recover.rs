@@ -217,7 +217,9 @@ impl Workspace {
                     true => recover::gave_up(error.clone()),
                     false => recover::plain(error.clone()),
                 };
-                (fixed != error).then(|| Item::Error { text: fixed })
+                (fixed != error).then(|| Item::Error {
+                    text: super::permission_requests::error_text(fixed),
+                })
             }
         };
         if plan.is_none() {
@@ -732,7 +734,7 @@ impl Workspace {
         let Some(mut pause) = self.pause(id).cloned() else {
             return;
         };
-        let text = recover::gave_up(&pause.message);
+        let text = super::permission_requests::error_text(recover::gave_up(&pause.message));
         self.mutate_thread(id, cx, |t| {
             t.paused = None;
             t.run_state = RunState::Failed;

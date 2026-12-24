@@ -84,6 +84,10 @@ nonisolated enum MacFeature: String, CaseIterable {
     /// The Mac's bots: each with how it stands, on and off, adding one and removing one
     /// (IntegrationsProtocol.swift).
     case bots
+    /// Bots as chats: what each said last and is doing, a conversation with one on another
+    /// platform, writing to one, and its page to read (BotChatsProtocol.swift). Without it the
+    /// Bots page stays as it was and none of those are asked.
+    case botChats = "bot_chats"
     /// The Mac's MCP servers and the catalog to add from, with their sign-ins.
     case connections
     /// A connection's sign-in finished on this device, in the system's browser sheet

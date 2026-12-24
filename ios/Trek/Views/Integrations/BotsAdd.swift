@@ -4,13 +4,16 @@ import SwiftUI
 struct AddBotView: View {
     var link: HostLink
     var list: BotsList
+    /// Offers a new bot of Trek's own too. Off where this page is only for one that's elsewhere
+    /// already.
+    var own = true
     var added: (BotsList) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var done = false
 
     var body: some View {
         Form {
-            if let trek = list.platforms.first(where: \.isTrek) {
+            if own, let trek = list.platforms.first(where: \.isTrek) {
                 Section {
                     NavigationLink {
                         HireBotView(link: link, list: list) { finish($0) }
@@ -38,7 +41,7 @@ struct AddBotView: View {
         .scrollContentBackground(.hidden)
         .readableMargins()
         .background(Trek.grouped)
-        .navigationTitle("Add a bot")
+        .navigationTitle(own ? "Add a bot" : "Add one you have")
         .navigationBarTitleDisplayMode(.inline)
         // Added from a page further in: back to the list once that page has closed.
         .onChange(of: done) { _, now in if now { dismiss() } }

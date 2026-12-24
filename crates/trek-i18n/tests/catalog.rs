@@ -547,6 +547,15 @@ fn a_saved_text_shows_in_the_language_of_the_day() {
         (r#"{"text":"New","said":{"key":"no-such-key"}}"#, "New"),
         (r#"{"text":"New","said":{"later":true}}"#, "New"),
         (r#"{"text":"Old","said":{"key":"notice-restarted"}}"#, "Old"),
+        // So does one that was damaged, or that says something else.
+        (r#"{"text":"Old","said":[]}"#, "Old"),
+        (r#"{"text":"Old","said":42}"#, "Old"),
+        (r#"{"text":"Old","said":"wrong"}"#, "Old"),
+        (r#"{"text":"Old","said":{},"said":{}}"#, "Old"),
+        (
+            r#"{"text":"Old","said":{"key":"notice-interrupted"}}"#,
+            "Old",
+        ),
     ] {
         let said: Said = serde_json::from_str(json).unwrap();
         assert_eq!(said.shown(), shown);

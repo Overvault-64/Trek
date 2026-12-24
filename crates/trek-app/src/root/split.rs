@@ -81,11 +81,12 @@ impl TrekWindow {
     ) -> &mut BesidePane {
         if self.beside.is_none() {
             let ws = self.workspace.clone();
-            let thread_view = cx.new(|cx| ThreadView::new(ws.clone(), Scope::Beside, window, cx));
+            let composer = cx.new(|cx| Composer::new(ws.clone(), Scope::Beside, window, cx));
+            let thread_view = cx
+                .new(|cx| ThreadView::new(composer.clone(), ws.clone(), Scope::Beside, window, cx));
             let working_bar = cx.new(|cx| WorkingBar::new(ws.clone(), Scope::Beside, window, cx));
             let background_strip =
                 cx.new(|cx| BackgroundStrip::new(ws.clone(), Scope::Beside, window, cx));
-            let composer = cx.new(|cx| Composer::new(ws.clone(), Scope::Beside, window, cx));
             let card = thread_view.read(cx).card_reach();
             composer.update(cx, |c, _| c.reach_card(card));
             let main = self.composer.clone();

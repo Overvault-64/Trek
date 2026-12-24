@@ -160,6 +160,37 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.plan(['docs/a.md'], labels=['ci:full'])['scope'], 'full')
         self.assertEqual(self.plan(['docs/a.md'], labels=['live'])['scope'], 'partial')
 
+    def test_an_android_change_builds_the_android_app_and_no_crate(self):
+        out = self.plan(['android/app/src/main/java/dev/trek/mobile/MainActivity.kt'])
+        self.assertEqual((out['android'], out['rust'], out['packages'], out['scope']), ('true', 'false', '', 'partial'))
+
+    def test_an_android_file_a_crate_only_shares_a_name_with_reaches_no_crate(self):
+        # trek-assets' test writes "OFL-KaTeX.txt" (a name it expects NOT to serve); that is not a read
+        # of android/OFL-KaTeX.txt, and it used to plan trek-assets and all that depends on it on Mac and Windows.
+        self.write('crates/trek-core/src/lib.rs', 'fn t() { for n in ["OFL-KaTeX.txt", "katex_main_bold.ttf"] { check(n); } }\n')
+        files = ['android/OFL-KaTeX.txt', 'android/app/src/main/assets/licenses/OFL-KaTeX.txt',
+                 'android/app/src/main/res/font/katex_main_bold.ttf', 'android/NOTICE', 'android/tools/math-assets.py']
+        out = self.plan(files)
+        self.assertEqual((out['android'], out['rust'], out['packages'], out['macos'], out['windows']),
+                         ('true', 'false', '', 'false', 'false'))
+        # Outside android/ the name still counts, as before.
+        self.assertIn('trek-core', self.plan(['other/OFL-KaTeX.txt'])['packages'])
+        # A crate that names the android path is still found.
+        self.write('crates/trek-core/src/lib.rs', 'const P: &str = "../../android/OFL-KaTeX.txt";\n')
+        self.assertIn('trek-core', self.plan(['android/OFL-KaTeX.txt'])['packages'])
+
+    def test_the_android_job_runs_when_its_workflow_changes(self):
+        out = self.plan(['.github/workflows/ci.yml'])
+        self.assertEqual((out['android'], out['full']), ('true', 'true'))
+
+    def test_other_changes_leave_the_android_app_alone(self):
+        for files in (['crates/trek-app/src/lib.rs'], ['docs/notes.md'], ['ios/Trek/App.swift'], ['.github/workflows/live.yml']):
+            self.assertEqual(self.plan(files)['android'], 'false', files)
+
+    def test_a_push_or_the_label_builds_the_android_app(self):
+        self.assertEqual(self.plan([], event='push')['android'], 'true')
+        self.assertEqual(self.plan(['docs/notes.md'], labels=['ci:full'])['android'], 'true')
+
     def test_the_linux_label_plans_the_same_crates_on_linux_alone(self):
         for files in (['crates/trek-app/src/lib.rs'], ['crates/trek-core/src/lib.rs'], ['crates/trek-parity/src/lib.rs'],
                       ['crates/trek-app/src/lib.rs', 'script/tests/ci-plan.py'], ['Cargo.lock']):
@@ -230,7 +261,7 @@ class Plan(unittest.TestCase):
     # Files outside the crates
 
     def test_docs_alone_build_nothing(self):
-        out = self.plan(['docs/RELEASING.md', 'README.md', 'ios/Trek/App.swift', 'site/index.html', '.agents/x.md'])
+        out = self.plan(['docs/RELEASING.md', 'README.md', 'ios/Trek/App.swift', 'android/app/build.gradle.kts', 'site/index.html', '.agents/x.md'])
         self.assertEqual((out['rust'], out['packages'], out['scope']), ('false', '', 'partial'))
         self.assertEqual(self.platforms(out), set())
 

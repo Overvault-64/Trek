@@ -51,9 +51,12 @@ struct TurnActions: View {
     var verified: Verification? = nil
     var act: (RowAction) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isBotChat) private var botChat
 
     var body: some View {
-        if typeSize.isAccessibilitySize {
+        if botChat {
+            botFoot
+        } else if typeSize.isAccessibilitySize {
             // When it finished on a line of its own: beside the buttons, it pushed them off the side.
             VStack(alignment: .leading, spacing: 0) {
                 finished.padding(.leading, 8)
@@ -77,6 +80,29 @@ struct TurnActions: View {
 
     private var copy: some View {
         RowIconButton(systemImage: "doc.on.doc", label: "Copy response") { act(.copyResponse(end: end)) }
+    }
+
+    /// In a bot's chat: when it answered, and no more. What can be done with the answer is a
+    /// long press away, and VoiceOver's actions. One that stopped short has no time to show, so
+    /// the way to try again stays in sight.
+    @ViewBuilder
+    private var botFoot: some View {
+        Group {
+            if let at {
+                Text(When.hour(at))
+                    .font(.ui(.caption).monospacedDigit())
+                    .foregroundStyle(Trek.muted.opacity(0.85))
+                    .accessibilityLabel("Answered at \(When.clock(at))")
+            } else if latest {
+                Button("Try again") { act(.retry(end: end, model: nil)) }
+                    .font(.ui(.footnote).weight(.medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Trek.link)
+                    .frame(minHeight: 32)
+                    .disabled(busy)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -152,8 +178,24 @@ struct MessageActions: View {
     /// Not a prompt (a command Trek answered, a typed answer): there's nothing to go back to.
     var aside = false
     var act: (RowAction) -> Void
+    @Environment(\.isBotChat) private var botChat
 
     var body: some View {
+        if botChat {
+            // In a bot's chat: when it was sent, and no more (`menu` is on the message itself).
+            if let at {
+                Text(When.hour(at))
+                    .font(.ui(.caption).monospacedDigit())
+                    .foregroundStyle(Trek.muted.opacity(0.85))
+                    .padding(.trailing, 6)
+                    .accessibilityLabel("Sent at \(When.clock(at))")
+            }
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         BesideOrOver(overAlignment: .trailing, spacing: 0) {
             if let at {
                 Text(When.clock(at))
@@ -187,5 +229,69 @@ struct MessageActions: View {
             }
             RowIconButton(systemImage: "doc.on.doc", label: "Copy message") { act(.copy(text)) }
         }
+    }
+}
+
+/// The Mac takes undo, retry and fork at a turn boundary, never at an assistant item.
+/// Keep all parts of an answer tied to their own turn, including when a newer one is live.
+nonisolated struct BotAnswerActions: Equatable {
+    let end: String
+    let hasPrompt: Bool
+
+    static func byMessage(_ blocks: [Block], ends: Set<String>) -> [String: Self] {
+        var result: [String: Self] = [:]
+        var messages: [String] = []
+        var prompted = false
+        for block in blocks {
+            if case .user(let text, _, _, false) = block.kind {
+                messages.removeAll(keepingCapacity: true)
+                prompted = !WakeNote.isWake(text)
+            }
+            if case .assistant = block.kind { messages.append(block.id) }
+            if ends.contains(block.id) {
+                for id in messages { result[id] = Self(end: block.itemID, hasPrompt: prompted) }
+                messages.removeAll(keepingCapacity: true)
+                prompted = false
+            }
+        }
+        return result
+    }
+}
+
+/// A long press on a message of a bot's chat, and VoiceOver's actions on it: what the rows of
+/// buttons under a thread's messages do, for a chat that has none.
+struct BotMessageMenu<Items: View>: ViewModifier {
+    var on: Bool
+    var items: Items
+
+    init(on: Bool, @ViewBuilder items: () -> Items) {
+        self.on = on
+        self.items = items()
+    }
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .accessibilityElement(children: .contain)
+                .contextMenu { items }
+                .accessibilityActions { items }
+        } else {
+            content
+        }
+    }
+}
+
+/// Where a day starts in a bot's chat.
+struct BotDayLine: View {
+    var words: String
+
+    var body: some View {
+        Text(words)
+            .font(.ui(.caption))
+            .foregroundStyle(Trek.muted)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+            .accessibilityAddTraits(.isHeader)
     }
 }

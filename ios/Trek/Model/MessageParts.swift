@@ -14,6 +14,9 @@ nonisolated struct MessageParts: Equatable {
     var ask = false
     /// The context it carried from the editor, as chips' labels ("main.rs", "Terminal").
     var context: [String] = []
+    /// A bot's first message: the computer put who the bot is and its instructions before what
+    /// was asked, and `said` is the ask alone. The bot's name, or empty when it can't be read.
+    var bot: String?
 
     /// One model asked for advice: `codex/gpt-5.6-sol/high`.
     struct Consultant: Equatable {
@@ -68,6 +71,8 @@ nonisolated struct MessageParts: Equatable {
     static let restateClose = "</trek-restate>"
     static let contextOpen = "<trek-context>"
     static let contextClose = "</trek-context>"
+    static let botOpen = "You are "
+    static let botNow = "\n\nNow: "
     static let askOpen = "<trek-ask>"
     static let askClose = "</trek-ask>"
 
@@ -77,7 +82,7 @@ nonisolated struct MessageParts: Equatable {
     /// The parts of `text` (parsed once per text: a transcript redraws its bubbles often).
     static func of(_ text: String) -> MessageParts {
         // Nothing Trek adds: the whole message is what was said (the common case).
-        guard text.contains("\n\n<trek-") else { return MessageParts(said: text) }
+        guard text.contains("\n\n<trek-") || text.hasPrefix(botOpen) else { return MessageParts(said: text) }
         lock.lock()
         defer { lock.unlock() }
         if let hit = cache[text] { return hit }
@@ -90,6 +95,16 @@ nonisolated struct MessageParts: Equatable {
     static func parse(_ text: String) -> MessageParts {
         var parts = MessageParts(said: text)
         var rest = Substring(text)
+        // The Mac ends its instructions with the memory reminder (bots/memory.rs).
+        // Both the instructions and the user's own words can contain another “Now:”.
+        if text.hasPrefix(botOpen), let marker = text.prefix(while: { !$0.isNewline }).range(of: ", a bot the user set up in Trek.") {
+            let body = text[marker.upperBound...]
+            let reminder = "Trek keeps it on this computer and gives it to you next time."
+            if let now = body.range(of: reminder + botNow) ?? body.range(of: botNow) {
+                parts.bot = String(text[..<marker.lowerBound].dropFirst(botOpen.count))
+                rest = text[now.upperBound...]
+            }
+        }
         // In the order the Mac takes them off: the consult, then the restate, then the side bar's.
         if let (before, consult) = splitConsult(rest) {
             rest = before

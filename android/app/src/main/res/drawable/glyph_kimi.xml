@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of the agent it names, as the iPhone app draws it (see NOTICE): tinted where it's drawn. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M21.85,0C22.91,0 23.77,0.86 23.77,1.92C23.77,2.99 22.91,3.85 21.85,3.85L20.15,3.85C20.02,3.85 19.92,3.75 19.92,3.62L19.92,1.92C19.92,0.86 20.78,0 21.85,0Z" android:fillColor="#FFFFFFFF" android:fillType="evenOdd" />
+    <path android:pathData="M11.06,11.2L18.32,4C18.46,3.86 18.38,3.59 18.21,3.59L14.3,3.59C14.26,3.59 14.21,3.61 14.18,3.64L6.36,11.4C6.24,11.52 6.06,11.41 6.06,11.22L6.06,3.82C6.06,3.69 5.98,3.59 5.88,3.59L3.19,3.59C3.08,3.59 3,3.69 3,3.82L3,19.77C3,19.9 3.08,20 3.19,20L5.88,20C5.98,20 6.06,19.9 6.06,19.77L6.06,16.52C6.06,16.45 6.09,16.39 6.13,16.34L8.56,13.94C8.61,13.88 8.7,13.87 8.76,13.91L15.24,18.68C16.27,19.39 17.46,19.83 18.7,19.97C18.81,19.98 18.9,19.87 18.9,19.74L18.9,16.68C18.9,16.56 18.83,16.47 18.73,16.45C18.01,16.33 17.31,16.06 16.71,15.64L11.09,11.58C10.98,11.5 10.96,11.3 11.06,11.2Z" android:fillColor="#FFFFFFFF" android:fillType="evenOdd" />
+</vector>
