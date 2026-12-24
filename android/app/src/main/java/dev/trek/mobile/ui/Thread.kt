@@ -430,7 +430,7 @@ fun ThreadScreen(model: AppModel, key: String, onBack: () -> Unit, onOpen: (Stri
                                         if (!TurnRows.isWake(b.item.text)) MessageNotes(parts, ui.agents[row?.hostId].orEmpty())
                                         if (chatBot != null) b.item.at?.let { Text(botClock(it), color = c.muted, style = TrekType.caption) }
                                         else if (!TurnRows.isWake(b.item.text)) MessageActions(
-                                            b.item.id, parts.said, b.item.at, latest = b.id == lastUser, busy = working,
+                                            b.item.id, parts.copied, b.item.at, latest = b.id == lastUser, busy = working,
                                             aside = b.item.aside == true, act = ::perform,
                                         )
                                     }

@@ -127,7 +127,9 @@ impl Workspace {
                 // goes back to the composer when the thread is on screen (held messages live only
                 // in memory); otherwise it waits for that way forward.
                 live.items.push(Item::Error {
-                    text: format!("Couldn't create the worktree: {e}"),
+                    text: super::permission_requests::error_text(format!(
+                        "Couldn't create the worktree: {e}"
+                    )),
                 });
                 self.mutate_thread(id, cx, |t| t.run_state = RunState::Failed);
                 self.persist_items(id, cx);

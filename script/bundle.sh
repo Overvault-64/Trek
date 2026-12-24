@@ -28,7 +28,7 @@ if [[ ${TREK_RELEASE_BUILD:-} == 1 ]]; then RELEASE_KEY="<key>TrekRelease</key><
 
 # Local bundles skip thin LTO ([profile.bundle] in Cargo.toml): the link was about a minute
 # of this script's time. Only release.sh's builds (TREK_RELEASE_BUILD=1) keep --release.
-TARGET_DIR=${CARGO_TARGET_DIR:-target}
+TARGET_DIR=$(script/lib/target-dir.sh)
 PROFILE=bundle
 if [[ ${TREK_RELEASE_BUILD:-} == 1 ]]; then PROFILE=release; fi
 # Cargo keeps a --target build's output a folder deeper.
@@ -43,7 +43,9 @@ if [[ -n ${TREK_TARGET:-} ]]; then
   export MACOSX_DEPLOYMENT_TARGET=13.0
 fi
 echo "• building $PROFILE $VERSION${TREK_TARGET:+ for $TREK_TARGET}"
-cargo build --profile "$PROFILE" -p trek-app -p trek-mcp -p trek-apple "${CARGO_TARGET[@]}"
+# Yours goes through the build lock, as everything built in the shared folder does.
+CARGO=(cargo); if [[ $PROFILE == bundle ]]; then CARGO=(script/cargo-locked); fi
+"${CARGO[@]}" build --profile "$PROFILE" -p trek-app -p trek-mcp -p trek-apple "${CARGO_TARGET[@]}"
 
 echo "• icon"
 # The artwork below all derives from assets/brand/*.svg; rerender only when those files, the

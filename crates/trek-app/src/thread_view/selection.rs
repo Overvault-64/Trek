@@ -13,6 +13,7 @@ pub(super) struct Selection {
 
 struct Bar {
     quote: String,
+    span: Option<crate::quotes::Span>,
     position: Point<Pixels>,
     viewport: Bounds<Pixels>,
     scroll: Pixels,
@@ -50,6 +51,88 @@ impl ThreadView {
         cx.notify();
     }
 
+    // Read the ranges before mouse-down clears the highlight. Row offsets put
+    // split messages back together, in document order even for a reversed drag.
+    fn quote_span(&self, window: &Window, cx: &mut Context<Self>) -> Option<crate::quotes::Span> {
+        let plain = TextSelection::selected_plain_ranges(window, cx);
+        let list = self.scroller.read(cx).list_state();
+        let rows = self.rows(cx);
+        let items = &self
+            .workspace
+            .read(cx)
+            .live
+            .get(self.current.as_ref()?)?
+            .items;
+        let mut span: Option<crate::quotes::Span> = None;
+        for (i, row) in rows
+            .rows
+            .iter()
+            .enumerate()
+            .skip(list.logical_scroll_top().item_ix)
+        {
+            let Some(bounds) = list.bounds_for_item(i) else {
+                continue;
+            };
+            if bounds.top() >= list.viewport_bounds().bottom() {
+                break;
+            }
+            let (ix, offset, range) = match row {
+                Row::User { ix, key, part, .. } => {
+                    let Some((_, range)) =
+                        plain.iter().find(|(run, _)| bounds.contains(&run.center()))
+                    else {
+                        continue;
+                    };
+                    let Item::User { text, .. } = items.get(*ix)? else {
+                        continue;
+                    };
+                    let said = self.said(*ix, key, cx);
+                    let offset = if *part == 0 {
+                        0
+                    } else {
+                        let at = *said.cuts(text).get(part - 1)?;
+                        said::one_break_each(&said.words(text)[..at]).len()
+                    };
+                    (*ix, offset, range.clone())
+                }
+                Row::Assistant { ix, key, part, .. } => {
+                    let Some(doc) = self.md.peek(&part_key(key, *part)) else {
+                        continue;
+                    };
+                    let state = doc.state.read(cx);
+                    let Some(range) = state.selected_source_range().or_else(|| {
+                        let text = state.selected_text();
+                        if text.trim().is_empty() {
+                            return None;
+                        }
+                        let mut matches = doc.text.match_indices(&text);
+                        let (at, _) = matches.next()?;
+                        matches.next().is_none().then_some(at..at + text.len())
+                    }) else {
+                        continue;
+                    };
+                    let Item::Assistant { text } = items.get(*ix)? else {
+                        continue;
+                    };
+                    let offset = if *part == 0 {
+                        0
+                    } else {
+                        *answer_parts(text).get(part - 1)?
+                    };
+                    (*ix, offset, range)
+                }
+                _ => continue,
+            };
+            let end = (ix, offset + range.end);
+            span.get_or_insert(crate::quotes::Span {
+                start: (ix, offset + range.start),
+                end,
+            })
+            .end = end;
+        }
+        span
+    }
+
     fn read_quote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.selection.pending) {
             return;
@@ -63,6 +146,7 @@ impl ThreadView {
             let quote = TextSelection::selected_text(window, cx);
             (!quote.trim().is_empty()).then_some(Bar {
                 quote,
+                span: self.quote_span(window, cx),
                 position,
                 viewport: view,
                 scroll,
@@ -193,8 +277,14 @@ impl ThreadView {
                         };
                         this.selection.keys = None;
                         TextSelection::clear(window, cx);
+                        let items = this
+                            .current
+                            .as_ref()
+                            .and_then(|id| this.workspace.read(cx).live.get(id))
+                            .map_or(&[][..], |l| &l.items[..]);
+                        let quote = crate::quotes::contextual(bar.quote, bar.span, items);
                         this.composer
-                            .update(cx, |c, cx| c.add_quote(bar.quote, consult, window, cx));
+                            .update(cx, |c, cx| c.add_quote(quote, consult, window, cx));
                         cx.notify();
                     }))
             };

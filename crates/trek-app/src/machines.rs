@@ -23,6 +23,7 @@ pub mod sub_agents;
 pub mod truth;
 pub mod turns;
 
+use crate::workspace::permission_requests::error_text;
 use crate::workspace::{PendingPermission, Route, Scope, Workspace, WorkspaceEvent};
 use gpui_kit::{Context, Task};
 use serde::{Deserialize, Serialize};
@@ -1162,7 +1163,9 @@ pub fn map_items(items: &[tr::Item], from: Source) -> Mapped {
                     None => Item::Notice { text: text.clone() },
                 }
             }
-            tr::ItemBody::Error { text } => Item::Error { text: text.clone() },
+            tr::ItemBody::Error { text } => Item::Error {
+                text: error_text(text.clone()),
+            },
             tr::ItemBody::Limit { text, resets_at } => Item::Limit {
                 text: text.clone(),
                 resets_at: *resets_at,
@@ -2384,7 +2387,7 @@ impl Workspace {
                             live.items = Transcript::stored(vec![(
                                 "error".into(),
                                 Item::Error {
-                                    text: format!("Couldn't open this thread: {e}"),
+                                    text: error_text(format!("Couldn't open this thread: {e}")),
                                 },
                             )]);
                             live.revision += 1;

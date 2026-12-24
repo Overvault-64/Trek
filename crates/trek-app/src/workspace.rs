@@ -5177,7 +5177,9 @@ impl Workspace {
                 Ok((items, to_index)) => (items, to_index),
                 Err(e) => (
                     vec![Item::Error {
-                        text: format!("Couldn't load this thread: {e}"),
+                        text: permission_requests::error_text(format!(
+                            "Couldn't load this thread: {e}"
+                        )),
                     }],
                     None,
                 ),
@@ -7407,7 +7409,20 @@ impl Workspace {
         }
     }
 
-    fn apply_agent_events(&mut self, id: &str, events: Vec<AgentEvent>, cx: &mut Context<Self>) {
+    fn apply_agent_events(
+        &mut self,
+        id: &str,
+        mut events: Vec<AgentEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        // Clean the batch before any part of it goes its own way, including a plan
+        // returned by an advising agent and a background task's output.
+        let secrets = trek_core::session_secrets::known();
+        if !secrets.is_empty() {
+            for ev in &mut events {
+                permission_requests::scrub_event(ev, &secrets);
+            }
+        }
         // A session ended for being idle (`reap_idle_sessions`) has nothing to say to its thread:
         // its exit, or a complaint about being stopped, only lets its orchestration key go. No
         // row, no redraw: nothing on screen changes.
@@ -7558,12 +7573,7 @@ impl Workspace {
                 .turn_started
                 .map(|t| now_ms() - t.elapsed().as_millis() as i64);
             let now = cx.background_executor().now();
-            // What agents were given in secret stays out of what any of them says.
-            let secrets = trek_core::session_secrets::known();
-            for mut ev in events {
-                if !secrets.is_empty() {
-                    permission_requests::scrub_event(&mut ev, &secrets);
-                }
+            for ev in events {
                 // Whatever comes after a reasoning item ends its time.
                 if let (Some(ix), false) =
                     (live.reasoning, matches!(ev, AgentEvent::ReasoningDelta(_)))
@@ -11229,8 +11239,9 @@ impl Workspace {
         };
         let request = items.iter().find_map(|i| match i {
             Item::User { text, .. } if !text.trim().is_empty() => Some(
-                trek_core::bots::muse_control::said_by_muse(text)
-                    .unwrap_or_else(|| trek_core::restate::as_written(text).to_string()),
+                trek_core::bots::muse_control::said_by_muse(text).unwrap_or_else(|| {
+                    trek_core::quotes::topic(trek_core::restate::as_written(text)).into_owned()
+                }),
             ),
             _ => None,
         })?;

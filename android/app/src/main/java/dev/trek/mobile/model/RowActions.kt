@@ -183,7 +183,10 @@ data class MessageText(
     /** The context it carried from the editor, as chips' labels ("main.rs", "Terminal"). */
     val context: List<String> = emptyList(),
     val bot: String? = null,
+    val quotes: List<String> = emptyList(),
 ) {
+    val copied: String get() = (quotes.map { "> " + it.replace("\n", "\n> ") } + listOfNotNull(said.ifEmpty { null })).joinToString("\n\n")
+
     /** Anything to say under the bubble. */
     val hasNotes: Boolean get() = bot != null || consult != null || restate || ask || context.isNotEmpty()
 
@@ -228,8 +231,6 @@ data class MessageText(
         const val CONSULT_OPEN = "<trek-consult"
 
         fun of(text: String): MessageText {
-            // Nothing Trek adds: the whole message is what was said (the common case).
-            if (!text.contains("\n\n<trek-") && !text.startsWith("You are ")) return MessageText(text)
             var rest = text
             var bot: String? = null
             val marker = ", a bot the user set up in Trek."
@@ -242,7 +243,9 @@ data class MessageText(
                     rest = body.substringAfter(if (reminder in body) reminder else split)
                 }
             }
-            if (bot == null && !text.contains("\n\n<trek-")) return MessageText(text)
+            // The first message to a bot can itself start with a quote.
+            val open = "<conversation-quote>\n"
+            if (bot == null && !rest.startsWith(open) && !rest.contains("\n\n<trek-")) return MessageText(text)
             var consult: Consult? = null
             var restate = false
             var ask = false
@@ -256,7 +259,21 @@ data class MessageText(
                 context = contextLabels(rest.substring(at + "\n\n<trek-context>\n".length))
                 rest = rest.substring(0, at)
             }
-            return MessageText(rest.trimEnd(), consult, restate, ask, context, bot)
+            val quotes = mutableListOf<String>()
+            val close = "\n</conversation-quote>"
+            while (rest.startsWith(open)) {
+                val end = rest.indexOf(close)
+                if (end < open.length) break
+                val tail = rest.substring(end + close.length)
+                if (tail.isNotEmpty() && !tail.startsWith("\n\n")) break
+                val words = rest.substring(open.length, end).split('\n').dropWhile {
+                    it.startsWith(">From: ") || it.startsWith(">Before: ") || it.startsWith(">After: ")
+                }
+                if (words.isEmpty() || words.any { !it.startsWith("> ") }) break
+                quotes.add(words.joinToString("\n") { it.drop(2) })
+                rest = tail.drop(2)
+            }
+            return MessageText(rest.trimEnd(), consult, restate, ask, context, bot = bot, quotes = quotes)
         }
 
         /** The text before a trailing `\n\n<open>…<close>` block, or null when it has none. */

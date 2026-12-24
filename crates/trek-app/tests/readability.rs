@@ -736,7 +736,8 @@ fn selection_actions_leave_the_draft_free_and_undo_restores_the_removed_quote() 
         trek.press(cx, "enter");
         trek.wait_done(cx, &id, RunState::Idle).await;
         trek.render(cx);
-        let expected = format!("<conversation-quote>\n> {said}\n</conversation-quote>\n\n");
+        let expected =
+            format!("<conversation-quote>\n>From: user\n> {said}\n</conversation-quote>\n\n");
         let sent = format!("{expected}{expected}Which trail?");
         let ix = trek.item_ix(
             cx,
@@ -784,11 +785,22 @@ fn double_click_stays_quiet_and_extending_by_keyboard_offers_the_selected_words(
         trek.type_text(cx, "Where?");
         trek.press(cx, "enter");
         trek.wait_done(cx, &id, RunState::Idle).await;
-        let sent = format!("<conversation-quote>\n> {selected}\n</conversation-quote>\n\nWhere?");
+        let items = trek.items(cx, &id);
+        let sent = items
+            .iter()
+            .rev()
+            .find_map(|i| match i {
+                Item::User { text, .. } => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        let (quotes, words) = trek_core::quotes::split(sent);
+        assert_eq!(words, "Where?");
+        assert_eq!(quotes[0].text, selected);
+        assert!(quotes[0].from.starts_with("user"), "{quotes:?}");
         assert!(
-            trek.items(cx, &id)
-                .iter()
-                .any(|i| matches!(i, Item::User {text, ..} if *text == sent))
+            !quotes[0].before.is_empty() && !quotes[0].after.is_empty(),
+            "{quotes:?}"
         );
     });
 }

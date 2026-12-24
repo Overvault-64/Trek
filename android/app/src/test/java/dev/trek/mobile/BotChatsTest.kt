@@ -66,6 +66,15 @@ class BotChatsTest {
         assertEquals("every 24h", botSchedule(4, 0, "09:00", 30))
     }
 
+    @Test fun firstBotMessageKeepsTheQuoteWithoutItsSurroundingWords() {
+        val quote = "<conversation-quote>\n>From: assistant\n>Before: the\n>After: ahead\n> ridge trail\n</conversation-quote>"
+        val parts = MessageText.of("You are Fern, a bot the user set up in Trek.\n\nNow: $quote\n\nHow far?")
+        assertEquals("Fern", parts.bot)
+        assertEquals(listOf("ridge trail"), parts.quotes)
+        assertEquals("How far?", parts.said)
+        assertEquals("> ridge trail\n\nHow far?", parts.copied)
+    }
+
     @Test fun firstMessage() {
         val text = "You are Fern, a bot the user set up in Trek.\n\nNow: earlier\nTrek keeps it on this computer and gives it to you next time.\n\nNow: the ask\n\nNow: later"
         val parts = MessageText.of(text)
