@@ -16,6 +16,7 @@ use std::time::Duration;
 use trek_core::interrupted::{self, Interrupted};
 use trek_core::store::{Item, Thread};
 use trek_core::{AgentId, RunState};
+use trek_i18n::{Said, said};
 
 /// What's being done about a cut-off turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,7 +29,7 @@ pub enum ResumeState {
     /// has its tries counted.
     Going,
     /// The resume failed: why, and Retry.
-    Failed(String),
+    Failed(Said),
 }
 
 /// A chat cut off, and where its offer stands.
@@ -248,7 +249,7 @@ impl Workspace {
             })
         }) {
             if let Some(o) = self.interrupted.get_mut(id) {
-                o.state = ResumeState::Failed(why);
+                o.state = ResumeState::Failed(why.into());
             }
             cx.notify();
             return;
@@ -402,7 +403,7 @@ impl Workspace {
                         _ => None,
                     })
                 })
-                .unwrap_or_else(|| "The agent stopped unexpectedly.".into());
+                .unwrap_or_else(|| said!("error-agent-stopped"));
             if let Some(o) = self.interrupted.get_mut(id) {
                 o.state = ResumeState::Failed(why);
             }
@@ -438,7 +439,7 @@ impl Workspace {
                 live.streaming = None;
                 live.reasoning = None;
                 live.items.push(Item::Notice {
-                    text: "Interrupted".into(),
+                    text: trek_core::store::interrupted(),
                 });
                 stopped.push(id.clone());
             } else if live.turn_started.is_none()

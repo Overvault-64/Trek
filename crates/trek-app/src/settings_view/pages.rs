@@ -950,7 +950,7 @@ impl SettingsView {
             Self::heading("Light or dark", cx),
             self.theme_tiles(s.appearance.theme, cx),
             Self::heading("App icon", cx),
-            Self::note(crate::words::words().app_icon_note, cx),
+            Self::note(&t!("platform-app-icon-note"), cx),
             self.app_icon_tiles(s.appearance.app_icon, cx),
         ];
 
@@ -961,9 +961,9 @@ impl SettingsView {
                         Self::row(
                             "Liquid glass",
                             if covered {
-                                "Your desktop shows through the window, blurred. Hidden while the background art fills the window."
+                                "Your desktop shows through the window, blurred. Hidden while the background art fills the window.".to_string()
                             } else {
-                                crate::words::words().glass_note
+                                t!("platform-glass-note")
                             },
                             self.switch("glass", glass, |s, v| s.appearance.glass = v),
                             cx,
@@ -1047,7 +1047,7 @@ impl SettingsView {
         let refused_row = refused.then(|| {
             Self::row(
                 "Banners are turned off",
-                crate::words::words().banners_off_note,
+                t!("platform-banners-off"),
                 Button::new("open-notification-settings")
                     .small()
                     .outline()
@@ -1098,15 +1098,15 @@ impl SettingsView {
             ui::group(
                 vec![
                     Self::row(
-                        crate::words::words().badge_label,
-                        crate::words::words().badge_note,
+                        t!("platform-badge"),
+                        t!("platform-badge-note"),
                         self.switch("dock-badge", n.dock_badge, |s, v| {
                             s.notifications.dock_badge = v
                         }),
                         cx,
                     ),
                     Self::row(
-                        crate::words::words().tray_label,
+                        t!("platform-tray"),
                         "The trail fills in while agents work and shows a dot when one needs you.",
                         self.switch("menu-bar-icon", n.menu_bar_icon, |s, v| {
                             s.notifications.menu_bar_icon = v
@@ -1454,7 +1454,7 @@ impl SettingsView {
         let mut out = vec![self.first_section(
             Some(SettingsSection::ApiKeys),
             "API keys",
-            crate::words::words().api_keys_note,
+            &t!("platform-api-keys-note"),
             cx,
         )];
         // Said before macOS asks anything: why, and what Allow access will bring up.
@@ -2179,7 +2179,7 @@ impl SettingsView {
             Button::new("reveal-data")
                 .small()
                 .outline()
-                .label(crate::words::words().show_in_file_manager)
+                .label(t!("platform-show-in-file-manager"))
                 .on_click(move |_, _, cx| cx.reveal_path(&d))
         };
         let open_settings = {
@@ -2350,7 +2350,7 @@ impl SettingsView {
             Button::new("snap-reveal")
                 .small()
                 .outline()
-                .label(crate::words::words().show_in_file_manager)
+                .label(t!("platform-show-in-file-manager"))
                 .on_click(move |_, _, cx| {
                     let _ = std::fs::create_dir_all(&f);
                     cx.open_with_system(&f)
@@ -2778,14 +2778,14 @@ impl SettingsView {
                 let mut menu = menu
                     .min_w(px(190.))
                     .item(PopupMenuItem::new("Open SKILL.md").on_click(move |_, _, cx| cx.open_with_system(&md)))
-                    .item(PopupMenuItem::new(crate::words::words().show_in_file_manager).on_click(move |_, _, cx| cx.reveal_path(&dir)));
+                    .item(PopupMenuItem::new(t!("platform-show-in-file-manager")).on_click(move |_, _, cx| cx.reveal_path(&dir)));
                 if s2.source.editable() {
-                    let trash = crate::words::words().trash;
+                    let trash = t!("platform-trash");
                     menu = menu.separator().item(PopupMenuItem::new(format!("Move to {trash}")).icon(IconName::Delete).on_click(move |_, window, cx| {
                         let s3 = s2.clone();
-                        let view = view.clone();
+                        let (view, trash) = (view.clone(), trash.clone());
                         window.open_alert_dialog(cx, move |alert, _, _| {
-                            let (s4, view) = (s3.clone(), view.clone());
+                            let (s4, view, trash) = (s3.clone(), view.clone(), trash.clone());
                             alert
                                 .title(format!("Move “{}” to the {trash}?", s3.name))
                                 .description(format!("Every agent stops loading it. You can restore it from the {trash}."))
@@ -3212,7 +3212,7 @@ impl SettingsView {
             Button::new("project-reveal")
                 .small()
                 .outline()
-                .label(crate::words::words().show_in_file_manager)
+                .label(t!("platform-show-in-file-manager"))
                 .on_click(move |_, _, cx| cx.reveal_path(&p))
         };
 
@@ -3966,12 +3966,9 @@ pub(crate) fn theme_tiles(
             .into_any_element()
     };
     let options = [
-        (
-            ThemeChoice::System,
-            crate::words::words().match_system_theme,
-        ),
-        (ThemeChoice::Night, "Night"),
-        (ThemeChoice::Paper, "Paper"),
+        (ThemeChoice::System, t!("platform-match-theme")),
+        (ThemeChoice::Night, "Night".to_string()),
+        (ThemeChoice::Paper, "Paper".to_string()),
     ];
     h_flex()
         .gap(px(14.))

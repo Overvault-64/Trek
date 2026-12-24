@@ -10,6 +10,7 @@ use trek_agents::Command;
 use trek_core::RunState;
 use trek_core::store::{Item, Thread, now_ms};
 use trek_core::worktree::{self, MergeBlock, Removal, Worktree};
+use trek_i18n::{Said, said};
 
 impl Workspace {
     /// The project folder `t` belongs to: for a thread in a worktree, the main checkout.
@@ -127,8 +128,9 @@ impl Workspace {
                 // goes back to the composer when the thread is on screen (held messages live only
                 // in memory); otherwise it waits for that way forward.
                 live.items.push(Item::Error {
-                    text: super::permission_requests::error_text(format!(
-                        "Couldn't create the worktree: {e}"
+                    text: super::permission_requests::error_text(said!(
+                        "error-worktree-not-created",
+                        why = e.to_string()
                     )),
                 });
                 self.mutate_thread(id, cx, |t| t.run_state = RunState::Failed);
@@ -144,14 +146,14 @@ impl Workspace {
     /// Stop using the thread's worktree: it runs in the project folder from now on, with a new
     /// agent session (agents keep sessions per folder). Messages that waited go out.
     pub fn run_in_project_folder(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.leave_worktree(id, "Runs in the project folder now. The agent starts a new session there; this transcript stays.", cx);
+        self.leave_worktree(id, said!("notice-worktree-left"), cx);
         self.send_queued(id, cx);
     }
 
     /// The thread no longer has a worktree (removed, or given up on): back to the project folder.
     /// The agent session it had there is left behind, and with it the points a rewind could take
     /// it back to; so are its file checkpoints, which were of the worktree.
-    fn leave_worktree(&mut self, id: &str, notice: &str, cx: &mut Context<Self>) {
+    fn leave_worktree(&mut self, id: &str, notice: Said, cx: &mut Context<Self>) {
         let Some(project) = self.thread(id).and_then(|t| self.project_dir(t)) else {
             // Archived meanwhile: its stored row moves to the project folder.
             if let Some((project, _)) = self.stored_worktree(id) {
@@ -180,9 +182,7 @@ impl Workspace {
         });
         if let Some(live) = self.live.get_mut(id) {
             live.mark = None;
-            live.items.push(Item::Notice {
-                text: notice.into(),
-            });
+            live.items.push(Item::Notice { text: notice });
             live.revision += 1;
         }
         self.persist_items(id, cx);
@@ -342,7 +342,12 @@ impl Workspace {
                 e.await;
             }
             let (p, w) = (project.clone(), wt.clone());
-            let result = cx.background_executor().spawn(async move { worktree::remove(&p, &w, discard_uncommitted, delete_unmerged) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(
+                    async move { worktree::remove(&p, &w, discard_uncommitted, delete_unmerged) },
+                )
+                .await;
             let _ = this.update(cx, |this, cx| {
                 for t in &threads {
                     if let Some(live) = this.live.get_mut(t) {
@@ -354,12 +359,21 @@ impl Workspace {
                     Ok(branch_deleted) => {
                         // Forks that stayed in it move out too.
                         for t in &threads {
-                            this.leave_worktree(t, "Its worktree was removed. The thread runs in the project folder now, in a new agent session.", cx);
+                            this.leave_worktree(t, said!("notice-worktree-removed"), cx);
                         }
-                        let message = if *branch_deleted { format!("Removed the worktree and {}", wt.branch) } else { format!("Removed the worktree; {} is kept", wt.branch) };
-                        cx.emit(WorkspaceEvent::Toast { message, undo: None });
+                        let message = if *branch_deleted {
+                            format!("Removed the worktree and {}", wt.branch)
+                        } else {
+                            format!("Removed the worktree; {} is kept", wt.branch)
+                        };
+                        cx.emit(WorkspaceEvent::Toast {
+                            message,
+                            undo: None,
+                        });
                     }
-                    Err(e) => cx.emit(WorkspaceEvent::Failure { message: format!("Couldn't remove the worktree: {e}") }),
+                    Err(e) => cx.emit(WorkspaceEvent::Failure {
+                        message: format!("Couldn't remove the worktree: {e}"),
+                    }),
                 }
                 // What waited goes out: in the project folder, or the worktree that stayed.
                 for t in &threads {

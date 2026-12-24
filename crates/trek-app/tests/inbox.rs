@@ -374,7 +374,7 @@ fn turns_an_earlier_run_left_open_are_closed_at_launch() {
             assert!(!ws.cut_off_waiting(ws.thread(&working).unwrap()));
         });
         let notice = Item::Notice {
-            text: trek_core::store::INTERRUPTED_BY_QUIT.into(),
+            text: trek_core::store::interrupted_by_quit(),
         };
         assert_eq!(
             store.items(&working).expect("items"),

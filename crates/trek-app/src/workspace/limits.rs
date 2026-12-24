@@ -14,6 +14,7 @@ use trek_core::limit::{Pause, Queued};
 use trek_core::settings::OnUsageLimit;
 use trek_core::store::{Item, Thread, now_ms};
 use trek_core::{AgentId, RunState};
+use trek_i18n::said;
 
 /// Wall-clock time (unix ms) for usage limits. Tests run on a clock of their own.
 #[derive(Clone)]
@@ -415,17 +416,15 @@ impl Workspace {
         }
         let reset = w.resets_at.map(|at| crate::time::reset_clock(at, now));
         let prompt = trek_core::limit::wrap_up_prompt(&w.scope, w.percent, reset.as_deref());
-        let note = match &reset {
-            Some(at) => format!(
-                "{} {}% used (resets {at}): asked the agent to wrap up",
-                w.scope.label(),
-                w.percent.floor() as u32
+        let (limit, percent) = (w.scope.said(), w.percent.floor() as u32);
+        let note = match reset {
+            Some(at) => said!(
+                "notice-wrap-up-resets",
+                limit = limit,
+                percent = percent,
+                at = at
             ),
-            None => format!(
-                "{} {}% used: asked the agent to wrap up",
-                w.scope.label(),
-                w.percent.floor() as u32
-            ),
+            None => said!("notice-wrap-up", limit = limit, percent = percent),
         };
         live.wrap_up = Some(w);
         live.streaming = None;

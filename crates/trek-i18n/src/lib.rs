@@ -10,7 +10,7 @@
 //! window at the next frame.
 
 use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use fluent_bundle::{FluentArgs, FluentError, FluentResource, FluentValue};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use trek_words::Os;
@@ -19,6 +19,9 @@ use unic_langid::LanguageIdentifier;
 mod catalog {
     include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 }
+mod said;
+
+pub use said::{Said, Value as SaidValue};
 
 /// Every catalog file: (language code, file name, its text).
 pub use catalog::FILES;
@@ -26,7 +29,7 @@ pub use catalog::FILES;
 /// A language Trek can be shown in.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Language {
-    /// Its tag, which is also its folder under `locales/`: `en`, `de`, `ja`.
+    /// Its tag, also the folder name under `locales/`.
     pub code: &'static str,
     /// Its name in itself, as the Language picker lists it: "Deutsch", "日本語".
     pub name: &'static str,
@@ -51,6 +54,12 @@ pub static LANGUAGES: &[Language] = &[
         code: "de",
         name: "Deutsch",
         english: "German",
+        ready: false,
+    },
+    Language {
+        code: "it",
+        name: "Italiano",
+        english: "Italian",
         ready: false,
     },
     Language {
@@ -93,7 +102,7 @@ pub static SCREENS: &[Screen] = &[
     },
     Screen {
         name: "Command palette",
-        in_catalog: false,
+        in_catalog: true,
     },
     Screen {
         name: "Settings",
@@ -347,17 +356,26 @@ pub fn text(key: &str) -> String {
 
 /// The message `key` in the current language, with its arguments.
 pub fn text_with(key: &str, args: &[(&str, Arg<'_>)]) -> String {
+    format(key, Some(&arguments(args)))
+}
+
+fn arguments<'a>(args: &[(&'a str, Arg<'a>)]) -> FluentArgs<'a> {
     let mut fluent = FluentArgs::with_capacity(args.len());
     for (name, value) in args {
         fluent.set(*name, value.0.clone());
     }
-    format(key, Some(&fluent))
+    fluent
 }
 
 /// The message `key` in English, whatever the current language: for what isn't shown to the
 /// user (a log line, an id).
 pub fn english_text(key: &str) -> String {
     format_in(0, key, None).unwrap_or_else(|| key.to_string())
+}
+
+/// The English search name of a command with arguments, regardless of the UI language.
+pub fn english_text_with(key: &str, args: &[(&str, Arg<'_>)]) -> String {
+    format_in(0, key, Some(&arguments(args))).unwrap_or_else(|| key.to_string())
 }
 
 fn format(key: &str, args: Option<&FluentArgs>) -> String {
@@ -379,14 +397,28 @@ fn pick(i: usize, key: &str, text_in: impl Fn(usize) -> Option<String>) -> Strin
 }
 
 fn format_in(i: usize, key: &str, args: Option<&FluentArgs>) -> Option<String> {
+    let (text, errors) = format_pattern(i, key, args)?;
+    if !errors.is_empty() {
+        tracing::warn!("{}/{key}: {errors:?}", LANGUAGES[i].code);
+    }
+    Some(text)
+}
+
+/// As [`format_in`], but nothing when the text names an argument that isn't given.
+fn format_whole(i: usize, key: &str, args: &FluentArgs) -> Option<String> {
+    format_pattern(i, key, Some(args)).and_then(|(text, errors)| errors.is_empty().then_some(text))
+}
+
+fn format_pattern(
+    i: usize,
+    key: &str,
+    args: Option<&FluentArgs>,
+) -> Option<(String, Vec<FluentError>)> {
     let bundle = bundle(i);
     let pattern = bundle.get_message(key)?.value()?;
     let mut errors = vec![];
     let text = bundle.format_pattern(pattern, args, &mut errors);
-    if !errors.is_empty() {
-        tracing::warn!("{}/{key}: {errors:?}", LANGUAGES[i].code);
-    }
-    Some(text.into_owned())
+    Some((text.into_owned(), errors))
 }
 
 /// A message in the current language: `t!("key")`, or `t!("key", name = value, count = n)` with

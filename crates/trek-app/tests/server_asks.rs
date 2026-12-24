@@ -294,7 +294,7 @@ fn a_yes_does_it_once_and_a_no_leaves_it() {
         // The transcript says what was asked and picked; nothing is left to tell anybody.
         let notices: Vec<String> = (trek.items(cx, &id).into_iter())
             .filter_map(|i| match i {
-                Item::Notice { text } => Some(text),
+                Item::Notice { text } => Some(text.into()),
                 _ => None,
             })
             .collect();

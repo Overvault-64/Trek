@@ -19,6 +19,8 @@ trek-caught.workspace = true
 chrono-tz = "0.10"
 # Session secrets: the user's alone on both platforms.
 trek-private.workspace = true
+# The notices and errors a thread keeps, as messages of the catalog (`store::Item`).
+trek-i18n = { path = "../trek-i18n" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

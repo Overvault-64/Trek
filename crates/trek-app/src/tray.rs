@@ -6,6 +6,7 @@ use crate::workspace::{Route, SettingsPage, Workspace, WorkspaceEvent};
 use gpui_kit::*;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use trek_i18n::t;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Glyph {
@@ -316,7 +317,7 @@ fn build() -> anyhow::Result<Parts> {
     let open = MenuItem::new("Open Trek", true, None);
     let new_thread = MenuItem::new("New Thread", true, None);
     let settings = MenuItem::new("Settings…", true, None);
-    let quit = MenuItem::new(crate::words::words().quit_app, true, None);
+    let quit = MenuItem::new(t!("platform-quit"), true, None);
     let menu = Menu::new();
     // Background use is a Mac thing: Windows' computer use works in front, and Linux has none, so
     // there is never a picture to show or hide.

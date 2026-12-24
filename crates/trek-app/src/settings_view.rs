@@ -2230,7 +2230,7 @@ impl SettingsView {
         );
         let description = format!(
             "At launch and every 12 hours, Trek checks each agent CLI against where it came from (npm, {} or its maker) and each agent added from the ACP Registry against the registry. Updates wait for running turns to end. {last}",
-            crate::words::words().package_manager
+            t!("platform-package-manager")
         );
         let controls = h_flex()
             .gap(px(10.))
@@ -2581,7 +2581,7 @@ impl SettingsView {
             ),
             None => format!(
                 "{what} Trek has no download of {name} for this computer: install it with {}.",
-                package_line.unwrap_or(crate::words::words().package_manager)
+                package_line.map_or_else(|| t!("platform-package-manager"), str::to_string)
             ),
         };
         let (caution, quiet) = (palette::caution(cx), cx.theme().muted_foreground);
@@ -2787,7 +2787,7 @@ impl SettingsView {
             if s.tools.computer_background {
                 computer_use.push(Self::row(
                 "Show what they're doing",
-                &format!("A small floating picture of the window an agent works in, live, with Stop. Fold it to a pill or put it away; bring it back from the {}.", crate::words::words().tray_label.to_lowercase()),
+                &format!("A small floating picture of the window an agent works in, live, with Stop. Fold it to a pill or put it away; bring it back from the {}.", t!("platform-tray").to_lowercase()),
                 self.switch("background-pip", s.tools.background_pip, |s, v| s.tools.background_pip = v),
                 cx,
             ));
@@ -2948,7 +2948,7 @@ impl SettingsView {
             vec![
                 Self::row(
                     "Video watcher",
-                    crate::words::words().video_watcher_note,
+                    t!("platform-video-watcher-note"),
                     self.switch("video-tools", s.tools.video, |s, v| s.tools.video = v),
                     cx,
                 ),

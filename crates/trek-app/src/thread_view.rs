@@ -3951,7 +3951,7 @@ impl ThreadView {
                                 .min_w_0()
                                 .max_w_full()
                                 .text_center()
-                                .child(text.replace("**", "").replace('`', "")),
+                                .child(text.shown().replace("**", "").replace('`', "")),
                         )
                         .when_some(setup, |el, button| el.child(button))
                         .when(turn, |el| el.child(turn_actions(ix))),
@@ -3961,7 +3961,7 @@ impl ThreadView {
             (Row::Error { ix }, Item::Error { text }) => {
                 let turn =
                     live.is_some_and(|l| trek_core::rewind::turn_start(&l.items, ix).is_some());
-                let copy_text = text.clone();
+                let copy_text = text.shown().into_owned();
                 // The agent's login is gone: the thread's last word offers its sign-in, in place
                 // of the line that sends the user to Settings for it. Not once it's signed in
                 // again (from Settings, say), nor on an account added beside the normal login,
@@ -3974,7 +3974,7 @@ impl ThreadView {
                 .then(|| at.agent.clone());
                 let text = match &sign_in {
                     Some(agent) => crate::workspace::without_hint(&text, &agent.display_name()),
-                    None => text.to_string(),
+                    None => text.shown().into_owned(),
                 };
                 let sign_in = sign_in.map(|agent| {
                     let ws = at.workspace.clone();

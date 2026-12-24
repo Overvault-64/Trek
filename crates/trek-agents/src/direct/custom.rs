@@ -9,6 +9,7 @@ use std::time::Duration;
 use trek_core::TokenUsage;
 use trek_core::catalog::{DirectProvider, ModelInfo};
 use trek_core::custom_endpoint::{is_private_host, place};
+use trek_i18n::{Said, said};
 
 /// What asking an endpoint for its models found.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,7 +46,7 @@ pub async fn check(base_url: &str, key: Option<&str>) -> Check {
     let place = place(base_url);
     let response = match req.send().await {
         Ok(r) => r,
-        Err(e) => return Check::Failed(unreachable_words(&e, base_url)),
+        Err(e) => return Check::Failed(unreachable_words(&e, base_url).to_string()),
     };
     let status = response.status().as_u16();
     match status {
@@ -88,7 +89,7 @@ pub async fn check(base_url: &str, key: Option<&str>) -> Check {
 }
 
 /// Why a request to `base_url` never got an answer, as a sentence.
-pub fn unreachable_words(e: &reqwest::Error, base_url: &str) -> String {
+pub fn unreachable_words(e: &reqwest::Error, base_url: &str) -> Said {
     let place = place(base_url);
     let own = reqwest::Url::parse(base_url)
         .ok()
@@ -106,32 +107,30 @@ pub fn unreachable_words(e: &reqwest::Error, base_url: &str) -> String {
     };
     if chain.contains("certificate") || chain.contains("tls") || chain.contains("ssl") {
         return if own {
-            format!(
-                "{place} doesn't offer a secure connection Trek trusts. On your own network, http:// works too."
-            )
+            said!("error-endpoint-certificate-own", place = place)
         } else {
-            format!("{place}'s certificate isn't one this computer trusts, so Trek sent nothing.")
+            said!("error-endpoint-certificate", place = place)
         };
     }
     if e.is_timeout() {
         return if own {
-            format!(
-                "{place} didn't answer. Is that computer awake, on your network, and its firewall letting this one in?"
-            )
+            said!("error-endpoint-timeout-own", place = place)
         } else {
-            format!("{place} didn't answer in time. Try again, or check the address.")
+            said!("error-endpoint-timeout", place = place)
         };
     }
     if e.is_connect() {
         return if own {
-            format!(
-                "Nothing answers at {place}. Is the server running, and set to answer other computers and not just itself?"
-            )
+            said!("error-endpoint-nothing-answers", place = place)
         } else {
-            format!("{place} didn't take the connection. Check the address and its port.")
+            said!("error-endpoint-not-connected", place = place)
         };
     }
-    format!("{place} couldn't be reached: {e}")
+    said!(
+        "error-endpoint-unreachable",
+        place = place,
+        error = e.to_string()
+    )
 }
 
 /// A chat request the endpoint turned down (`status`, and the `message` it gave), in one line that
@@ -145,7 +144,7 @@ pub fn refusal(
     status: u16,
     message: &str,
     location: Option<&str>,
-) -> Option<String> {
+) -> Option<Said> {
     let name = provider.name;
     // A full context is for Trek to make room for, whatever else the message says.
     if super::failure::is_context_overflow(message) {
@@ -174,20 +173,20 @@ pub fn refusal(
                 .iter()
                 .any(|w| said.contains(w)));
     Some(match status {
-        401 | 403 if !key_sent => {
-            format!("{name} wants a key. Add the one it was set up with in Settings → Models.")
+        401 | 403 if !key_sent => said!("error-endpoint-wants-key", name = name),
+        401 => said!("error-endpoint-key-refused", name = name),
+        404 | 400 | 422 if says_model => {
+            said!("error-endpoint-no-model", name = name, model = model)
         }
-        401 => format!("{name} refused this key. Check it in Settings → Models."),
-        404 | 400 | 422 if says_model => format!(
-            "{name} has no model called {model}. Pick one from its list in the model menu, or type its id in Settings → Models."
+        404 | 405 | 501 => said!(
+            "error-endpoint-no-chat",
+            name = name,
+            url = format!("{}/chat/completions", base_url.trim_end_matches('/'))
         ),
-        404 | 405 | 501 => format!(
-            "{name} has no chat endpoint at {}/chat/completions. Is the address the API's base URL? It usually ends in /v1.",
-            base_url.trim_end_matches('/')
-        ),
-        300..=399 => format!(
-            "{name} sends this address to {}. An endpoint's address can't be changed: add a new endpoint at that address.",
-            redirected_to(base_url, location)
+        300..=399 => said!(
+            "error-endpoint-moved",
+            name = name,
+            place = redirected_to(base_url, location)
         ),
         _ => return None,
     })
@@ -195,7 +194,7 @@ pub fn refusal(
 
 /// Where a redirect from `base_url` points, for a sentence: the host and path, without the query
 /// (which can carry a token). "somewhere else" when it names nothing.
-pub fn redirected_to(base_url: &str, location: Option<&str>) -> String {
+pub fn redirected_to(base_url: &str, location: Option<&str>) -> Said {
     let target = location.map(str::trim).filter(|l| !l.is_empty());
     let url = target.and_then(|l| {
         reqwest::Url::parse(l)
@@ -207,9 +206,9 @@ pub fn redirected_to(base_url: &str, location: Option<&str>) -> String {
             let host = u.host_str().unwrap_or_default();
             let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
             let shown = format!("{}://{host}{port}{}", u.scheme(), u.path());
-            shown.chars().take(120).collect()
+            shown.chars().take(120).collect::<String>().into()
         }
-        None => "somewhere else".to_string(),
+        None => said!("error-endpoint-moved-elsewhere"),
     }
 }
 
@@ -279,16 +278,16 @@ pub fn whole_reply(raw: &[u8]) -> Whole {
 
 /// The line for an answer that was neither a stream nor a chat reply: usually a web page, from an
 /// address that isn't the API's.
-pub fn not_a_chat_reply(provider: &DirectProvider, started_with: &str) -> String {
-    let started_with = if started_with.is_empty() {
-        "nothing".to_string()
+pub fn not_a_chat_reply(provider: &DirectProvider, started_with: &str) -> Said {
+    if started_with.is_empty() {
+        said!("error-endpoint-empty-reply", name = provider.name)
     } else {
-        format!("“{started_with}”")
-    };
-    format!(
-        "{} answered, but not with a chat reply (it began with {started_with}). Is the address the API's base URL? It usually ends in /v1.",
-        provider.name
-    )
+        said!(
+            "error-endpoint-not-a-reply",
+            name = provider.name,
+            start = started_with
+        )
+    }
 }
 
 #[cfg(test)]

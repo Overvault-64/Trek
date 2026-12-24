@@ -149,7 +149,7 @@ fn last_answer(items: &[Item]) -> (String, Option<String>) {
     for item in &items[from..] {
         match item {
             Item::Assistant { text } if !text.trim().is_empty() => answer = text.trim().to_string(),
-            Item::Error { text } => error = Some(text.clone()),
+            Item::Error { text } => error = Some(text.to_string()),
             _ => {}
         }
     }

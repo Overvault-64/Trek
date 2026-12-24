@@ -87,8 +87,12 @@ fn redact_item(item: Item, r: &Redact) -> Item {
             output: red(output),
             status,
         },
-        Item::Notice { text } => Item::Notice { text: red(text) },
-        Item::Error { text } => Item::Error { text: red(text) },
+        Item::Notice { text } => Item::Notice {
+            text: text.rewritten(|s| redact_text(s, r)),
+        },
+        Item::Error { text } => Item::Error {
+            text: text.rewritten(|s| redact_text(s, r)),
+        },
         Item::Limit {
             text,
             resets_at,
@@ -289,7 +293,7 @@ pub fn plain_text(title: &str, agent: &str, items: &[Item]) -> String {
                 trek_core::quotes::readable(trek_core::restate::as_written(text)).into_owned(),
             ),
             Item::Assistant { text } => (agent, text.clone()),
-            Item::Error { text } => ("Error", text.clone()),
+            Item::Error { text } => ("Error", text.to_string()),
             Item::Limit { text, .. } => ("Usage limit", text.clone()),
             _ => continue,
         };

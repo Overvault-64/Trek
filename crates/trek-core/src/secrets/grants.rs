@@ -22,6 +22,7 @@
 use super::{Mode, Reference, reference::Pattern};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use trek_i18n::{Said, said};
 
 /// The Keychain's name for the key "always" grants are sealed with.
 pub const KEY_ACCOUNT: &str = "secret-grants";
@@ -44,11 +45,11 @@ impl Length {
     }
 
     /// The same, within a sentence.
-    pub fn words(self) -> &'static str {
+    pub fn words(self) -> Said {
         match self {
-            Length::Hour => "for an hour",
-            Length::UntilQuit => "until Trek quits",
-            Length::Always => "always",
+            Length::Hour => said!("secret-an-hour"),
+            Length::UntilQuit => said!("secret-until-quit"),
+            Length::Always => said!("secret-always"),
         }
     }
 }

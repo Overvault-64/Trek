@@ -279,7 +279,7 @@ fn a_thread(trek: &Trek, cx: &mut TestAppContext, o: &mut Odd, said: &Said) {
             }
             4 => {
                 said.add("notice", &text);
-                send(cx, AgentEvent::Notice(text));
+                send(cx, AgentEvent::Notice(text.into()));
             }
             _ => {
                 let title = match o.below(4) {
@@ -306,7 +306,12 @@ fn a_thread(trek: &Trek, cx: &mut TestAppContext, o: &mut Odd, said: &Said) {
     }
     let error = (o.below(4) == 0).then(|| o.text(DOCS, &[]));
     said.add("ended", error.as_deref().unwrap_or("well"));
-    send(cx, AgentEvent::TurnComplete { error });
+    send(
+        cx,
+        AgentEvent::TurnComplete {
+            error: error.map(Into::into),
+        },
+    );
     trek.render(cx);
 }
 

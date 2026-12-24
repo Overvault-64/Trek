@@ -29,6 +29,7 @@ use trek_agents::{Decision, McpServer};
 use trek_core::payments::link::{self, Ask, Credential, SpendRequest, Stage};
 use trek_core::payments::{self, AuditPurchase, limits};
 use trek_core::secrets::audit;
+use trek_i18n::{Said, said};
 use zeroize::Zeroizing;
 
 /// A purchase's card: asked every time, never for the session (the each-time, no-session prefix
@@ -718,8 +719,8 @@ impl Workspace {
             match asked {
                 Ok(url) => {
                     let note = match url {
-                        Some(u) => format!("Purchase approved in Trek. Approve it in Link too: {u}"),
-                        None => "Purchase approved in Trek. Approve it in the Link app too.".into(),
+                        Some(url) => said!("notice-purchase-approved-link", url = url),
+                        None => said!("notice-purchase-approved"),
                     };
                     let _ = this.update(cx, |ws, cx| ws.purchase_note(&thread, note, cx));
                 }
@@ -734,7 +735,7 @@ impl Workspace {
     }
 
     /// A quiet line in the thread about a purchase.
-    fn purchase_note(&mut self, thread: &str, text: String, cx: &mut Context<Self>) {
+    fn purchase_note(&mut self, thread: &str, text: Said, cx: &mut Context<Self>) {
         if let Some(live) = self.live.get_mut(thread) {
             live.items.push(Item::Notice { text });
             live.revision += 1;

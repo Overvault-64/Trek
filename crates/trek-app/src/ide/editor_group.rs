@@ -19,6 +19,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
+use trek_i18n::t;
 
 const TAB_HEIGHT: f32 = 34.;
 
@@ -834,7 +835,7 @@ impl IdeWorkbench {
                             .item(copy("Copy Relative Path", relative))
                             .separator()
                             .item(
-                                PopupMenuItem::new(crate::words::words().reveal_in_file_manager)
+                                PopupMenuItem::new(t!("platform-reveal-in-file-manager"))
                                     .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                             )
                             .item(

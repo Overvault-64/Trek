@@ -15,6 +15,12 @@ t!("settings-general-agent")              // "Agent"
 t!("settings-general-settle-days", days = 3) // "3 days"
 ```
 
+A text Trek saves, a thread's notice or error, is a `Said`: `said!("notice-restarted", agent = name)`
+keeps its English beside the message, so the transcript shows it in the language Trek is in then,
+while recaps, exports, phones and earlier builds read the English. An argument can be another
+`Said`. Two follow each other with `.and(" ", …)`, and `anyhow!(said!(…))` carries one through an
+error (`Said::of` reads it back). It never says `{ -this-computer }`: another computer may show it.
+
 - **Keys** are lowercase with dashes, area first: `settings-general-agent-note`.
 - **Arguments** are named (`{ $model }`); a number picks the language's plural form.
 - **Fallback.** A key a language lacks shows in English.

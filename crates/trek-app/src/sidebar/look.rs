@@ -8,9 +8,11 @@
 
 use crate::palette;
 use crate::scale::{radius, text};
+use crate::time::Since;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use trek_i18n::t;
 
 /// How far a row's text sits in from its rounded hover box, on both sides: headings and rows line
 /// up on it at the left, and whatever ends a row (a count, a time) lines up on it at the right.
@@ -149,8 +151,7 @@ pub fn mark(id: Option<SharedString>, mark: Mark, cx: &App) -> AnyElement {
         .children(inner);
     // A screen reader reads the mark as its word, first in the row's name ("Needs you Fix the
     // login 5m"): on screen it's only a colour.
-    let spoken =
-        |column: Stateful<Div>, words: &'static str| column.role(Role::Label).aria_value(words);
+    let spoken = |column: Stateful<Div>, words: String| column.role(Role::Label).aria_value(words);
     match (id, mark.words()) {
         (Some(id), Some(words)) => spoken(column.id(id), words)
             .test_support()
@@ -172,26 +173,23 @@ pub fn loader_step() -> f32 {
 
 impl Mark {
     /// What the mark says, for a screen reader.
-    pub fn words(self) -> Option<&'static str> {
+    pub fn words(self) -> Option<String> {
         Some(match self {
             Mark::None => return None,
-            Mark::Working => "Working",
-            Mark::NeedsYou => "Needs you",
-            Mark::Failed => "Failed",
-            Mark::Unread => "Unread",
-            Mark::Background => "Running in the background",
-            Mark::Study => "Study",
-            Mark::Pinned => "Pinned",
-            Mark::Snoozed => "Snoozed",
+            Mark::Working => t!("mark-working"),
+            Mark::NeedsYou => t!("mark-needs-you"),
+            Mark::Failed => t!("mark-failed"),
+            Mark::Unread => t!("mark-unread"),
+            Mark::Background => t!("mark-background"),
+            Mark::Study => t!("mark-study"),
+            Mark::Pinned => t!("mark-pinned"),
+            Mark::Snoozed => t!("mark-snoozed"),
         })
     }
 }
 
-/// What the unsent pencil says, on hover and to a screen reader.
-pub const UNSENT_WORDS: &str = "Not sent";
-
 /// A thread holds a message the user typed and didn't send: a pencil right after its title, in
-/// the muted ink. It sits apart from the state column, so it never takes the place of what the
+/// the muted ink, which says so on hover and to a screen reader. It sits apart from the state column, so it never takes the place of what the
 /// agent is doing (the loader, ember, red, emerald and the rest stay as they are).
 pub fn unsent(id: String, cx: &App) -> AnyElement {
     use crate::ui::Tip as _;
@@ -202,8 +200,8 @@ pub fn unsent(id: String, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .role(Role::Label)
-        .aria_value(UNSENT_WORDS)
-        .tip(UNSENT_WORDS)
+        .aria_value(t!("mark-unsent"))
+        .tip(t!("mark-unsent"))
         .child(
             Icon::new(crate::assets::Lucide::Pencil)
                 .size(px(11.))
@@ -231,13 +229,15 @@ pub fn trailing(id: Option<String>, text: impl Into<SharedString>, color: Hsla) 
 
 /// A section label: what a group is for ("Projects 4"). Medium, muted, its count fainter beside
 /// it; never a badge, so a section never reads as a project. Air above it, a row's height itself.
-pub fn section_label(text: &str, count: Option<usize>, cx: &App) -> impl IntoElement {
+pub fn section_label(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    count: Option<usize>,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
     div()
-        .id(SharedString::from(format!(
-            "section-{}",
-            text.to_lowercase()
-        )))
+        .id(id)
         .test_support()
         .pt(px(SECTION_GAP - GROUP_GAP))
         .child(
@@ -249,7 +249,7 @@ pub fn section_label(text: &str, count: Option<usize>, cx: &App) -> impl IntoEle
                 .text_size(px(LABEL_SIZE))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
-                .child(text.to_string())
+                .child(text.into())
                 .when_some(count.filter(|n| *n > 0), |el, n| {
                     el.child(
                         div()
@@ -333,7 +333,7 @@ pub fn inbox_header(count: usize, action: Option<AnyElement>, cx: &App) -> Div {
                     div()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.foreground)
-                        .child("Inbox"),
+                        .child(t!("sidebar-inbox")),
                 )
                 .when(count > 0, |el| {
                     el.child(
@@ -386,7 +386,12 @@ pub fn device_glyph(phone: bool, reachable: bool, cx: &App) -> Div {
 }
 
 /// A quiet block on the titles' line: the empty inbox, a search with nothing found.
-pub fn empty_note(id: &'static str, title: &str, body: &str, cx: &App) -> impl IntoElement {
+pub fn empty_note(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
     v_flex()
         .id(id)
@@ -401,27 +406,26 @@ pub fn empty_note(id: &'static str, title: &str, body: &str, cx: &App) -> impl I
                 .text_size(px(TITLE_SIZE))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.foreground.opacity(0.9))
-                .child(title.to_string()),
+                .child(title.into()),
         )
         .child(
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.muted_foreground)
-                .child(body.to_string()),
+                .child(body.into()),
         )
 }
 
 /// A Study session's title without its kind ("Learn · Transformers" is "Transformers", Learn),
 /// when it starts with one; else the title as it is, and no kind.
-pub fn study_title(title: &str) -> (&str, Option<&'static str>) {
+pub fn study_title(title: &str) -> (&str, Option<trek_core::study::Kind>) {
     for kind in trek_core::study::Kind::ALL {
-        let label = kind.label();
         if let Some(rest) = title
-            .strip_prefix(label)
+            .strip_prefix(kind.label())
             .and_then(|r| r.strip_prefix(" · "))
             .filter(|r| !r.trim().is_empty())
         {
-            return (rest, Some(label));
+            return (rest, Some(kind));
         }
     }
     (title, None)
@@ -437,15 +441,18 @@ pub fn is_study(t: &trek_core::store::Thread, study_dir: &std::path::Path) -> bo
 /// was last seen ("2m ago"), else since when it's been paired.
 pub fn phone_seen(connected: bool, last_seen: Option<i64>, paired_at: i64) -> String {
     if connected {
-        return "Connected".into();
+        return t!("sidebar-phone-connected");
     }
     let Some(at) = last_seen else {
-        return format!("Paired {}", crate::time::relative(paired_at));
+        return t!(
+            "sidebar-phone-paired",
+            when = crate::time::relative(paired_at)
+        );
     };
-    match crate::time::relative(at).as_str() {
-        "now" => "Just now".into(),
-        r if r.starts_with(|c: char| c.is_ascii_digit()) => format!("{r} ago"),
-        r => r.to_string(),
+    match crate::time::since(at) {
+        Since::Now => t!("time-just-now"),
+        Since::Ago(time) => t!("time-ago", time = time.shown()),
+        Since::On(date) => date.shown().into_owned(),
     }
 }
 
@@ -458,11 +465,14 @@ mod tests {
     fn a_session_title_gives_its_kind_back() {
         assert_eq!(
             study_title("Learn · the chain rule"),
-            ("the chain rule", Some("Learn"))
+            ("the chain rule", Some(trek_core::study::Kind::Learn))
         );
         assert_eq!(
             study_title("Practice · Transformers, heavy math"),
-            ("Transformers, heavy math", Some("Practice"))
+            (
+                "Transformers, heavy math",
+                Some(trek_core::study::Kind::Practice)
+            )
         );
         // Renamed by the user, or nothing after the kind: the title as it is.
         assert_eq!(study_title("My own name"), ("My own name", None));

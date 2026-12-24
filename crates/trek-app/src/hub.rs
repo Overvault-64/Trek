@@ -36,6 +36,7 @@ use trek_core::AgentId;
 use trek_core::settings::ProjectAction;
 use trek_core::store::{Item, Thread};
 use trek_core::worktree::Worktree;
+use trek_i18n::t;
 
 /// The card's width.
 const WIDTH: f32 = 300.;
@@ -907,7 +908,7 @@ fn openers(dir: &Path) -> Vec<Opener> {
     let mut out: Vec<Opener> = vec![];
     let folder = dir.to_path_buf();
     out.push((
-        crate::words::words().file_manager.into(),
+        t!("platform-file-manager").into(),
         Rc::new(move |cx: &mut App| cx.open_with_system(&folder)),
     ));
     if cfg!(windows) {

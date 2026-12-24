@@ -1148,7 +1148,11 @@ impl Composer {
         let (title, detail, tint) = match (&offer.state, offer.turn.waiting) {
             (ResumeState::Going, _) => return None,
             (ResumeState::Resuming, _) => ("Resuming…", how, theme.muted_foreground),
-            (ResumeState::Failed(why), _) => ("Couldn't resume", why.clone(), palette::failed(cx)),
+            (ResumeState::Failed(why), _) => (
+                "Couldn't resume",
+                why.shown().into_owned(),
+                palette::failed(cx),
+            ),
             (ResumeState::Offered, true) => (
                 "Waiting for you when Trek closed",
                 offer.turn.asked.clone().unwrap_or_else(|| {
@@ -1898,7 +1902,7 @@ impl Composer {
         let when = |at: i64| {
             let clock = crate::time::reset_clock(at, now);
             if compact || offered {
-                clock
+                clock.into()
             } else {
                 format!("{clock} (in {})", crate::time::countdown(at, now))
             }
@@ -6597,15 +6601,15 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                     .gap(px(12.))
                     .text_size(to_rems(text::META))
                     .font_medium()
-                    .child(div().flex_1().child(m.name.clone()))
-                    .child(m.amount.clone()),
+                    .child(div().flex_1().child(m.name.shown().into_owned()))
+                    .child(m.amount.shown().into_owned()),
             )
             .children(m.rows.iter().map(|r| {
                 h_flex()
                     .gap(px(8.))
                     .text_size(to_rems(text::META))
                     .text_color(muted)
-                    .child(div().w(px(76.)).child(r.kind))
+                    .child(div().w(px(76.)).child(r.kind.shown().into_owned()))
                     .child(
                         div()
                             .w(px(44.))
@@ -6616,8 +6620,8 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                     .child(
                         div().pl(px(4.)).child(
                             r.rate
-                                .clone()
-                                .map(|r| format!("× {r}"))
+                                .as_ref()
+                                .map(|r| format!("× {}", r.shown()))
                                 .unwrap_or_else(|| "—".into()),
                         ),
                     )
@@ -6635,14 +6639,14 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                     div()
                         .text_size(to_rems(text::LABEL))
                         .font_medium()
-                        .child(b.headline.clone()),
+                        .child(b.headline.shown().into_owned()),
                 )
-                .when_some(b.billing.clone(), |el, l| {
+                .when_some(b.billing.as_ref(), |el, l| {
                     el.child(
                         div()
                             .text_size(to_rems(text::META))
                             .text_color(muted)
-                            .child(l),
+                            .child(l.shown().into_owned()),
                     )
                 }),
         )
@@ -6661,9 +6665,9 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                 v_flex()
                     .gap(px(2.))
                     .text_size(to_rems(text::META))
-                    .when_some(b.subs.clone(), |el, s| el.child(s))
-                    .when_some(b.unpriced.clone(), |el, u| {
-                        el.child(div().text_color(muted).child(u))
+                    .when_some(b.subs.as_ref(), |el, s| el.child(s.shown().into_owned()))
+                    .when_some(b.unpriced.as_ref(), |el, u| {
+                        el.child(div().text_color(muted).child(u.shown().into_owned()))
                     }),
             )
         })
@@ -6676,7 +6680,7 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                     .border_color(rule)
                     .text_size(to_rems(text::META))
                     .text_color(muted)
-                    .children(b.sources.iter().cloned()),
+                    .children(b.sources.iter().map(|s| s.shown().into_owned())),
             )
         })
         .into_any_element()

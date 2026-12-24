@@ -125,8 +125,8 @@ impl Session {
             })
             .await
         {
-            AgentEvent::TurnComplete { error, .. } => error,
-            AgentEvent::Error(e) => Some(e),
+            AgentEvent::TurnComplete { error, .. } => error.map(String::from),
+            AgentEvent::Error(e) => Some(e.into()),
             _ => unreachable!(),
         }
     }

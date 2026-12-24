@@ -5,3 +5,4 @@
 -this-computer = this computer
 -the-computer = the computer
 -tray-icon = tray icon
+-credential-store = your keyring

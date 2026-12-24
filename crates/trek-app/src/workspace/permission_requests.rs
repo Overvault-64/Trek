@@ -17,6 +17,7 @@ use std::sync::{LazyLock, Mutex};
 use trek_agents::{AgentEvent, Command, Decision, Prompt};
 use trek_core::permission_rules::{self, PermissionRule, RuleAction};
 use trek_core::{RunState, session_secrets};
+use trek_i18n::{Said, said};
 
 /// Requests for a secret: their ids start so, which keeps them apart from an agent's own.
 const ASK_PREFIX: &str = "trek-secret-ask-";
@@ -522,7 +523,7 @@ impl Workspace {
                     )));
                 }
                 live.items.push(Item::Notice {
-                    text: format!("{name} saved for this session. The agent has its file's path, not the value."),
+                    text: said!("notice-secret-saved", name = name),
                 });
             }
             Err(e) => {
@@ -553,9 +554,13 @@ impl Workspace {
 }
 
 /// Errors made outside the session event stream, including those from git and paired computers.
-pub(crate) fn error_text(mut text: String) -> String {
-    session_secrets::scrub_string(&mut text, &session_secrets::known());
-    text
+pub(crate) fn error_text(text: impl Into<Said>) -> Said {
+    scrubbed(text.into(), &session_secrets::known())
+}
+
+/// `text` without the secrets' values, in its English and in what its message was given.
+fn scrubbed(text: Said, secrets: &[(String, String)]) -> Said {
+    text.rewritten(|s| session_secrets::scrub(s, secrets).into_owned())
 }
 
 /// `ev` with any of `secrets`' values taken out of what it says: an agent that reads its file and
@@ -565,12 +570,14 @@ pub(super) fn scrub_event(ev: &mut AgentEvent, secrets: &[(String, String)]) {
     use trek_agents::{Billing, LimitScope, TaskEntry};
 
     match ev {
-        AgentEvent::TextDelta(t)
-        | AgentEvent::TextDone(t)
-        | AgentEvent::ReasoningDelta(t)
-        | AgentEvent::Notice(t)
+        AgentEvent::TextDelta(t) | AgentEvent::TextDone(t) | AgentEvent::ReasoningDelta(t) => {
+            clean(t, secrets)
+        }
+        AgentEvent::Notice(t)
         | AgentEvent::Error(t)
-        | AgentEvent::TurnComplete { error: Some(t) } => clean(t, secrets),
+        | AgentEvent::TurnComplete { error: Some(t) } => {
+            *t = scrubbed(std::mem::take(t), secrets);
+        }
         AgentEvent::Started { model, .. }
         | AgentEvent::Usage { model, .. }
         | AgentEvent::Billing(Billing::Plan(model)) => {
@@ -805,10 +812,10 @@ mod tests {
             AgentEvent::TextDelta(format!("a {value}")),
             AgentEvent::TextDone(format!("b {value}")),
             AgentEvent::ReasoningDelta(format!("c {value}")),
-            AgentEvent::Notice(format!("d {value}")),
-            AgentEvent::Error(format!("e {value}")),
+            AgentEvent::Notice(said!("error-session-crashed", why = format!("d {value}"))),
+            AgentEvent::Error(said!("error-session-crashed", why = format!("e {value}"))),
             AgentEvent::TurnComplete {
-                error: Some(format!("e {value}")),
+                error: Some(said!("error-session-crashed", why = format!("e {value}"))),
             },
             AgentEvent::LimitReached {
                 message: format!("limit {value}"),
