@@ -633,7 +633,7 @@ impl Video {
     }
 
     /// And dictation's speech model in `speech` (Windows', the one platform that has one).
-    #[cfg(all(test, windows))]
+    #[cfg(all(test, not(target_os = "macos")))]
     pub fn with_speech(self, speech: PathBuf) -> Self {
         Self {
             speech: Some(speech),
