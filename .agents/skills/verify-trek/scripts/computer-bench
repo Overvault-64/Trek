@@ -25,7 +25,7 @@ The apps are neutral ones and are left as they were found: a task is skipped, no
 app is already open (it may be in use), every app the run opened is quit by its pid, and
 Calculator's settings are put back. Background use never takes the front, so the Mac can be
 used meanwhile, though timings are steadier when it's left alone. Build first with
-CARGO_TARGET_DIR set as for `trek-dev` (the script builds `trek-mcp` and the shots app there).
+The script builds `trek-mcp` and the shots app where `trek-dev` does.
 """
 
 from __future__ import annotations
@@ -316,15 +316,13 @@ def build_form(folder: Path) -> Path:
 
 
 def target_dir() -> Path:
-    override = os.environ.get("CARGO_TARGET_DIR")
-    if not override:
-        raise SystemExit("computer-bench: set CARGO_TARGET_DIR (the folder trek-dev builds into) first")
-    path = Path(override)
-    return path if path.is_absolute() else ROOT / path
+    """The folder trek-dev builds into too."""
+    out = subprocess.run(["sh", str(ROOT / "script" / "lib" / "target-dir.sh")], capture_output=True, text=True, check=True)
+    return ROOT / out.stdout.strip()
 
 
 def build_mcp() -> Path:
-    built = subprocess.run(["cargo", "build", "--locked", "-p", "trek-mcp"], cwd=ROOT, capture_output=True, text=True)
+    built = subprocess.run(["script/cargo-locked", "build", "--locked", "-p", "trek-mcp"], cwd=ROOT, capture_output=True, text=True)
     if built.returncode:
         raise SystemExit(f"computer-bench: cargo couldn't build trek-mcp:\n{built.stderr[-3000:]}")
     return target_dir() / "debug" / "trek-mcp"
