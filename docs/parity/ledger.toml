@@ -3381,6 +3381,29 @@ windows = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv
 linux = "crates/trek-agents/src/claude.rs::a_bots_file_tools_never_read_the_cv"
 
 [[feature]]
+id = "bot-upkeep"
+area = "Notes"
+what = "Weekly upkeep jobs for a code project in New bot: Fix flaky tests, Remove dead code and Update docs. The owner picks the project, the day and the hour, and what it may do is said before it's made; each run works in a git worktree of its own and ends in one draft pull request at most, or in a report where the project has no remote"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+live = ["route project:{project}", "wait 300", "route bots", "wait 300", "bots demo", "wait 600", "click bot-add", "wait 300", "count hire-role-flaky 1", "count hire-role-dead-code 1", "count hire-role-stale-docs 1", "click hire-role-flaky", "wait 300", "count hire-project 1", "count hire-day 1", "count hire-hour 1", "count hire-level* 3+", "click hire-go", "wait 300", "count add-error 1", "click hire-roles-all", "wait 300"]
+code = ["crates/trek-core/src/bots/upkeep.rs", "crates/trek-app/src/bots/upkeep.rs"]
+tests = ["crates/trek-app/tests/bot_upkeep.rs", "crates/trek-core/src/bots/upkeep.rs"]
+
+[[feature.promise]]
+what = "An upkeep job isn't made without a project, runs nothing before its day, and never works in the owner's checkout"
+macos = "crates/trek-app/tests/bot_upkeep.rs::a_job_is_made_with_a_project_and_a_day_and_runs_in_its_own_worktree"
+windows = "crates/trek-app/tests/bot_upkeep.rs::a_job_is_made_with_a_project_and_a_day_and_runs_in_its_own_worktree"
+linux = "crates/trek-app/tests/bot_upkeep.rs::a_job_is_made_with_a_project_and_a_day_and_runs_in_its_own_worktree"
+
+[[feature.promise]]
+what = "The GitHub, GitLab and git commands that merge, release, tag, comment or push to the main branch are refused to an upkeep job"
+macos = "crates/trek-core/src/bots/upkeep.rs::a_job_cant_merge_release_or_comment"
+windows = "crates/trek-core/src/bots/upkeep.rs::a_job_cant_merge_release_or_comment"
+linux = "crates/trek-core/src/bots/upkeep.rs::a_job_cant_merge_release_or_comment"
+
+[[feature]]
 id = "bot-events"
 area = "Notes"
 what = "A Trek bot can start work by itself when something happens: an error in a Sentry project more often than the owner picked, an email in the inbox they named that's from someone or about something they said (or looks like a bill, an invitation or, for a Career bot, a recruiter's), something due within 48 hours, or two things at the same time. Each is a switch in its settings with the owner's sentence for what to do, off until it's turned on, and there only when the bot was given what it reads. Trek's own code looks every 15 minutes; what's found starts one thread, once ever and so many a day at most, with what others wrote quoted and every edit and command asked about"
