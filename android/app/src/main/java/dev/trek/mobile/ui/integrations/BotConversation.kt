@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -96,7 +97,7 @@ private fun BotHeader(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, only
             Column(Modifier.align(Alignment.TopCenter).padding(horizontal = if (only) 98.dp else 56.dp).clickable(onClick = show),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Character(model, host.hostId, bot, 52, true)
-                Row(Modifier.glass().padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.toolbarGlass().heightIn(min = 28.dp).padding(start = 12.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(bot.name, Modifier.weight(1f, fill = false), style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.padding(start = 4.dp).size(11.dp), tint = c.muted)
@@ -199,12 +200,13 @@ private fun BotTalk(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, mode: 
                 }
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 18.dp), state = list,
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), state = list,
             verticalArrangement = Arrangement.spacedBy(14.dp, if (messages.isEmpty()) Alignment.Top else Alignment.Bottom), contentPadding = PaddingValues(vertical = 14.dp)) {
             if ((own || chat != null) && messages.isEmpty() && draft.failed == null && draft.sending == null && chat?.unsent.isNullOrEmpty()) item {
-                Column(Modifier.fillMaxWidth().padding(top = 100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 76.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Nothing said yet", style = TrekType.headline, color = c.text)
-                    Text(listOfNotNull(bot.name, bot.detail).joinToString(": "), style = TrekType.body, color = c.muted)
+                    Text(listOfNotNull(bot.name, bot.detail).joinToString(": "), style = TrekType.subheadline, color = c.muted, textAlign = TextAlign.Center)
                 }
             }
             if (chat?.more == true) item {
@@ -225,21 +227,35 @@ private fun BotTalk(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, mode: 
                 Column(Modifier.fillMaxWidth()) {
                     val date = botTime(m.at, now, true)
                     if (i == 0 || date != botTime(messages[i - 1].at, now, true))
-                        Text(date, Modifier.align(Alignment.CenterHorizontally).padding(6.dp), color = c.muted, style = TrekType.footnote)
+                        Text(date, Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 16.dp), color = c.muted, style = TrekType.caption)
                     val mine = m.from == "you"
                     val who = if (mine) Alignment.End else Alignment.Start
-                    if (m.from == "person") Text(m.name.orEmpty(), color = c.muted, style = TrekType.footnote)
-                    val bubble = if (mine || m.from == "person") Modifier.background(c.surface, RoundedCornerShape(20.dp)).padding(14.dp) else Modifier
-                    Text(m.text + if (m.cut) "…" else "", Modifier.align(who).widthIn(max = 308.dp).then(bubble), style = TrekType.body, color = c.text)
-                    for (file in m.files) Row(Modifier.align(who), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(painterResource(R.drawable.ic_paperclip), null, Modifier.size(14.dp), tint = c.muted)
-                        Text(" $file", style = TrekType.footnote, color = c.muted)
+                    val person = m.from == "person"
+                    if (person && !m.name.isNullOrEmpty()) Text(m.name, Modifier.padding(start = 15.dp, bottom = 4.dp),
+                        color = c.muted, style = TrekType.inter(12f, FontWeight.Medium))
+                    val bubble = RoundedCornerShape(18.dp)
+                    val frame = if (mine || person) Modifier.padding(start = if (mine) 48.dp else 0.dp, end = if (person) 48.dp else 0.dp)
+                        .background(c.surface, bubble).border(.5.dp, c.border, bubble).padding(horizontal = 15.dp, vertical = 11.dp)
+                    else Modifier.padding(horizontal = 4.dp)
+                    Column(Modifier.align(who).then(frame), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (m.text.isNotEmpty() || m.cut) Text(m.text + if (m.cut) "…" else "", style = TrekType.message, color = c.text)
+                        for (file in m.files) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(R.drawable.ic_paperclip), null, Modifier.size(14.dp), tint = c.muted)
+                            Text(" $file", style = TrekType.footnote, color = c.muted)
+                        }
                     }
-                    if (mine || i == messages.lastIndex) Text((if (mine) "You, as ${bot.name} · " else "") + botClock(m.at), Modifier.align(who).padding(top = 3.dp),
+                    if (mine || i == messages.lastIndex) Text((if (mine) "You, as ${bot.name} · " else "") + botClock(m.at),
+                        Modifier.align(who).padding(top = if (person) 4.dp else 6.dp, start = if (person) 15.dp else 0.dp, end = 6.dp),
                         color = c.muted, style = TrekType.caption)
                 }
             }
-            if (chat?.working == true) item { Text("●  Answering on $platform", style = TrekType.headline, color = c.working) }
+            if (chat?.working == true) item {
+                Row(Modifier.padding(start = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Breathing(c.working, Modifier.size(8.dp))
+                    Text("Answering on $platform", style = TrekType.inter(15f, FontWeight.SemiBold), color = c.working)
+                }
+            }
             draft.sending?.let { item { Text("$it\nSending…", color = c.muted, style = TrekType.body) } }
             items(chat?.unsent.orEmpty() + listOfNotNull(draft.failed)) { failed ->
                 val local = failed === draft.failed

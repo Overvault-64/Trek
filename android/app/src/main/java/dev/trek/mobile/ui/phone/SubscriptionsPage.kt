@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
@@ -108,7 +109,8 @@ fun SubscriptionsPage(model: AppModel, nav: Nav) {
             }) {
                 val c = Trek.colors
                 val waits = ready == null && there != null && opened[plan.id] == there.hostId
-                Row(Modifier.weight(1f).alpha(if (enabled || asking != null) 1f else 0.5f)) {
+                Row(Modifier.weight(1f).padding(vertical = 2.dp).alpha(if (enabled || asking != null) 1f else 0.5f),
+                    verticalAlignment = Alignment.CenterVertically) {
                     AgentLogo(plan.id, 30.dp)
                     Spacer(Modifier.width(14.dp))
                     BesideOrOver(8.dp, fills = true, { m ->

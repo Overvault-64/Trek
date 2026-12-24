@@ -178,7 +178,7 @@ class ScreenShots(private val name: String, private val mode: String) {
             Triple("card-run-failed", Tab.Threads, thread(DemoCards.THREAD)),
             Triple("card-release-building", Tab.Threads, thread(DemoCards.THREAD)),
             Triple("card-release-published", Tab.Threads, thread(DemoCards.THREAD)),
-            bots("bots-list"),
+            bots("bots-list"), bots("bots-larger"),
             bots("bots-only"), bots("bots-empty"), bots("bots-many"), bots("bots-old"), bots("bots-large"), bots("bots-key-page", place(Places.BOT_CHAT, DemoHost.ID, "bot-manus", "page")),
             bots("bots-long-page", place(Places.BOT_CHAT, DemoHost.ID, "bot-numbers", "page")),
             bots("bots-chat", place(Places.BOT_CHAT, DemoHost.ID, "bot-fern")),
@@ -338,6 +338,7 @@ class ScreenShots(private val name: String, private val mode: String) {
 
         /** What Settings › Appearance has, for the screens that show it. */
         private val settings: Map<String, Map<String, String>> = mapOf(
+            "bots-larger" to mapOf(AppearanceKey.TEXT_SIZE to "xxLarge"),
             "appearance-own" to mapOf(AppearanceKey.BACKGROUND to "builtin:dawn", AppearanceKey.TEXT_SIZE to "xLarge"),
         ) + drawn
 

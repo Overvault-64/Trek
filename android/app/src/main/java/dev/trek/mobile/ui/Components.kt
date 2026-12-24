@@ -19,6 +19,8 @@ import dev.trek.mobile.proto.IntegrationIcon
 import dev.trek.mobile.proto.ProjectRef
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -137,6 +139,30 @@ fun Modifier.glass(shape: Shape = CircleShape, onCard: Boolean = false, solid: B
     }
 }
 
+/** Soft contact shadow for floating controls. Keep the centre clear for translucent fills. */
+internal fun Modifier.controlShadow(corner: Dp? = null): Modifier = drawWithCache {
+    val radius = corner?.toPx() ?: size.minDimension / 2
+    val bounds = android.graphics.RectF(0f, 0f, size.width, size.height)
+    val outline = android.graphics.Path().apply { addRoundRect(bounds, radius, radius, android.graphics.Path.Direction.CW) }
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        setShadowLayer(12.dp.toPx(), 0f, 3.dp.toPx(), if (corner == null) 0x10000000 else 0x20000000)
+    }
+    onDrawBehind {
+        val canvas = drawContext.canvas.nativeCanvas
+        val save = canvas.save()
+        canvas.clipOutPath(outline)
+        canvas.drawRoundRect(bounds, radius, radius, paint)
+        canvas.restoreToCount(save)
+    }
+}
+
+/** Floating navigation controls sit above the page even when the platform omits elevation shadows. */
+internal fun Modifier.toolbarGlass(): Modifier = composed {
+    val c = Trek.colors
+    controlShadow().clip(CircleShape).background(c.glass(LocalGlassGround.current ?: c.window))
+        .border(.5.dp, c.glassRim, CircleShape)
+}
+
 /** This colour with some white in it: glass's light from above. */
 internal fun Color.lit(amount: Float): Color = Color(
     red + (1f - red) * amount, green + (1f - green) * amount, blue + (1f - blue) * amount, alpha + (1f - alpha) * amount,
@@ -230,7 +256,7 @@ fun GlassCircle(
 fun GlassCircle(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, onGlass: Boolean = false, mark: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(44.dp).pressable(source, small = true).then(if (onGlass) Modifier else Modifier.glass()).alpha(if (enabled) 1f else 0.45f)
+        modifier.size(44.dp).pressable(source, small = true).then(if (onGlass) Modifier else Modifier.toolbarGlass()).alpha(if (enabled) 1f else 0.45f)
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

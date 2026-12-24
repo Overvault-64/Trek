@@ -13,7 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.*
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,7 +42,7 @@ internal fun NewBot(model: AppModel, nav: Nav, id: String) {
     val c = Trek.colors
     val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().background(c.window).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Box(Modifier.fillMaxWidth().padding(14.dp)) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
             GlassCircle(R.drawable.ic_chevron_left, "Back", nav::pop)
             Text("New bot", Modifier.align(Alignment.Center), style = TrekType.headline, color = c.text)
         }
@@ -64,47 +65,64 @@ internal fun NewBot(model: AppModel, nav: Nav, id: String) {
         val schedule = botSchedule(kind, day, time, hours)
         val doing by state.doing.collectAsStateWithLifecycle()
         val task = "make-bot-$id"
-        val shape = RoundedCornerShape(16.dp)
+        val shape = RoundedCornerShape(14.dp)
+        val heading = TrekType.inter(13f, FontWeight.SemiBold)
         @Composable fun field(value: String, label: String, big: Boolean = false, subtitle: Boolean = false, set: (String) -> Unit) {
-            val style = if (big) TrekType.title3 else TrekType.body
-            BasicTextField(value, set, Modifier.fillMaxWidth().then(if (big || subtitle) Modifier else Modifier.background(c.surface, shape)).padding(12.dp),
+            val style = if (big) TrekType.inter(22f, FontWeight.Bold) else TrekType.subheadline
+            val frame = if (big || subtitle) Modifier.padding(horizontal = 24.dp)
+                else Modifier.background(c.surface, shape).border(.5.dp, c.border, shape).padding(14.dp)
+            BasicTextField(value, set, Modifier.fillMaxWidth().then(frame), minLines = if (big || subtitle) 1 else 3,
                 textStyle = style.copy(color = if (subtitle) c.muted else c.text, textAlign = if (big || subtitle) TextAlign.Center else TextAlign.Start),
                 cursorBrush = SolidColor(c.text), singleLine = big, decorationBox = { field ->
                     if (value.isEmpty()) Text(label, color = c.muted, style = style)
                     field()
                 })
         }
-        @Composable fun choose(title: String, options: List<String>, pick: (Int) -> Unit) {
+        @Composable fun choose(title: String, options: List<String>, label: String? = null, pick: (Int) -> Unit) {
             var open by remember { mutableStateOf(false) }
             Box {
-                Text(title + "  ⌄", Modifier.fillMaxWidth().background(c.surface, shape).clickable { open = true }.padding(16.dp),
-                    style = TrekType.body, color = c.text)
+                Row(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(.5.dp, c.border, shape)
+                    .clickable { open = true }.heightIn(min = if (label == null) 44.dp else 48.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (label != null) Text(label, Modifier.weight(1f), style = TrekType.subheadline, color = c.text)
+                    Text(title, Modifier.weight(2f, fill = label != null), style = TrekType.subheadline, color = c.text,
+                        textAlign = if (label != null) TextAlign.End else TextAlign.Start)
+                    Icon(painterResource(R.drawable.ic_chevron_up_chevron_down), null, Modifier.size(14.dp), tint = c.text)
+                }
                 DropdownMenu(open, { open = false }) {
                     options.forEachIndexed { i, option -> DropdownMenuItem({ Text(option) }, { open = false; pick(i) }) }
                 }
             }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.align(Alignment.CenterHorizontally)) { Character(model, id, BotRow(role.key, role.title, "trek", on = true, look = BotLook.forRole(role.pal)), 102, true) }
-            field(name, "Name", true) { name = it }
-            field(about, "What it’s for", subtitle = true) { about = it }
-            Text("Start from", color = c.muted, style = TrekType.footnote)
-            list.roles.chunked(if (TrekType.scale > 1.3f) 1 else 2).forEach { pair ->
-                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (r in pair) Column(Modifier.weight(1f).fillMaxHeight().background(c.surface, shape)
-                        .then(if (r == role) Modifier.border(1.5.dp, c.text, shape) else Modifier)
-                        .clip(shape).clickable { roleKey = r.key }.padding(13.dp)) {
-                        Text(r.title, style = TrekType.headline, color = c.text)
-                        Text(r.blurb, style = TrekType.footnote, color = c.muted)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.padding(bottom = 6.dp).botGround(114f)) {
+                    Character(model, id, BotRow(role.key, role.title, "trek", on = true, look = BotLook.forRole(role.pal)), 104, true)
+                }
+                field(name, "Name", true) { name = it }
+                field(about, "What it’s for", subtitle = true) { about = it }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Start from", color = c.muted, style = heading)
+                list.roles.chunked(if (TrekType.scale > 1.3f) 1 else 2).forEach { pair ->
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (r in pair) Column(Modifier.weight(1f).fillMaxHeight().background(c.surface, shape)
+                            .border(if (r == role) 1.5.dp else .5.dp, if (r == role) c.text else c.border, shape)
+                            .clip(shape).clickable { roleKey = r.key }.heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(r.title, style = TrekType.inter(15f, FontWeight.SemiBold), color = c.text)
+                            Text(r.blurb, style = TrekType.footnote, color = c.muted)
+                        }
                     }
                 }
             }
-            if (!role.isStudyPartner) {
-                Text("What it should do", color = c.muted, style = TrekType.footnote)
+            if (!role.isStudyPartner) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("What it should do", color = c.muted, style = heading)
                 field(instructions, "Instructions") { instructions = it }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Runs", color = c.muted, style = TrekType.footnote)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Runs", color = c.muted, style = heading)
                 val kinds = listOf("When I ask", "Every day", "On weekdays", "Once a week", "Every few hours")
                 choose(kinds[kind], kinds) { kind = it }
                 if (kind == 3) {
@@ -119,10 +137,10 @@ internal fun NewBot(model: AppModel, nav: Nav, id: String) {
                 if (kind == 4) choose("Every ${hours}h", (1..24).map { "Every ${it}h" }) { hours = it + 1 }
                 Text(if (kind == 0 && role.isStudyPartner) "Its guide and the study folder are set up on ${host.name}, with its daily review on a schedule unless you pick one."
                     else if (kind == 0) "It works when you message it. A schedule can be added on ${host.name} later."
-                    else "${schedule.replaceFirstChar { it.uppercase() }}, by ${host.name}’s clock.", color = c.muted, style = TrekType.footnote)
+                    else "${schedule.replaceFirstChar { it.uppercase() }}, by ${host.name}’s clock.", Modifier.padding(horizontal = 16.dp), color = c.muted, style = TrekType.footnote)
             }
-            if (list.agents.isNotEmpty()) choose("Runs on     " + list.agents.firstOrNull { it.key == agent }?.name.orEmpty(),
-                list.agents.map { it.name }) { agent = list.agents[it].key }
+            if (list.agents.isNotEmpty()) choose(list.agents.firstOrNull { it.key == agent }?.name.orEmpty(),
+                list.agents.map { it.name }, label = "Runs on") { agent = list.agents[it].key }
             InkButton("Make ${name.ifBlank { "bot" }}", {
                 val hire = BotHire(role.key, name.trim(), if (about == role.blurb && role.key != "own") role.title else about.trim(), instructions, agent, schedule,
                     if (schedule.isEmpty()) "" else routine, role.pal)

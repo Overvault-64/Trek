@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.testTag
@@ -52,20 +53,33 @@ internal fun BotSheet(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, clos
             details = reply
         } catch (e: RequestFailed) { failure = e.message }
     }
+    val large = TrekType.scale >= 1.35f
+    val portrait = when {
+        large -> 84
+        bot.platform == "trek" -> 100
+        else -> 116
+    }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = c.window, contentColor = c.text, dragHandle = null) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).verticalScroll(rememberScrollState()).padding(16.dp),
+        containerColor = c.window, contentColor = c.text, dragHandle = null,
+        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.93f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.fillMaxWidth()) {
-                GlassCircle(R.drawable.ic_xmark, "Close", close)
-                Box(Modifier.align(Alignment.TopCenter)) { Character(model, id, bot, 116, true) }
+                Box(Modifier.align(Alignment.TopCenter).padding(top = 6.dp).size(36.dp, 4.dp)
+                    .background(c.text.copy(alpha = .26f), CircleShape))
+                GlassCircle(R.drawable.ic_xmark, "Close", close, Modifier.padding(top = 15.dp))
+                Box(Modifier.align(Alignment.TopCenter).padding(top = if (large || bot.platform != "trek") 64.dp else 26.dp)
+                    .botGround(portrait * 1.1f).alpha(if (bot.on) 1f else .5f)) {
+                    Character(model, id, bot, portrait, true)
+                }
             }
-            Text(bot.name, style = TrekType.title, textAlign = TextAlign.Center)
+            Text(bot.name, Modifier.padding(horizontal = 12.dp).padding(top = 7.dp, bottom = 3.dp),
+                style = TrekType.inter(28f, FontWeight.Bold), textAlign = TextAlign.Center)
             BotLine(bot, now, center = true, standing = true)
             Text(listOfNotNull(if (bot.platform == "trek") bot.detail else "On ${platform?.name ?: bot.platform}",
                 if (bot.platform == "trek") "one of Trek’s own" else bot.detail).joinToString(" · "),
-                style = TrekType.footnote, color = c.muted, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(22.dp))
+                modifier = Modifier.padding(top = 3.dp), style = TrekType.footnote, color = c.muted, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(26.dp))
             failure?.let {
                 Text(it, color = c.danger)
                 GlassWord("Try again", { retry++ })
@@ -77,25 +91,29 @@ internal fun BotSheet(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, clos
                 val takes = model.takesSecrets(id)
                 val doing by state.doing.collectAsStateWithLifecycle()
                 val context = androidx.compose.ui.platform.LocalContext.current
-                Column(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(14.dp)) {
+                Column(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val label = platform.credential ?: "Key"
-                    Text(label, style = TrekType.headline)
+                    Text(label, style = TrekType.inter(15f, FontWeight.SemiBold))
                     dev.trek.mobile.ui.form.FormField(label, secret, { secret = it },
-                        Modifier.padding(top = 8.dp).background(c.border, RoundedCornerShape(12.dp)).padding(12.dp),
+                        Modifier.background(c.border, RoundedCornerShape(12.dp)).heightIn(min = 44.dp).padding(12.dp),
                         secret = true, tag = "bot-key")
-                    Row {
-                        TextButton({
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button({
                             val value = secret.trim()
                             secret = ""
                             state.startOrSay(model, "bot-${bot.id}") {
                                 state.act(BotAction.SetKey(bot.id, value))
                                 model.show("Saved on ${host.name}")
                             }
-                        }, enabled = takes && secret.isNotBlank() && doing["bot-${bot.id}"]?.busy != true) {
-                            Text("Save to ${host.name}")
+                        }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = c.text, contentColor = c.window),
+                            enabled = takes && secret.isNotBlank() && doing["bot-${bot.id}"]?.busy != true) {
+                            Text("Save to ${host.name}", style = TrekType.subheadline)
                         }
                         platform.credential_page?.let { url ->
-                            TextButton({ dev.trek.mobile.ui.form.openUrl(context, url) }) { Text("Get one", color = c.text) }
+                            TextButton({ dev.trek.mobile.ui.form.openUrl(context, url) }, contentPadding = PaddingValues(0.dp)) {
+                                Text("Get one", style = TrekType.inter(15f, FontWeight.Medium), color = c.text)
+                            }
                         }
                     }
                     Text(secretsLine(host, takes), color = c.muted, style = TrekType.footnote)
@@ -105,41 +123,50 @@ internal fun BotSheet(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, clos
             }
             if (page != null) {
                 if (page.threads.isNotEmpty() || page.did.isNotEmpty()) {
-                    Text("What it did", Modifier.fillMaxWidth(), style = TrekType.inter(14f, FontWeight.SemiBold), color = c.muted)
-                    for (t in page.threads.take(if (more) Int.MAX_VALUE else 3)) {
-                        val working = bot.state == BotState.working && t.thread_id == (bot.about_thread_id ?: bot.thread_id)
-                        Row(Modifier.fillMaxWidth().clickable {
-                            close()
-                            nav.push(Screen.Thread("$id:${t.thread_id}", plain = true))
-                        }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(t.title, style = TrekType.inter(16f, FontWeight.Medium))
-                                val word = if (working) "Working" else if (t.failed) "Stopped" else "Finished"
-                                Text(buildAnnotatedString {
-                                    withStyle(SpanStyle(color = if (working) c.working else if (t.failed) c.failed else c.muted)) { append(word) }
-                                    (if (working) bot.doing else t.words)?.let { append(" · $it") }
-                                }, style = TrekType.footnote, color = c.muted)
+                    Column(Modifier.padding(horizontal = 4.dp)) {
+                        Text("What it did", Modifier.fillMaxWidth().padding(bottom = 4.dp), style = TrekType.inter(13f, FontWeight.SemiBold), color = c.muted)
+                        for (t in page.threads.take(if (more) Int.MAX_VALUE else 3)) {
+                            val working = bot.state == BotState.working && t.thread_id == (bot.about_thread_id ?: bot.thread_id)
+                            Row(Modifier.fillMaxWidth().clickable {
+                                close()
+                                nav.push(Screen.Thread("$id:${t.thread_id}", plain = true))
+                            }.padding(vertical = 7.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(t.title, style = TrekType.inter(15f, FontWeight.Medium))
+                                    val word = if (working) "Working" else if (t.failed) "Stopped" else "Finished"
+                                    Text(buildAnnotatedString {
+                                        withStyle(SpanStyle(color = if (working) c.working else if (t.failed) c.failed else c.muted)) { append(word) }
+                                        (if (working) bot.doing else t.words)?.let { append(" · $it") }
+                                    }, style = TrekType.footnote, color = c.muted)
+                                }
+                                Text(botTime(t.at, now), style = TrekType.footnote, color = c.muted)
+                                Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.padding(start = 8.dp).size(14.dp), tint = c.muted)
                             }
-                            Text(botTime(t.at, now), style = TrekType.footnote, color = c.muted)
-                            Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.padding(start = 8.dp).size(14.dp), tint = c.muted)
+                            HorizontalDivider(thickness = .5.dp, color = c.border.copy(alpha = .6f))
                         }
-                        HorizontalDivider(color = c.border)
-                    }
-                    if (page.threads.isEmpty()) for (did in page.did.take(if (more) Int.MAX_VALUE else 3)) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
-                            Text(did.text, Modifier.weight(1f), style = TrekType.body, color = if (did.failed) c.failed else c.text)
-                            Text(botTime(did.at, now), style = TrekType.footnote, color = c.muted)
+                        if (page.threads.isEmpty()) for (did in page.did.take(if (more) Int.MAX_VALUE else 3)) {
+                            Row(Modifier.fillMaxWidth().padding(vertical = 11.dp)) {
+                                Text(did.text, Modifier.weight(1f), style = TrekType.subheadline, color = if (did.failed) c.failed else c.text)
+                                Text(botTime(did.at, now), style = TrekType.footnote, color = c.muted)
+                            }
+                            HorizontalDivider(thickness = .5.dp, color = c.border.copy(alpha = .6f))
                         }
-                        HorizontalDivider(color = c.border)
+                        val count = maxOf(page.threads.size, page.did.size)
+                        if (!more && count > 3) Text("See all $count", Modifier.fillMaxWidth().clickable { more = true }.padding(vertical = 13.dp), style = TrekType.inter(15f, FontWeight.Medium))
                     }
-                    val count = maxOf(page.threads.size, page.did.size)
-                    if (!more && count > 3) Text("See all $count", Modifier.align(Alignment.Start).clickable { more = true }.padding(vertical = 14.dp), style = TrekType.headline)
                 }
-                if (bot.platform == "trek") Column(Modifier.fillMaxWidth().padding(top = 14.dp).background(c.surface, RoundedCornerShape(16.dp)).padding(14.dp)) {
-                    @Composable fun info(label: String, value: String) {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                            Text(label, Modifier.weight(.32f), style = TrekType.inter(15f), color = c.muted)
-                            Text(value, Modifier.weight(.68f), style = TrekType.inter(15f))
+                if (bot.platform == "trek") Column(Modifier.fillMaxWidth().padding(top = 22.dp).background(c.surface, RoundedCornerShape(16.dp)).border(.5.dp, c.border, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    @Composable fun info(label: String, value: String, expands: Boolean = false) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (large) Column(Modifier.weight(1f)) {
+                                Text(label, style = TrekType.subheadline, color = c.muted)
+                                Text(value, style = TrekType.subheadline)
+                            } else {
+                                Text(label, Modifier.width(104.dp), style = TrekType.subheadline, color = c.muted)
+                                Text(value, Modifier.weight(1f), style = TrekType.subheadline)
+                            }
+                            if (expands) Icon(painterResource(if (memory) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right),
+                                null, Modifier.size(14.dp), tint = c.muted.copy(alpha = .7f))
                         }
                     }
                     val schedule = page.schedule?.ifBlank { null } ?: bot.schedule
@@ -155,17 +182,23 @@ internal fun BotSheet(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, clos
                         info("Uses", may.uses.joinToString(" and ").ifBlank { "Nothing but the computer" })
                     }
                     if (page.memory.isNotEmpty()) Column(Modifier.clickable { memory = !memory }) {
-                        info("Remembers", "${page.memory.size} ${if (page.memory.size == 1) "thing" else "things"}  ›")
+                        info("Remembers", "${page.memory.size} ${if (page.memory.size == 1) "thing" else "things"}", expands = true)
                         if (memory) for (note in page.memory.sortedByDescending { it.pinned })
                             Text(note.text, Modifier.padding(vertical = 6.dp), style = TrekType.body)
                     }
                 }
-                if (bot.platform == "trek") Text("Changed on ${host.name}.", Modifier.fillMaxWidth().padding(top = 10.dp), style = TrekType.footnote, color = c.muted)
+                if (bot.platform == "trek") Text("Changed on ${host.name}.", Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp), style = TrekType.footnote, color = c.muted)
                 if (page.routine.isNotBlank() || page.instructions.isNotBlank()) {
-                    Text("What it was told  ›", Modifier.fillMaxWidth().clickable { told = !told }.padding(vertical = 8.dp), style = TrekType.inter(14f, FontWeight.SemiBold))
+                    Row(Modifier.fillMaxWidth().clickable { told = !told }.padding(horizontal = 16.dp).padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("What it was told", style = TrekType.inter(13f, FontWeight.Medium))
+                        Icon(painterResource(if (told) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right),
+                            null, Modifier.padding(start = 3.dp).size(11.dp), tint = c.muted)
+                    }
                     if (told) Text(listOf(page.routine, page.instructions).filter(String::isNotBlank).joinToString("\n\n"), style = TrekType.body)
                 }
             }
+            Spacer(Modifier.height(18.dp))
             if (bot.state == BotState.signed_out || bot.can_take_over == true) {
                 QuietButton(when (bot.state) {
                     BotState.signed_out -> "Sign in"
@@ -176,16 +209,16 @@ internal fun BotSheet(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, clos
                     else state.startOrSay(model, "bot-${bot.id}") { state.act(BotAction.TakeOver(bot.id)) }
                 })
             }
-            if (bot.can_pause == true) Row(Modifier.fillMaxWidth().clip(CircleShape).background(c.surface).clickable {
+            if (bot.can_pause == true) Row(Modifier.fillMaxWidth().clip(CircleShape).background(if (c.dark) c.glassTint else c.text.copy(alpha = .06f)).border(.5.dp, c.glassRim, CircleShape).clickable {
                 state.startOrSay(model, "bot-${bot.id}") { state.act(if (bot.on) BotAction.Pause(bot.id) else BotAction.Resume(bot.id)) }
             }.padding(14.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 if (bot.on) Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     repeat(2) { Box(Modifier.size(5.dp, 15.dp).background(c.text, RoundedCornerShape(1.dp))) }
                 } else Icon(painterResource(R.drawable.ic_play_fill), null, Modifier.size(15.dp), tint = c.text)
-                Text(if (bot.on) "  Pause" else "  Resume", style = TrekType.headline, color = c.text)
+                Text(if (bot.on) "  Pause" else "  Resume", style = TrekType.body, color = c.text)
             }
             TextButton({ removing = true }, Modifier.testTag("remove-bot")) {
-                Text("Remove bot", style = TrekType.body, color = c.danger)
+                Text("Remove bot", style = TrekType.inter(15f, FontWeight.Medium), color = c.failed)
             }
             if (list.value?.bots?.size == 1 && list.value?.muse == null) TextButton({ close(); nav.push(place(Places.BOT_NEW, id)) }) {
                 Text("+ New bot", color = c.text)

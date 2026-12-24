@@ -9,6 +9,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -91,6 +94,19 @@ internal fun Character(model: AppModel, host: String, bot: BotRow, size: Int, la
     })
 }
 
+/** A radial shadow, flattened about its centre just above the character’s feet. */
+@Composable
+internal fun Modifier.botGround(width: Float): Modifier {
+    val ink = Trek.colors.text
+    return drawBehind {
+        val radius = width.dp.toPx() / 2
+        val feet = Offset(size.width / 2, size.height - radius * .06f)
+        scale(1f, .16f, feet) {
+            drawCircle(Brush.radialGradient(listOf(ink.copy(alpha = .14f), ink.copy(alpha = 0f)), feet, radius), radius, feet)
+        }
+    }
+}
+
 @Composable
 internal fun BotLine(bot: BotRow, now: Long, center: Boolean = false, standing: Boolean = false) {
     val c = Trek.colors
@@ -103,16 +119,16 @@ internal fun BotLine(bot: BotRow, now: Long, center: Boolean = false, standing: 
             append(detail)
         }
     }, color = if (bot.unread > 0) c.text else c.muted, style = TrekType.inter(15f),
-        maxLines = if (standing) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+        maxLines = if (standing) Int.MAX_VALUE else if (center || TrekType.scale >= 1.35f) 3 else 2, overflow = TextOverflow.Ellipsis,
         textAlign = if (center) TextAlign.Center else TextAlign.Start)
 }
 
 @Composable
 internal fun NewBotButton(nav: Nav, host: String) {
-    Row(Modifier.glass().clickable { nav.push(place(Places.BOT_NEW, host)) }.padding(horizontal = 13.dp, vertical = 12.dp),
+    Row(Modifier.toolbarGlass().clickable { nav.push(place(Places.BOT_NEW, host)) }.padding(horizontal = 15.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_plus), null, tint = Trek.colors.text, modifier = Modifier.size(16.dp))
-        Text(" New bot", style = TrekType.inter(15f, FontWeight.SemiBold), color = Trek.colors.text)
+        Text("New bot", Modifier.padding(start = 5.dp), style = TrekType.inter(15f, FontWeight.Medium), color = Trek.colors.text)
     }
 }
 
@@ -154,37 +170,50 @@ fun BotHome(model: AppModel, nav: Nav, host: HostUi, list: BotsList) {
         return
     }
     Column(Modifier.fillMaxSize().background(c.window).statusBarsPadding()) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            GlassCircle(R.drawable.ic_chevron_left, "Back", nav::pop, Modifier.align(Alignment.CenterStart))
-            Column(Modifier.align(Alignment.Center).fillMaxWidth(.39f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Bots", style = TrekType.headline, color = c.text)
-                Text(host.name, style = TrekType.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            val add = bots.isNotEmpty() && !big
+            val besideBack = add && (TrekType.scale >= 1.2f || maxWidth < 340.dp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                GlassCircle(R.drawable.ic_chevron_left, "Back", nav::pop)
+                // At larger sizes the subtitle can use the space right up to the back button.
+                val inset = if (add && !besideBack) 64.dp else 0.dp
+                Column(Modifier.weight(1f).padding(start = inset).padding(horizontal = 8.dp),
+                    horizontalAlignment = if (besideBack) Alignment.Start else Alignment.CenterHorizontally) {
+                    Text("Bots", style = TrekType.headline, color = c.text)
+                    Text(host.name, style = TrekType.caption, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (add) NewBotButton(nav, id) else Spacer(Modifier.width(44.dp))
             }
-            if (bots.isNotEmpty() && !big) Box(Modifier.align(Alignment.CenterEnd)) { NewBotButton(nav, id) }
         }
         BotOffline(model, host)
         LazyColumn(Modifier.fillMaxSize().testTag("bot-list"), contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp, bottom = LocalBottomBars.current.openRoom + 48.dp)) {
+            start = 16.dp, end = 18.dp, bottom = LocalBottomBars.current.openRoom + 48.dp)) {
             if (big && bots.isNotEmpty()) item { NewBotButton(nav, id) }
             if (bots.isEmpty()) item {
-                Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Column(verticalArrangement = Arrangement.spacedBy((-52).dp)) {
-                        listOf("yeti", "kitten", "dragon", "bunny", "frog", "bear", "fox", "axolotl").chunked(4).forEach { group ->
-                            Row(horizontalArrangement = Arrangement.spacedBy((-17).dp)) {
-                                for (animal in group) Character(model, id, BotRow(animal, "", "trek", on = true, look = BotLook(animal, true)), 86)
+                Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.botGround(320f), contentAlignment = Alignment.BottomCenter) {
+                        @Composable fun line(animals: List<Pair<String, Int>>, overlap: Int, bottom: Int) {
+                            Row(Modifier.padding(bottom = bottom.dp), horizontalArrangement = Arrangement.spacedBy((-overlap).dp),
+                                verticalAlignment = Alignment.Bottom) {
+                                for ((animal, size) in animals) Character(model, id,
+                                    BotRow(animal, "", "trek", on = true, look = BotLook(animal, true)), size)
                             }
                         }
+                        line(listOf("yeti" to 66, "kitten" to 70, "dragon" to 70, "bunny" to 66), 2, 52)
+                        line(listOf("frog" to 84, "bear" to 96, "fox" to 92, "axolotl" to 82), 16, 0)
                     }
-                    Text("No bots yet", Modifier.padding(top = 26.dp), style = TrekType.title, color = c.text)
+                    Text("No bots yet", Modifier.padding(top = 30.dp), style = TrekType.inter(28f, FontWeight.Bold), color = c.text)
                     Text("Give one a job. It works on ${host.name}, on a schedule or when you ask, and comes here when it needs you.",
-                        Modifier.padding(16.dp), textAlign = TextAlign.Center, style = TrekType.body, color = c.muted)
+                        Modifier.padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 28.dp), textAlign = TextAlign.Center, style = TrekType.body, color = c.muted)
                     EmberButton("New bot", { nav.push(place(Places.BOT_NEW, id)) }, Modifier.width(210.dp), icon = R.drawable.ic_plus)
-                    TextButton({ nav.push(place(Places.ADD_BOT, id)) }) { Text("Add one you already have", color = c.text) }
+                    TextButton({ nav.push(place(Places.ADD_BOT, id)) }, Modifier.padding(top = 10.dp)) {
+                        Text("Add one you already have", style = TrekType.inter(15f, FontWeight.Medium), color = c.text)
+                    }
                 }
             }
             itemsIndexed(bots, key = { _, b -> "bot-" + b.id }) { index, b ->
                 var menu by remember { mutableStateOf(false) }
-                val lead = index == 0 && !big
+                val lead = index == 0
                 val time = b.last?.at?.let { botTime(it, now) }
                 val pause = if (b.on) "Pause" else "Resume"
                 val actions = buildList {
@@ -195,24 +224,38 @@ fun BotHome(model: AppModel, nav: Nav, host: HostUi, list: BotsList) {
                     Swipeable(actions, fullSwipe = false) {
                         val modifier = Modifier.fillMaxWidth().background(c.window).testTag("bot-${b.id}")
                             .combinedClickable(onClick = { open(b) }, onLongClick = { menu = true })
-                            .padding(vertical = 12.dp)
+                            .then(if (lead) Modifier.padding(top = 2.dp, bottom = 14.dp)
+                                else Modifier.padding(vertical = if (big) 10.dp else 8.dp))
                         val name = if (b.on) c.text else c.muted
-                        if (lead || big) Column(modifier, horizontalAlignment = if (lead) Alignment.CenterHorizontally else Alignment.Start) {
-                            Box(Modifier.alpha(if (b.on) 1f else .5f)) { Character(model, id, b, if (lead) 124 else 56, lead) }
-                            Box(Modifier.fillMaxWidth()) {
-                                Text(b.name, Modifier.align(if (lead) Alignment.Center else Alignment.CenterStart)
-                                    .padding(horizontal = if (lead) 76.dp else 0.dp), color = name, style = if (lead) TrekType.title3 else TrekType.headline,
-                                    textAlign = if (lead) TextAlign.Center else TextAlign.Start)
-                                if (time != null && lead) Text(time, Modifier.align(Alignment.CenterEnd), style = TrekType.footnote, color = c.muted)
+                        @Composable fun portrait(size: Int) {
+                            Box(if (lead) Modifier.botGround(size * 1.1f) else Modifier) {
+                                Box(Modifier.alpha(if (b.on) 1f else .5f)) { Character(model, id, b, size, lead) }
                             }
-                            if (big && time != null) Text(time, style = TrekType.footnote, color = c.muted)
-                            Box(Modifier.padding(horizontal = if (lead) 24.dp else 0.dp)) { BotLine(b, now, lead) }
-                        } else Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.alpha(if (b.on) 1f else .5f)) { Character(model, id, b, 56) }
-                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(b.name, Modifier.weight(1f), color = name, style = TrekType.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (time != null) Text(time, style = TrekType.footnote, color = c.muted)
+                        }
+                        val title = if (lead) TrekType.inter(22f, FontWeight.Bold) else TrekType.headline
+                        if (big) Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                portrait(if (lead) 96 else 72)
+                                Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+                                if (time != null) Text(time, style = TrekType.footnote, color = c.muted)
+                            }
+                            Text(b.name, color = name, style = title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            BotLine(b, now)
+                        } else if (lead) Column(modifier, horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            portrait(124)
+                            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                                Text(b.name, Modifier.align(Alignment.Center).padding(horizontal = 64.dp), color = name,
+                                    style = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (time != null) Text(time, Modifier.align(Alignment.CenterEnd), style = TrekType.footnote, color = c.muted)
+                            }
+                            Box(Modifier.padding(horizontal = 28.dp)) { BotLine(b, now, center = true) }
+                        } else Row(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            portrait(56)
+                            Column(Modifier.weight(1f).padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(b.name, Modifier.weight(1f).alignByBaseline(), color = name, style = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (time != null) Text(time, Modifier.alignByBaseline(), style = TrekType.footnote, color = c.muted)
                                 }
                                 BotLine(b, now)
                             }

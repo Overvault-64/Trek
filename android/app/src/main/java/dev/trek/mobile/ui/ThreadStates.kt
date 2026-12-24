@@ -72,7 +72,7 @@ internal fun LinkedRow(model: AppModel, key: String, link: Item, onOpen: (String
                         .padding(2.dp).size(9.dp).background(color, CircleShape))
                 }
             }
-            Column(Modifier.weight(1f, fill = out)) {
+            Column(Modifier.weight(1f, fill = out), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val type = if (out) TrekType.subheadline else TrekType.footnote
                     Text(label, style = type, color = c.muted)
@@ -80,7 +80,7 @@ internal fun LinkedRow(model: AppModel, key: String, link: Item, onOpen: (String
                 }
                 if (out && state != null) Text(state.label, style = TrekType.footnote, color = c.muted)
             }
-            if (opens) Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(12.dp), tint = c.muted)
+            if (opens) Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(14.dp), tint = c.muted)
         }
     }
 }
@@ -149,7 +149,8 @@ internal fun PauseNotice(model: AppModel, row: HostThread) {
     if (switch) ModelPickerSheet(model.ui.value.agents[row.hostId].orEmpty(), t.agent.key, t.model, t.effort,
         onModel = { a, m -> model.setPrefs(row.key, ClientMessage.SetPrefs("", agent = a.takeIf { it != t.agent.key }, model = m)) },
         onEffort = { model.setPrefs(row.key, ClientMessage.SetPrefs("", effort = it)) }, onDismiss = { switch = false }, phone = model.phone.takeIf { phone })
-    Column(Modifier.fillMaxWidth().background(c.raised, shape).border(.75.dp, if (cut == null) c.border else tint.copy(.6f), shape)
+    Column(Modifier.fillMaxWidth().controlShadow(21.dp).background(if (c.dark) c.glassTint else c.raised, shape)
+        .border(.75.dp, if (cut == null) c.glassRim else tint.copy(.6f), shape)
         .padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(painterResource(when {
@@ -164,7 +165,7 @@ internal fun PauseNotice(model: AppModel, row: HostThread) {
             }
         }
         @Composable fun action(label: String, strong: Boolean, act: ThreadAction?, open: (() -> Unit)? = null) {
-            Text(label, Modifier.clip(CircleShape).background(if (strong) c.accent else c.text.copy(alpha = .06f))
+            Text(label, Modifier.clip(CircleShape).background(if (strong) c.accent.copy(alpha = .92f) else c.text.copy(alpha = .06f))
                 .clickable { when (act) {
                     null -> if (open != null) open() else switch = true
                     ThreadAction.ResumeInterrupted, ThreadAction.DismissInterrupted -> model.actions.interrupted(row, act)

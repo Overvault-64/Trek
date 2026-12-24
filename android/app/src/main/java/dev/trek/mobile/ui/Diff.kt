@@ -60,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -132,6 +133,7 @@ fun DiffSheet(model: AppModel, key: String, files: List<ChangedFile>, opening: S
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Trek.colors.formGround, dragHandle = null,
+        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
     ) {
         Box(Modifier.fillMaxWidth().fillMaxHeight(0.93f).imePadding().testTag("diff-sheet")) {
             DiffCommenting(model, key, onSent = onDismiss) {
@@ -305,7 +307,7 @@ fun DiffScreen(
     val under by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
     val lines = remember(diff?.diff) { diff?.let { Diff.parse(it.diff) } }
     Box(Modifier.fillMaxSize().background(c.window).testTag("diff-page")) {
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = SheetBarRoom + 14.dp, bottom = 32.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = SheetBarRoom + 20.dp, bottom = 32.dp)) {
             item("file") { ChangedFileRow(file, Modifier.padding(horizontal = 16.dp).padding(bottom = 14.dp)) }
             when {
                 file.binary -> item("note") { Note("A binary file: there are no lines to compare.", R.drawable.ic_doc_zipper) }
@@ -334,7 +336,7 @@ fun DiffScreen(
                 // Ticked viewed, as on the computer: it comes back unviewed if the file changes again.
                 val mark = marks && inStatus
                 val moves = files.size > 1 && at >= 0
-                if (mark || moves) Row(Modifier.height(44.dp).glass(CircleShape).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (mark || moves) Row(Modifier.height(44.dp).toolbarGlass().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (mark) {
                         val viewed = status?.isViewed(file.path) == true
                         BarIcon(
@@ -361,9 +363,11 @@ private fun BarIcon(icon: Int, label: String, enabled: Boolean, tint: Color? = n
             .semantics { contentDescription = label }.then(if (tag != null) Modifier.testTag(tag) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
+        val arrow = icon == R.drawable.ic_chevron_up || icon == R.drawable.ic_chevron_down
         Icon(
-            painterResource(icon), null, tint = tint ?: if (enabled) c.text else c.muted.copy(alpha = 0.5f),
-            modifier = Modifier.requiredSize(sym(BarSymbol)),
+            painterResource(if (arrow) R.drawable.ic_file_chevron else icon), null,
+            tint = tint ?: if (enabled) c.text else c.muted.copy(alpha = 0.5f),
+            modifier = Modifier.requiredSize(sym(BarSymbol)).rotate(if (icon == R.drawable.ic_chevron_down) 180f else 0f),
         )
     }
 }
@@ -433,7 +437,7 @@ private fun DiffRow(line: DiffLine, gutter: Dp, path: String) {
                                 if (comments != null) onClick("Write a comment on this line") { comments.compose(path, line); true }
                             }
                             .then(if (tint != null) Modifier.leadingBar(tint.copy(alpha = 0.7f)) else Modifier)
-                            .padding(end = 10.dp, top = 1.5.dp, bottom = 1.5.dp),
+                            .padding(end = 10.dp, top = 2.dp, bottom = 2.dp),
                     ) {
                         Text(
                             line.number?.toString().orEmpty(), style = face, color = c.muted.copy(alpha = 0.7f), textAlign = TextAlign.End,
