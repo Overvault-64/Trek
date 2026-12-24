@@ -70,7 +70,7 @@ internal fun BotConversationPage(model: AppModel, nav: Nav, id: String, botId: S
     LaunchedEffect(botId, bot.thread_id) { if (bot.thread_id != null) state.forgetThread(botId) }
     if (bot.platform == "trek" && tid != null) {
         BotThreadScreen(model, nav, host, bot, "$id:$tid", mode == "only", mode == "page")
-    } else BotTalk(model, nav, host, bot, mode)
+    } else key(id, bot.id) { BotTalk(model, nav, host, bot, mode) }
 }
 
 @Composable
@@ -131,51 +131,52 @@ private fun BotTalk(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, mode: 
     val draftKey = BotTarget(bot.id, conversation)
     val drafts by state.talk.collectAsStateWithLifecycle()
     val draft = drafts[draftKey] ?: TalkDraft()
-    fun change(value: TalkDraft) = state.keep(draftKey, value)
+    fun change(edit: (TalkDraft) -> TalkDraft) {
+        val current = state.talk.value[draftKey] ?: TalkDraft()
+        state.keep(draftKey, edit(current))
+    }
     suspend fun seen(taken: List<String> = emptyList()) {
         model.tell(id, BotSeen(bot.id, conversation, taken))
     }
     fun send(text: String, retry: String? = null) {
         if (state.talk.value[draftKey]?.busy == true || text.isBlank() || !host.connected || !bot.on ||
             (!own && chat == null) || chat?.cant_send != null || (bot.platform == "telegram" && conversation == null)) return
+        if (chat?.conversation != conversation) return
         val target = draftKey
-        val sending = draft.copy(text = if (retry == null && draft.failed == null) "" else draft.text, sending = text)
-        change(sending)
-        state.startOrSay(model, "send-${bot.id.length}:${bot.id}:${target.conversation?.let { "chat-$it" } ?: "default"}") {
-            try {
-                val thread = model.sendToBot(id, BotSend(bot.id, target.conversation, text))
-                state.keep(target, sending.copy(sending = null, failed = null))
-                if (retry != null) try { model.tell(id, BotSeen(bot.id, target.conversation, listOf(retry))) }
-                    catch (e: RequestFailed) { model.notice(e.message.orEmpty()) }
-                if (own && thread != null) {
-                    state.rememberThread(bot.id, thread)
-                    state.loadBots()
-                }
-                refresh++
-            } catch (e: RequestFailed) {
-                state.keep(target, sending.copy(sending = null,
-                    failed = if (retry == null) BotUnsent("local", text, e.message.orEmpty(), now) else draft.failed))
-                if (retry != null) model.notice(e.message.orEmpty())
+        state.sendReply(target, chat, text, retry, { model.sendToBot(id, it) }, { thread ->
+            if (retry != null) seen(listOf(retry))
+            if (own && thread != null) {
+                state.rememberThread(bot.id, thread)
+                state.loadBots()
             }
-        }
+            refresh++
+        }, { model.notice(it) })
     }
-    WhileShown(id, bot.id, chosen, host.connected, refresh) {
+    WhileShown(id, bot.id, host.connected, refresh) {
         if (!own && host.connected) while (true) {
+            val request = chat.poll(bot.id, chosen)
             try {
-                val fresh = model.ask(id, ReadBotChat(bot.id, chosen)).read<BotChat>()
-                if (fresh.bot_id != bot.id || (chosen != null && fresh.conversation != chosen))
-                    throw RequestFailed("That chat is no longer open.")
-                val previous = chat?.takeIf { it.conversation == fresh.conversation }
-                val before = previous?.messages.orEmpty().takeWhile { it.id != fresh.messages.firstOrNull()?.id }
-                chat = if (before.isNotEmpty() && fresh.more) fresh.copy(messages = (before + fresh.messages).distinctBy { it.id },
-                    more = previous?.more == true) else fresh
+                val fresh = model.ask(id, request).read<BotChat>()
+                if (request != chat.poll(bot.id, chosen)) return@WhileShown
+                chat = state.receiveChat(request, chat, fresh)
+                chosen = fresh.conversation
                 error = null
-                if (state.bots.value.value?.bots?.any { it.id == bot.id && it.unread > 0 } == true) {
-                    model.tell(id, BotSeen(bot.id, fresh.conversation))
-                    state.loadBots()
+                val taken = state.talk.value[BotTarget(bot.id, fresh.conversation)]?.taken.orEmpty()
+                val unread = state.bots.value.value?.bots?.any { it.id == bot.id && it.unread > 0 } == true
+                if (unread || taken.isNotEmpty()) try {
+                    model.tell(id, BotSeen(bot.id, fresh.conversation, taken.toList()))
+                    if (unread) state.loadBots()
+                } catch (e: RequestFailed) {
+                    // A failed read receipt says nothing about which chat is open.
+                    error = e.message
                 }
             } catch (e: RequestFailed) {
-                if (e.code == "not_found" && chosen != null) { chosen = null; chat = null }
+                if (request != chat.poll(bot.id, chosen)) return@WhileShown
+                if (request.gone(e)) {
+                    chosen = null
+                    chat = null
+                    continue
+                }
                 error = e.message
             }
             delay(3000)
@@ -183,7 +184,7 @@ private fun BotTalk(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, mode: 
     }
     val messages = chat?.messages.orEmpty()
     val bottom = messages.lastOrNull()?.id
-    LaunchedEffect(bottom, draft.sending, chat?.unsent) {
+    LaunchedEffect(draftKey, bottom, draft.pending, chat?.unsent) {
         if (list.layoutInfo.totalItemsCount > 0) list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
     }
     Column(Modifier.fillMaxSize().background(c.window).navigationBarsPadding().imePadding()) {
@@ -195,14 +196,14 @@ private fun BotTalk(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, mode: 
                 chat?.conversations?.forEach { conv ->
                     DropdownMenuItem({ Text(conv.title ?: "Conversation") }, {
                         menu = false
-                        if (chosen != conv.id) { chat = null; chosen = conv.id }
+                        if (conversation != conv.id) { chat = null; chosen = conv.id; refresh++ }
                     })
                 }
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), state = list,
             verticalArrangement = Arrangement.spacedBy(14.dp, if (messages.isEmpty()) Alignment.Top else Alignment.Bottom), contentPadding = PaddingValues(vertical = 14.dp)) {
-            if ((own || chat != null) && messages.isEmpty() && draft.failed == null && draft.sending == null && chat?.unsent.isNullOrEmpty()) item {
+            if ((own || chat != null) && messages.isEmpty() && draft.failed == null && draft.pending.isEmpty() && chat?.unsent.isNullOrEmpty()) item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 76.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Nothing said yet", style = TrekType.headline, color = c.text)
@@ -256,15 +257,28 @@ private fun BotTalk(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, mode: 
                     Text("Answering on $platform", style = TrekType.inter(15f, FontWeight.SemiBold), color = c.working)
                 }
             }
-            draft.sending?.let { item { Text("$it\nSending…", color = c.muted, style = TrekType.body) } }
-            items(chat?.unsent.orEmpty() + listOfNotNull(draft.failed)) { failed ->
+            items(draft.pending) { copy ->
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    Text(copy.text, style = TrekType.message, color = c.text)
+                    when (copy.delivery) {
+                        Delivery.Sending -> Text("Sending…", color = c.muted, style = TrekType.footnote)
+                        Delivery.Accepted -> Unit
+                        Delivery.Unconfirmed -> {
+                            Text("Delivery unconfirmed. It may have arrived. Check the chat before sending again.",
+                                color = c.muted, style = TrekType.footnote)
+                            TextButton(onClick = { change { it.dismiss(copy) } }) { Text("Dismiss") }
+                        }
+                    }
+                }
+            }
+            items(chat?.unsent.orEmpty().filter(draft::available) + listOfNotNull(draft.failed)) { failed ->
                 val local = failed === draft.failed
                 Column(Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(12.dp)) {
                     Text(failed.text, style = TrekType.body, color = c.text)
                     Text("Didn’t go · ${failed.why}", color = c.failed, style = TrekType.footnote)
                     Row {
                         TextButton(enabled = !draft.busy && draft.text.isEmpty(), onClick = {
-                            change(draft.copy(text = failed.text, failed = if (local) null else draft.failed))
+                            change { it.copy(text = failed.text, failed = if (local) null else it.failed) }
                             if (!local) scope.launch {
                                 try { seen(listOf(failed.id)); refresh++ } catch (e: RequestFailed) { error = e.message }
                             }
@@ -284,11 +298,14 @@ private fun BotTalk(model: AppModel, nav: Nav, host: HostUi, bot: BotRow, mode: 
         if (reason != null) Text(reason, Modifier.padding(16.dp), color = c.muted)
         else Row(Modifier.padding(14.dp).glass().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            BasicTextField(draft.text, { change(draft.copy(text = it)) }, Modifier.weight(1f), enabled = !draft.busy,
-                textStyle = TrekType.body.copy(color = c.text), cursorBrush = SolidColor(c.text), maxLines = 6, decorationBox = { field ->
-                    if (draft.text.isEmpty()) Text(if (own) "Ask ${bot.name}" else "Reply to ${person ?: bot.name}", color = c.muted, style = TrekType.body)
-                    field()
-                })
+            key(draftKey) {
+                BasicTextField(draft.text, { words -> change { if (it.busy) it else it.copy(text = words) } },
+                    Modifier.weight(1f), enabled = !draft.busy, textStyle = TrekType.body.copy(color = c.text),
+                    cursorBrush = SolidColor(c.text), maxLines = 6, decorationBox = { field ->
+                        if (draft.text.isEmpty()) Text(if (own) "Ask ${bot.name}" else "Reply to ${person ?: bot.name}", color = c.muted, style = TrekType.body)
+                        field()
+                    })
+            }
             val ready = draft.text.isNotBlank() && !draft.busy && host.connected && draft.failed == null
             IconButton(onClick = { send(draft.text) }, enabled = ready,
                 modifier = Modifier.size(36.dp).background(if (ready) c.ember else c.border, CircleShape)) {
