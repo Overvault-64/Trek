@@ -997,10 +997,19 @@ mod tests {
         };
         let wav =
             std::env::temp_dir().join(format!("trek-dictate-video-{}.wav", std::process::id()));
-        if !say_into(
-            "The meeting starts at nine. Bring the slides about the Windows build.",
-            &wav,
-        ) {
+        // espeak-ng's voice ends "build" as "built", so Linux says words it says clearly.
+        let (said, words) = if cfg!(target_os = "linux") {
+            (
+                "The meeting starts at nine. Please read the project notes and fix the broken test.",
+                ["meeting", "project", "notes", "test"],
+            )
+        } else {
+            (
+                "The meeting starts at nine. Bring the slides about the Windows build.",
+                ["meeting", "slides", "windows", "build"],
+            )
+        };
+        if !say_into(said, &wav) {
             eprintln!("skipped: no speech synthesizer (install espeak-ng)");
             return;
         }
@@ -1014,7 +1023,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        for word in ["meeting", "slides", "windows", "build"] {
+        for word in words {
             assert!(text.contains(word), "{word:?} in {text:?}");
         }
         // Whisper writes a spoken number as a figure ("at 9").
