@@ -43,9 +43,18 @@ if [[ -n ${TREK_TARGET:-} ]]; then
   export MACOSX_DEPLOYMENT_TARGET=13.0
 fi
 echo "• building $PROFILE $VERSION${TREK_TARGET:+ for $TREK_TARGET}"
-# Yours goes through the build lock, as everything built in the shared folder does.
-CARGO=(cargo); if [[ $PROFILE == bundle ]]; then CARGO=(script/cargo-locked); fi
+# Yours goes through the build lock, as everything built in the shared folder does, and is copied
+# out before the lock is let go: another checkout's build could replace it from then on.
+CARGO=(cargo)
+if [[ $PROFILE == bundle ]]; then
+  CARGO=(script/cargo-locked)
+  BUILT_IN=${BIN_DIR#$TARGET_DIR/}
+  BIN_DIR=$(mktemp -d)
+  trap 'rm -rf "$BIN_DIR"' EXIT
+  export TREK_BUILT_TO=$BIN_DIR TREK_BUILT="$BUILT_IN/trek $BUILT_IN/trek-mcp $BUILT_IN/trek-apple"
+fi
 "${CARGO[@]}" build --profile "$PROFILE" -p trek-app -p trek-mcp -p trek-apple "${CARGO_TARGET[@]}"
+unset TREK_BUILT_TO TREK_BUILT
 
 echo "• icon"
 # The artwork below all derives from assets/brand/*.svg; rerender only when those files, the

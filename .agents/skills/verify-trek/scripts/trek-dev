@@ -239,7 +239,7 @@ class Driver:
             return override if override.is_absolute() else self.root / override
         if platform.system() == "Darwin" and not os.environ.get("CI"):
             shared = os.environ.get("TREK_SHARED_TARGET")
-            return Path(shared) if shared else Path.home() / "Library" / "Caches" / "Trek" / "target.nosync"
+            return self.root / shared if shared else Path.home() / "Library" / "Caches" / "Trek" / "target.nosync"
         if self.is_worktree():
             if platform.system() == "Linux":
                 return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "trek" / "target"
@@ -400,6 +400,10 @@ class Driver:
         started = time.monotonic()
         env = os.environ.copy()
         env["CARGO_TARGET_DIR"] = str(self.shots_target_dir())
+        # cargo-locked copies the app here before another checkout's build can replace it.
+        kept = self.bin_dir / "built" / "trek"
+        kept.unlink(missing_ok=True)
+        env["TREK_BUILT_TO"], env["TREK_BUILT"] = str(kept.parent), f"{'release' if release else 'debug'}/trek"
         proc = subprocess.run(
             [*cargo_command(self.root), "build", "--locked", "-p", "trek-app", "--features", "shots", *(["--release"] if release else []), "--message-format", "json-render-diagnostics"],
             cwd=self.root,
@@ -424,7 +428,10 @@ class Driver:
         if not os.access(binary, os.X_OK):
             raise CliError("Cargo reported success but its Trek executable is missing or not executable.", details=str(binary))
         self.bin_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(binary, self.shots_binary)
+        if kept.is_file():
+            os.replace(kept, self.shots_binary)
+        else:  # cargo ran by itself, where nothing is shared
+            shutil.copy2(binary, self.shots_binary)
         provenance = {
             "root": str(self.root),
             "binary": str(self.shots_binary),

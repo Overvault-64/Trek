@@ -21,6 +21,10 @@
 # In a target folder checkouts share (CARGO_TARGET_DIR set, outside CI), cargo is started through
 # script/lib/own-sources.py, so it never takes a crate another checkout built for this one's.
 #
+# TREK_BUILT_TO=<folder> TREK_BUILT="debug/trek ..." copies those files of the target folder there
+# before the lock is let go (script/lib/keep-built.sh). Use the copies, never the shared folder's
+# own: another checkout's build may replace them at any time.
+#
 # macOS locks with lockf and Linux with flock. With neither (Git Bash on Windows) cargo runs as it
 # is, with none of the above: nothing is shared there.
 set -u
@@ -32,13 +36,16 @@ if [ $# -eq 0 ]; then
   exit 64
 fi
 
+keep=
+[ -z "${TREK_BUILT_TO:-}" ] || keep=$(cd "$(dirname "$0")" && pwd)/lib/keep-built.sh
+
 # hold <seconds> <command...>: the command under the lock, or 75 when the lock isn't free in time.
 if command -v lockf >/dev/null 2>&1; then
   hold() { secs=$1; shift; lockf -k -s -t "$secs" "$LOCK" "$@"; }
 elif command -v flock >/dev/null 2>&1; then
   hold() { secs=$1; shift; flock -o -E 75 -w "$secs" "$LOCK" "$@"; }
 else
-  exec cargo "$@"
+  exec ${keep:+sh "$keep"} cargo "$@"
 fi
 
 : "${CARGO_INCREMENTAL:=0}"
@@ -50,8 +57,11 @@ if [ -z "${CI:-}" ]; then
     target=$(sh "$(dirname "$0")/lib/target-dir.sh" 2>/dev/null) || target=target
     [ "$target" = target ] || export CARGO_TARGET_DIR="$target"
   fi
+  value=
   for arg in "$@"; do
+    [ -z "$value" ] || { value=; continue; }
     case "$arg" in
+      --config | --color | -Z | -C) value=next; continue ;; # its value is the next argument
       +* | -*) continue ;; # a toolchain or a flag before the command
       test | t | check | c | clippy) export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}" ;;
     esac
@@ -117,10 +127,10 @@ holder() {
 }
 
 if ! hold 0 true 2>/dev/null && under_lock; then
-  exec ${own:+"$own"} cargo "$@"
+  exec ${keep:+sh "$keep"} ${own:+"$own"} cargo "$@"
 fi
 
-hold "$WAIT" ${own:+"$own"} cargo "$@"
+hold "$WAIT" ${keep:+sh "$keep"} ${own:+"$own"} cargo "$@"
 status=$?
 if [ "$status" -eq 75 ]; then
   who=$(holder)

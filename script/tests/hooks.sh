@@ -61,6 +61,8 @@ if [ "$locks" = yes ]; then
   same "tests go without debug info, into the folder checkouts share on a Mac" "$(says test -p trek-words)" "debug=0 target=$into"
   same "so do check and clippy, a toolchain named first too" "$(says check; says +nightly clippy)" "debug=0 target=$into
 debug=0 target=$into"
+  same "and a flag's own value isn't taken for the command" "$(says --config a.toml --color never test; says --config=a.toml -Z x check)" "debug=0 target=$into
+debug=0 target=$into"
   same "a build keeps its line tables" "$(says build)" "debug=unset target=$into"
   same "a folder and a level already named are kept" "$(CARGO_TARGET_DIR="$WORK/mine" CARGO_PROFILE_DEV_DEBUG=1 says test)" "debug=1 target=$WORK/mine"
   same "and CI's builds are as they were" "$(CI=true says test)" "debug=unset target=unset"
@@ -156,6 +158,14 @@ EOF
   same "and is built next in its own" "$(in_shared a one)" "one=a4 "
   (cd "$WORK/b" && CARGO_TARGET_DIR="$WORK/shared" "$WORK/fresh/cargo" two >/dev/null; echo b2 > crates/two/lib.rs; CARGO_TARGET_DIR="$WORK/shared" "$WORK/fresh/cargo" two >/dev/null)
   same "nor is what cargo built by itself taken for this one's" "$(in_shared a two)" "two=same "
+  cp "$ROOT/script/lib/keep-built.sh" "$WORK/a/script/lib/"
+  # In subshells: sh keeps what is set before a function for what comes after it.
+  (export TREK_BUILT_TO="$WORK/kept" TREK_BUILT=one.text; in_shared a one >/dev/null)
+  (in_shared b one >/dev/null)
+  same "what a build is asked to keep stays its own when the next replaces it" "$(cat "$WORK/kept/one.text" "$WORK/shared/one.text" | tr '\n' ' ')" "a4 b1 "
+  (export TREK_BUILT_TO="$WORK/none" TREK_BUILT=missing; in_shared a one >/dev/null 2>&1)
+  same "and one that isn't there is a failure" "$?" 1
+  same "as a failed build is, which keeps nothing" "$(TREK_BUILT_TO="$WORK/none" TREK_BUILT=one.text FAKE_CARGO_EXIT=101 "$locked" build >/dev/null 2>&1; echo $?; ls "$WORK/none")" 101
   same "cargo's exit is still the script's" "$(CARGO_TARGET_DIR="$WORK/shared" FAKE_CARGO_EXIT=101 "$locked" test >/dev/null 2>&1; echo $?)" 101
 fi
 

@@ -8,14 +8,16 @@ typeset -g SHOT_WORK="" SHOT_DIR="" SHOT_PID=""
 
 die() { print -r -- "capture: $*" >&2; exit 1; }
 
-# Build the app with the shots feature once; prints the binary path (in the folder trek-dev builds
-# it into too: script/lib/target-dir.sh, and shots/ under it).
+# shot_build <folder> — build the app with the shots feature once and copy it to the folder before
+# another checkout can build over it; prints the copy's path. It is built where trek-dev builds it
+# too (script/lib/target-dir.sh, and shots/ under it); BUILD=0 takes what was last built there.
 shot_build() {
   local dir=$(script/lib/target-dir.sh)/shots
   local bin=$dir/debug/trek
   [[ ${BUILD:-1} == 1 ]] || { print -r -- $bin; return; }
   print -r -- "capture: building trek --features shots" >&2
-  CARGO_TARGET_DIR=$dir script/cargo-locked build -p trek-app --features shots -q >&2 || die "cargo build failed"
+  bin=$1/trek
+  TREK_BUILT_TO=$1 TREK_BUILT=debug/trek CARGO_TARGET_DIR=$dir script/cargo-locked build -p trek-app --features shots -q >&2 || die "cargo build failed"
   [[ -x $bin ]] || die "$bin missing after build"
   print -r -- $bin
 }
