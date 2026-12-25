@@ -991,7 +991,7 @@ pub async fn install_for_driver(
     })
 }
 
-/// The installed list as JSON lines for the shots driver's `ext-list`.
+/// The installed list as JSON lines for the shots driver's `ext-list`, its texts in English.
 pub async fn list_for_driver(
     view: Option<Entity<WebView>>,
     cx: &mut AsyncApp,
@@ -1002,7 +1002,7 @@ pub async fn list_for_driver(
     let actions = webkit::actions();
     let words = |all: &[Said]| {
         all.iter()
-            .map(|w| w.shown().into_owned())
+            .map(|w| w.as_str().to_string())
             .collect::<Vec<_>>()
     };
     Ok(serde_json::Value::Array(
