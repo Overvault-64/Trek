@@ -5913,7 +5913,8 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         Stage::Choose(free_models(&[
                             "opencode/muse-ember-1.1-free",
                             "opencode/big-pickle",
-                            "opencode/nemotron-3.5-lightning-free",
+                            // One Trek doesn't know, of a family it knows.
+                            "opencode/deepseek-v5-free",
                         ])),
                         true,
                         "",
@@ -7242,7 +7243,8 @@ fn import_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
 /// Send to agent can be seen with nothing going to GitHub. States: failed, failed-more (another
 /// check fails on the commit), again (a new commit fails, each time), cancelled (the run was, its
 /// summary failing), cancelled-failed (after a check had failed), pending, passing, auto (the
-/// project sends by itself), off (it doesn't), offline.
+/// project sends by itself), off (it doesn't), offline. looked: passing, on a pull request the
+/// thread only looked at. merged: someone merged it on GitHub, and nothing tells Trek.
 fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
     let dir = trek_core::paths::data_dir().join("checks-demo");
     std::fs::create_dir_all(&dir)?;
@@ -7308,7 +7310,7 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
             ],
         ),
         "pending" => (oid_after, vec![running]),
-        "passing" => (
+        "passing" | "looked" | "merged" => (
             oid_after,
             vec![
                 check("clippy", "SUCCESS", 1),
@@ -7331,11 +7333,15 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
         "additions": 42, "deletions": 7, "statusCheckRollup": checks,
         "commits": [],
     });
-    std::fs::write(dir.join("view.json"), view.to_string())?;
     // What `pr view` says once the made-up `gh` has been asked to merge (the card's Merge).
     let mut merged = view.clone();
     merged["state"] = "MERGED".into();
     std::fs::write(dir.join("merged.json"), merged.to_string())?;
+    if arg == "merged" {
+        std::fs::write(dir.join("view.json"), merged.to_string())?;
+        return Ok(());
+    }
+    std::fs::write(dir.join("view.json"), view.to_string())?;
     std::fs::write(
         dir.join("log.txt"),
         "clippy\tRun clippy\t2026-11-05T10:00:00.1234567Z ##[group]Run cargo clippy -- -D warnings\n         clippy\tRun clippy\t2026-11-05T10:00:41.1234567Z error: this `if` has identical blocks\n         clippy\tRun clippy\t2026-11-05T10:00:41.2234567Z   --> crates/auth/src/session.rs:88:5\n         clippy\tRun clippy\t2026-11-05T10:00:41.3234567Z error: could not compile `auth` (lib)\n         clippy\tRun clippy\t2026-11-05T10:00:41.4234567Z ##[error]Process completed with exit code 101.\n",
@@ -7382,7 +7388,9 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
         }
         // A card in the transcript, as `gh pr create` leaves it, the first time.
         let url = "https://github.com/acme/web/pull/128";
-        let row = crate::pr_card::row_id(url);
+        // One it opened is known by its address, one it looked at by its number.
+        let opened = arg != "looked";
+        let row = crate::pr_card::row_id(if opened { url } else { "128" });
         if let Some(live) = ws.live.get_mut(&id) {
             let has = live
                 .items
@@ -7398,7 +7406,7 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
                     base: "main".into(),
                     repo_dir: dir.display().to_string(),
                     phase: crate::pr_card::Phase::Open,
-                    opened: true,
+                    opened,
                     created_ms: crate::pr_card::now_ms(),
                     ..Default::default()
                 };
@@ -7413,6 +7421,9 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
                 let card = card.clone();
                 ws.pr_checks_saw(&id, &row, &card, cx);
             }
+        }
+        if !opened {
+            ws.watch_pr(&id, &row, cx);
         }
         ws.pr_checks_look_now(&id, url, cx);
         cx.emit(crate::workspace::WorkspaceEvent::Transcript {

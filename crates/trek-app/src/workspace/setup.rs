@@ -507,9 +507,9 @@ impl Workspace {
         self.choose_free(cx);
     }
 
-    /// Ask OpenCode what's free and start on the best of it. When none is of a family Trek picks
-    /// from, the person chooses among what there is, and when there's nothing, that's said: a paid
-    /// model never stands in.
+    /// Ask OpenCode what's free and start on the best of those Trek has checked. When none of them is
+    /// there, the person chooses among what there is, and when there's nothing, that's said: a paid
+    /// model never stands in, nor a free one nobody has read the terms of.
     fn choose_free(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         self.look_at_opencode(cx);
