@@ -488,6 +488,45 @@ fn the_context_card_reads_the_chosen_account_before_the_next_message() {
     });
 }
 
+/// An account whose limits don't come keeps the last ones, said to be the last.
+#[test]
+fn an_accounts_last_limits_stay_when_they_dont_come() {
+    run(async |cx| {
+        let trek = open(cx);
+        add(&trek, cx, &mock(), "Work");
+        let late = Rc::new(std::cell::Cell::new(false));
+        let fetch: AccountFetch = Rc::new({
+            let late = late.clone();
+            move |_, _| {
+                let mut said = signed_in(30., None);
+                if late.get() {
+                    said.limits.clear();
+                    said.error = Some(trek_agents::USAGE_LATE.into());
+                }
+                let (tx, rx) = async_channel::bounded(1);
+                tx.try_send(Ok(said)).unwrap();
+                rx
+            }
+        });
+        let read = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.update(cx, |ws, cx| ws.refresh_usage_now(cx));
+            cx.run_until_parked();
+            trek.read(cx, |ws, _| ws.account_rows(&mock()).remove(0))
+        };
+        trek.update(cx, |ws, _| {
+            ws.settings.usage.shown = Some(vec![mock().key()]);
+            ws.accounts.fetch = Some(fetch);
+        });
+        let row = read(&trek, cx);
+        assert_eq!((row.limits.len(), row.error), (1, None));
+        late.set(true);
+        let row = read(&trek, cx);
+        assert_eq!(row.limits.len(), 1);
+        assert_eq!(row.limits[0].percent, 30.);
+        assert!(row.error.is_some_and(|e| e.contains("last reading")));
+    });
+}
+
 #[test]
 fn a_long_account_name_and_plan_keep_to_one_line_on_the_context_card() {
     run(async |cx| {
