@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
+use trek_core::UsageCost;
 
 /// How long OpenCode may take to list its models: it fetches the list first.
 const LIST_LIMIT: Duration = Duration::from_secs(45);
@@ -33,8 +34,10 @@ pub enum Data {
     KeptAMonth,
     /// For trying out only, and logged: nothing personal or confidential.
     Trial,
-    /// It may be used to improve the model, or Trek knows of no promise that it isn't.
+    /// It may be used to improve the model.
     MayTrain,
+    /// A model whose terms nobody has read for Trek yet.
+    Unknown,
 }
 
 impl Data {
@@ -45,11 +48,14 @@ impl Data {
             Data::KeptAMonth => "not trained on, kept for 30 days",
             Data::Trial => "for trials only: send nothing private",
             Data::MayTrain => "may be used to improve the model",
+            Data::Unknown => "Trek doesn't know what its provider keeps",
         }
     }
 }
 
-/// The free models OpenCode's privacy notes name, by the id after `opencode/`.
+/// The free models whose data terms were read in OpenCode's privacy notes, by the id after
+/// `opencode/`. A new one goes here once its terms have been read: until then it says that Trek
+/// doesn't know them.
 const KNOWN: &[(&str, &str, Data)] = &[
     (
         "deepseek-v4.1-flash-free",
@@ -78,12 +84,16 @@ const KNOWN: &[(&str, &str, Data)] = &[
         "MiMo-V2.6-Flash Free",
         Data::MayTrain,
     ),
+    ("iceman-free", "Iceman Free", Data::MayTrain),
+    ("tidepool-alpha-free", "Tidepool Alpha Free", Data::MayTrain),
+    ("flint-v1.1-free", "Flint 1.1 Free", Data::MayTrain),
 ];
 
-/// The families Trek picks from for someone, best first: they did small coding tasks reliably,
-/// tool calls included, and what's sent to them is neither kept nor trained on. The list changes
-/// month to month, so a family and not a model. Anything else is the person's own choice.
-const FAMILIES: &[&str] = &["deepseek-", "hy4-"];
+/// The models Trek picks for someone, best first, by the exact id: they did small coding tasks
+/// reliably, tool calls included, and what's sent to them is neither kept nor trained on (`KNOWN`).
+/// The next model of the same family isn't one of them until its own terms have been read.
+/// Anything else is the person's own choice.
+const PICKS: &[&str] = &["deepseek-v4.1-flash-free", "hy4-flash-free"];
 
 /// A model OpenCode offers for nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,12 +111,12 @@ impl FreeModel {
         FreeModel {
             id: id.to_string(),
             name: known.map_or_else(|| title(short), |(_, name, _)| name.to_string()),
-            data: known.map_or(Data::MayTrain, |(_, _, data)| *data),
+            data: known.map_or(Data::Unknown, |(_, _, data)| *data),
         }
     }
 }
 
-/// An id Trek has no name for, as a name: `iceman-free` → `Iceman Free`.
+/// An id Trek has no name for, as a name: `new-model-free` → `New Model Free`.
 fn title(id: &str) -> String {
     let words = id.split('-').filter(|w| !w.is_empty()).map(|w| {
         let mut letters = w.chars();
@@ -132,15 +142,22 @@ pub fn limit_reached(error: &str) -> bool {
     error.to_lowercase().contains("free usage limit")
 }
 
-/// The model to start someone on: the first of `free` in the best family there. `None` when no
-/// family Trek vouches for is there: the person picks, or starts another way.
+/// The model to start someone on: the best of `PICKS` that's in `free`. `None` when none of them
+/// is there: the person picks, or starts another way.
 pub fn pick(free: &[FreeModel]) -> Option<&FreeModel> {
-    FAMILIES.iter().find_map(|family| {
-        free.iter().find(|m| {
-            m.id.strip_prefix(PROVIDER)
-                .is_some_and(|id| id.starts_with(family))
-        })
+    PICKS.iter().find_map(|pick| {
+        free.iter()
+            .find(|m| m.id.strip_prefix(PROVIDER) == Some(*pick))
     })
+}
+
+/// What OpenCode says using `model` cost, as far as its word can be taken: it says 0 for a model
+/// it has no price for too, so 0 only counts for one it
+/// names as free (`picked_free`).
+pub fn said_cost(model: Option<&str>, usd: Option<f64>) -> Option<UsageCost> {
+    let free = model.is_some_and(picked_free);
+    usd.filter(|usd| *usd > 0.0 || (free && *usd == 0.0))
+        .map(UsageCost::reported)
 }
 
 /// The models the OpenCode at `bin` offers for nothing on this computer now, as it says itself.
@@ -315,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn a_model_is_picked_only_from_a_family_that_keeps_nothing() {
+    fn a_model_is_picked_only_when_its_own_terms_were_read() {
         let id = |free: &[&str]| pick(&models(free)).map(|m| m.id.clone());
         assert_eq!(
             id(&[
@@ -326,17 +343,37 @@ mod tests {
             .as_deref(),
             Some("opencode/deepseek-v4.1-flash-free")
         );
-        // The next one of the family stands in for a model that's gone, then the next family.
+        // A new model of a picked one's family, or a longer name, isn't picked in its place.
         assert_eq!(
-            id(&["opencode/hy4-flash-free", "opencode/deepseek-v5-free"]).as_deref(),
-            Some("opencode/deepseek-v5-free")
+            id(&["opencode/deepseek-v5-free", "opencode/hy4-flash-free"]).as_deref(),
+            Some("opencode/hy4-flash-free")
+        );
+        assert_eq!(
+            id(&[
+                "opencode/deepseek-v5-free",
+                "opencode/deepseek-v4.1-flash-free-2-free",
+                "opencode/hy5-flash-free"
+            ]),
+            None
         );
         assert_eq!(
             id(&["opencode/big-pickle", "opencode/hy4-flash-free"]).as_deref(),
             Some("opencode/hy4-flash-free")
         );
-        assert_eq!(id(&["opencode/big-pickle"]), None);
+        // One whose terms were read and that keeps what's sent is the person's choice; a paid one
+        // is never Trek's.
+        assert_eq!(
+            id(&["opencode/big-pickle", "opencode/muse-ember-1.1-free"]),
+            None
+        );
+        assert_eq!(
+            id(&["opencode/deepseek-v4.1-flash", "opencode/gpt-5"]),
+            None
+        );
         assert_eq!(id(&[]), None);
+        for pick in PICKS {
+            assert_eq!(FreeModel::of(pick).data, Data::NotKept, "{pick}");
+        }
     }
 
     #[test]
@@ -344,10 +381,30 @@ mod tests {
         let of = |id: &str| FreeModel::of(id);
         assert_eq!(of("opencode/deepseek-v4.1-flash-free").data, Data::NotKept);
         assert_eq!(of("opencode/muse-ember-1.1-free").data, Data::KeptAMonth);
-        // One nothing is known of makes no promise, in its name or its family's.
-        assert_eq!(of("opencode/deepseek-v5-free").data, Data::MayTrain);
-        assert_eq!(of("opencode/iceman-free").name, "Iceman Free");
+        assert_eq!(of("opencode/iceman-free").data, Data::MayTrain);
+        // One nobody has read about says so, whatever its family's terms are.
+        let new = of("opencode/deepseek-v5-free");
+        assert_eq!(new.name, "Deepseek V5 Free");
+        assert_eq!(new.data, Data::Unknown);
+        assert_eq!(
+            new.data.words(),
+            "Trek doesn't know what its provider keeps"
+        );
         assert!(picked_free("opencode/big-pickle") && picked_free("opencode/hy4-flash-free"));
         assert!(!picked_free("opencode/gpt-5") && !picked_free("openrouter/x-free"));
+    }
+
+    #[test]
+    fn nothing_is_free_only_for_a_free_model_opencode_says_cost_nothing() {
+        let cost = |model, usd| said_cost(model, usd).map(|c| (c.usd, c.reported));
+        let free = Some("opencode/deepseek-v4.1-flash-free");
+        assert_eq!(cost(free, Some(0.0)), Some((0.0, true)));
+        assert_eq!(cost(free, None), None);
+        // OpenCode says 0 for what it has no price for.
+        assert_eq!(cost(Some("opencode/gpt-5"), Some(0.0)), None);
+        assert_eq!(cost(Some("ollama/x-free"), Some(0.0)), None);
+        assert_eq!(cost(None, Some(0.0)), None);
+        assert_eq!(cost(Some("opencode/gpt-5"), Some(0.2)), Some((0.2, true)));
+        assert_eq!(cost(free, Some(-1.0)), None);
     }
 }

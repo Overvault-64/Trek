@@ -489,8 +489,9 @@ pub struct FreeStart {
 }
 
 /// "Start free": OpenCode, whose free models answer without an account. The models Trek picks are
-/// ones whose providers keep nothing and train on nothing (`opencode_free`); OpenCode's own terms
-/// still let it use what an unpaid user sends (<https://opencode.ai/legal/terms-of-service>).
+/// ones it has checked, whose providers keep nothing and train on nothing (`opencode_free`);
+/// OpenCode's own terms still let it use what an unpaid user sends
+/// (<https://opencode.ai/legal/terms-of-service>).
 pub const FREE: FreeStart = FreeStart {
     name: "OpenCode",
     needs: "No account needed.",
@@ -1133,7 +1134,7 @@ fn choose_body(ws: &Entity<Workspace>, models: &[FreeModel], cx: &App) -> AnyEle
     v_flex()
         .gap(px(6.))
         .child(said(
-            "The models Trek would pick aren't free right now. These are:",
+            "The free models Trek picks for you aren't there right now. Choose one yourself, or start another way.",
             cx,
         ))
         .children(models.iter().enumerate().map(|(i, m)| {

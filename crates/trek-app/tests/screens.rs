@@ -523,8 +523,8 @@ fn with_no_agent_the_new_thread_screen_sets_one_up_without_a_terminal() {
 }
 
 /// "Start free" installs OpenCode where it isn't, asks it what's free, and starts new threads on
-/// one: a model is picked for the person only from a family Trek vouches for, else they choose,
-/// and with nothing free there no paid model stands in.
+/// one: a model is picked for the person only when it's one Trek has checked, else they choose, and
+/// with nothing free there no paid model stands in.
 #[test]
 fn start_free_puts_new_threads_on_a_free_model_and_never_a_paid_one() {
     use trek_agents::opencode_free::FreeModel;
@@ -570,17 +570,29 @@ fn start_free_puts_new_threads_on_a_free_model_and_never_a_paid_one() {
             trek.read(cx, |ws, _| ws.settings.general.default_model.clone()),
             model
         );
-        // None Trek picks for people: theirs to choose, and only one that was offered.
+        // None Trek has checked and picks, only a new one of a family it picks from: theirs to
+        // choose or to start another way, nothing set, and only one that was offered.
         trek.click(cx, "connect-retry");
-        listed(cx, &["opencode/big-pickle", "opencode/iceman-free"]);
+        listed(cx, &["opencode/big-pickle", "opencode/deepseek-v5-free"]);
         assert!(trek.visible(cx, "start-step-1-done") && trek.visible(cx, "start-step-2-now"));
+        assert!(
+            trek.visible(cx, "connect-others"),
+            "the other ways to start"
+        );
+        assert_eq!(
+            trek.read(cx, |ws, _| ws.settings.general.default_model.clone()),
+            model
+        );
         trek.update(cx, |ws, cx| ws.choose_free_model("opencode/gpt-5", cx));
         assert!(trek.read(cx, |ws, _| ws.connect.is_some()));
         trek.click(cx, "connect-cancel");
         trek.render(cx);
-        // One of a family it picks: no question, and new threads start there.
+        // One it has checked: no question, and new threads start there.
         trek.click(cx, "connect-free-go");
-        listed(cx, &["opencode/big-pickle", "opencode/hy4-flash-free"]);
+        listed(
+            cx,
+            &["opencode/deepseek-v5-free", "opencode/hy4-flash-free"],
+        );
         let picked = Some("opencode/hy4-flash-free".to_string());
         trek.read(cx, |ws, _| {
             assert!(ws.connect.is_none());

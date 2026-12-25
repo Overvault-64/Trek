@@ -1068,7 +1068,8 @@ fn add_usage(
             t.add(used);
             *c = match (*c, cost) {
                 (Some(a), Some(b)) => Some(UsageCost::reported(a.usd + b.usd)),
-                (a, b) => a.or(b),
+                // Nothing for some of it says nothing of the rest.
+                (a, b) => a.or(b).filter(|c| c.usd > 0.0),
             };
         }
         None => tokens.push((model, *used, cost)),
@@ -2132,7 +2133,7 @@ impl Live {
                         {
                             // OpenCode's `usage` is the turn's last step (one model call) alone; its
                             // own history has every step, sub-agents' included, and what each cost
-                            // (nothing, for models it has no price for).
+                            // (nothing, for models it has no price for as for its free ones).
                             let id = self.session_id.clone();
                             let steps = tokio::task::spawn_blocking(move || {
                                 trek_core::import::opencode::usage_priced(&id, began, i64::MAX)
@@ -2142,12 +2143,9 @@ impl Live {
                             if !steps.is_empty() {
                                 self.turn.tokens.clear();
                                 for (_, model, tokens, cost) in steps {
-                                    add_usage(
-                                        &mut self.turn.tokens,
-                                        model,
-                                        &tokens,
-                                        cost.filter(|c| *c > 0.0).map(UsageCost::reported),
-                                    );
+                                    let cost =
+                                        crate::opencode_free::said_cost(model.as_deref(), cost);
+                                    add_usage(&mut self.turn.tokens, model, &tokens, cost);
                                 }
                             }
                         }
@@ -5225,6 +5223,26 @@ mod tests {
         assert!(
             matches!(&told.finish(Ok("end_turn"))[0], AgentEvent::Usage { cost: Some(c), .. } if (c.usd - 0.2).abs() < 1e-12)
         );
+    }
+
+    #[test]
+    fn steps_that_cost_nothing_say_nothing_of_one_without_a_cost() {
+        let step = TokenUsage {
+            input: 10,
+            ..Default::default()
+        };
+        let sum = |costs: &[Option<f64>]| {
+            let mut tokens = vec![];
+            for usd in costs {
+                add_usage(&mut tokens, None, &step, usd.map(UsageCost::reported));
+            }
+            assert_eq!(tokens[0].1.input, 10 * costs.len() as u64);
+            tokens[0].2.map(|c| c.usd)
+        };
+        assert_eq!(sum(&[Some(0.0), Some(0.0)]), Some(0.0));
+        assert_eq!(sum(&[Some(0.0), None]), None);
+        assert_eq!(sum(&[None, Some(0.0), Some(0.0)]), None);
+        assert_eq!(sum(&[Some(0.5), None]), Some(0.5));
     }
 
     #[test]

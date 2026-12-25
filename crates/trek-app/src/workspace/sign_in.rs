@@ -413,6 +413,7 @@ impl Workspace {
             "opencode/hy4-flash-free",
             "opencode/muse-ember-1.1-free",
             "opencode/big-pickle",
+            "opencode/deepseek-v5-free",
         ];
         let free = free.map(trek_agents::opencode_free::FreeModel::of);
         self.free_models = super::FreeList::Listed(free.to_vec());
