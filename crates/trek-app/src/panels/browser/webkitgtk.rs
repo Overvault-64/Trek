@@ -16,14 +16,21 @@
 //!   the screen) are still left to it.
 //! - `window.open` and `target=_blank` get a real view, made inside WebKitGTK's `create` signal and
 //!   related to the page that asked (`MakePopup`), so the popup keeps `window.opener` and a sign-in
-//!   can post its answer back. `window.close()` closes the tab.
+//!   can post its answer back. `window.close()` closes the tab. The popup's page runs on its
+//!   opener's content manager, so what comes through one (`window.ipc`) is matched to the page
+//!   that sent it (`heard`).
+//! - What Trek says of a page (the site that asks, where a message is from) goes by the page the
+//!   view shows (`address`).
 //! - A link only another app opens is asked about (`Msg::External`): WebKitGTK would fail the load.
 //! - A picture of the page is WebKitGTK's own snapshot (`capture_png`).
 
 use super::Msg;
 use super::asks::{AskKind, LinkKind, Reply, link_kind, scheme_of};
-use std::cell::RefCell;
+use gtk::glib;
+use gtk::glib::prelude::ObjectExt as _;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use webkit2gtk::{
     MediaCaptureState, PermissionRequest, PermissionRequestExt as _, ScriptDialog,
@@ -44,9 +51,89 @@ enum Waiting {
 /// Ask ids: their own numbers, as each platform's are.
 static NEXT_ASK: AtomicU64 = AtomicU64::new(1);
 
+/// A tab's page.
+struct Page {
+    tab: u64,
+    view: glib::WeakRef<webkit2gtk::WebView>,
+    /// The address of the document the view shows: of its last load that committed. Before a
+    /// popup's first, its opener's, whose blank document it is.
+    at: String,
+    tx: async_channel::Sender<Msg>,
+}
+
 thread_local! {
     /// What pages wait on, by ask id. GTK's: the main thread's alone.
     static WAITING: RefCell<HashMap<u64, Waiting>> = RefCell::new(HashMap::new());
+    /// Every tab's page.
+    static PAGES: RefCell<Vec<Page>> = const { RefCell::new(vec![]) };
+}
+
+/// The address of the page tab `tab` shows; "" before its first.
+fn address(tab: u64) -> String {
+    PAGES.with_borrow(|p| {
+        let page = p.iter().find(|p| p.tab == tab);
+        page.map(|p| p.at.clone()).unwrap_or_default()
+    })
+}
+
+fn went_to(tab: u64, at: String) {
+    PAGES.with_borrow_mut(|p| {
+        if let Some(page) = p.iter_mut().find(|p| p.tab == tab) {
+            page.at = at;
+        }
+    });
+}
+
+/// Popup `tab` holds its opener's blank document until its first page.
+pub fn opened_by(tab: u64, opener: u64) {
+    went_to(tab, address(opener));
+}
+
+/// Tab `tab`'s view is gone.
+pub fn forget(tab: u64) {
+    PAGES.with_borrow_mut(|p| p.retain(|p| p.tab != tab));
+}
+
+/// A message a page sent (`window.ipc.postMessage`) on `manager`, which a page shares with the
+/// popups it opened: to the panel, as from the tab it came from.
+fn heard(manager: &webkit2gtk::UserContentManager, body: &str) {
+    let pages: Vec<(u64, String, String, async_channel::Sender<Msg>)> = PAGES.with_borrow(|p| {
+        p.iter()
+            .filter_map(|p| {
+                let view = p.view.upgrade()?;
+                let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+                (view.user_content_manager().as_ref() == Some(manager))
+                    .then(|| (p.tab, uri, p.at.clone(), p.tx.clone()))
+            })
+            .collect()
+    });
+    let addresses: Vec<&str> = pages.iter().map(|(_, uri, ..)| uri.as_str()).collect();
+    for ix in senders(&addresses, body) {
+        let (tab, _, at, tx) = &pages[ix];
+        if let Some(origin) = super::page_sender(at) {
+            let _ = tx.try_send(Msg::Ipc {
+                tab: *tab,
+                origin,
+                body: body.to_string(),
+            });
+        }
+    }
+}
+
+/// Which of the pages at `addresses` message `body` is from: the only one, or those at the address
+/// it says it's at (Trek's script puts it in each message; Trek's own pages don't).
+fn senders(addresses: &[&str], body: &str) -> Vec<usize> {
+    if addresses.len() == 1 {
+        return vec![0];
+    }
+    let said: Option<serde_json::Value> = serde_json::from_str(body).ok();
+    let url = said.as_ref().and_then(|m| m["url"].as_str());
+    (0..addresses.len())
+        .filter(|ix| match url {
+            Some(url) => addresses[*ix] == url,
+            None => addresses[*ix].starts_with("trek://"),
+        })
+        .collect()
 }
 
 /// Keep `waiting` for the user and tell the panel. Whether there was a panel to ask.
@@ -92,6 +179,26 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
             settings.set_enable_mock_capture_devices(true);
         }
     }
+    let manager = view.user_content_manager();
+    let shared = PAGES.with_borrow_mut(|pages| {
+        pages.retain(|p| p.tab != tab && p.view.upgrade().is_some());
+        let shared = pages.iter().filter_map(|p| p.view.upgrade());
+        let shared = shared
+            .into_iter()
+            .any(|v| v.user_content_manager() == manager);
+        pages.push(Page {
+            tab,
+            view: view.downgrade(),
+            at: String::new(),
+            tx: tx.clone(),
+        });
+        shared
+    });
+    view.connect_load_changed(move |view, event| {
+        if event == webkit2gtk::LoadEvent::Committed {
+            went_to(tab, view.uri().map(|u| u.to_string()).unwrap_or_default());
+        }
+    });
     let opens = tx.clone();
     view.connect_create(move |view, action| {
         use webkit2gtk::{URIRequestExt as _, glib::Cast as _};
@@ -117,7 +224,7 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
         // A link out of a site's page, in a window of its own, goes to the person's own browser.
         // One the page's script opened may be a sign-in window, which stays: that shows by the
         // size it asks for, which WebKitGTK says as the window is to show (`Msg::Popup`).
-        let here = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        let here = address(tab);
         if action.navigation_type() == webkit2gtk::NavigationType::LinkClicked
             && super::site::leaves(tab, &here, &url)
         {
@@ -139,7 +246,7 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
     });
     let requests = tx.clone();
     view.connect_permission_request(move |view, request| {
-        use webkit2gtk::glib::object::{Cast as _, ObjectExt as _};
+        use webkit2gtk::glib::object::Cast as _;
         let kind = if request.is::<webkit2gtk::GeolocationPermissionRequest>() {
             Some(AskKind::Location)
         } else if let Some(media) = request.downcast_ref::<webkit2gtk::UserMediaPermissionRequest>()
@@ -165,37 +272,27 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
         let Some(kind) = kind else {
             return false;
         };
-        let site = view.uri().map(|u| site_of(&u)).unwrap_or_default();
         ask(
             tab,
             &requests,
-            site,
+            site_of(&address(tab)),
             kind,
             Waiting::Permission(request.clone()),
         )
     });
     // The page's messages (`window.ipc.postMessage`, wry's "ipc" handler), as wry's own handler
-    // would hand them over but without ending the app (`page_sender`). The view is held weakly:
-    // its own content manager keeps this.
-    if let Some(manager) = view.user_content_manager() {
-        use gtk::glib::prelude::ObjectExt as _;
+    // would hand them over but without ending the app (`page_sender`). Once for each manager: a
+    // popup has its opener's.
+    if let Some(manager) = manager.filter(|_| !shared) {
         use webkit2gtk::UserContentManagerExt as _;
-        let (messages, page) = (tx.clone(), view.downgrade());
-        manager.connect_script_message_received(Some("ipc"), move |_, message| {
-            let (Some(view), Some(body)) = (page.upgrade(), message.js_value()) else {
-                return;
-            };
-            if let Some(origin) = view.uri().and_then(|u| super::page_sender(&u)) {
-                let _ = messages.try_send(Msg::Ipc {
-                    tab,
-                    origin,
-                    body: body.to_string(),
-                });
+        manager.connect_script_message_received(Some("ipc"), move |manager, message| {
+            if let Some(body) = message.js_value() {
+                heard(manager, &body.to_string());
             }
         });
     }
     let dialogs = tx.clone();
-    view.connect_script_dialog(move |view, dialog| {
+    view.connect_script_dialog(move |_, dialog| {
         let message = dialog.message().map(|m| m.to_string()).unwrap_or_default();
         let kind = match dialog.dialog_type() {
             ScriptDialogType::Alert => AskKind::Alert(message),
@@ -209,7 +306,7 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
             // A confirm, and the page asking to be let go of.
             _ => AskKind::Confirm(message),
         };
-        let site = view.uri().map(|u| site_of(&u)).unwrap_or_default();
+        let site = site_of(&address(tab));
         // No panel to ask: WebKitGTK's own dialog, as before.
         ask(tab, &dialogs, site, kind, Waiting::Dialog(dialog.clone()))
     });
@@ -218,7 +315,7 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
     // site is refused: `agent.js` checks the element again before it acts, but the page's own
     // handlers can still move the form in between.
     let guarded = tx.clone();
-    view.connect_decide_policy(move |view, decision, kind| {
+    view.connect_decide_policy(move |_, decision, kind| {
         use webkit2gtk::{
             NavigationPolicyDecisionExt as _, NavigationType, PolicyDecisionExt as _,
             PolicyDecisionType, URIRequestExt as _, glib::Cast as _,
@@ -252,7 +349,7 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
             return true;
         }
         // A link out of a site's page goes to the person's own browser (`site`).
-        let here = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        let here = address(tab);
         if action.navigation_type() == NavigationType::LinkClicked
             && super::site::leaves(tab, &here, &target)
         {
@@ -274,7 +371,7 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
             .and_then(|r| r.uri())
             .map(|u| u.to_string())
             .unwrap_or_default();
-        let current = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        let current = address(tab);
         let foreign = match (super::origin_of(&url), super::origin_of(&current)) {
             (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
             _ => false,
@@ -360,16 +457,22 @@ pub fn plays_media(built: &wry::WebView) -> bool {
     view.is_playing_audio() || captures(&view)
 }
 
-/// Call `show` once popup `view` is to show, with the size its page asked for, if it did.
+/// Call `show` once popup `view` is to show, with the size its page asked for, if it did. Call
+/// inside `create`: WebKitGTK puts the size asked for on the view as that signal returns, and by
+/// the time the view is to show it has put one there whether or not one was.
 pub fn when_ready(view: &webkit2gtk::WebView, show: impl Fn(Option<(f64, f64)>) + 'static) {
-    view.connect_ready_to_show(move |view| {
+    let asked = Rc::new(Cell::new(None));
+    let (kept, made) = (asked.clone(), view.downgrade());
+    // Ahead of WebKit's own work, which comes at a lower priority.
+    glib::idle_add_local_full(glib::Priority::HIGH, move || {
         use webkit2gtk::WindowPropertiesExt as _;
-        let size = view.window_properties().and_then(|p| {
-            let asked = p.geometry();
-            asked_size(asked.width(), asked.height())
-        });
-        show(size);
+        if let Some(properties) = made.upgrade().and_then(|v| v.window_properties()) {
+            let size = properties.geometry();
+            kept.set(asked_size(size.width(), size.height()));
+        }
+        glib::ControlFlow::Break
     });
+    view.connect_ready_to_show(move |_| show(asked.get()));
 }
 
 /// A window's size as WebKitGTK gives it: nothing where the page asked for none.
@@ -533,7 +636,15 @@ fn as_webkit_error(domain: &str, code: i32) -> (&str, i64) {
 /// The site a page is on, as the bar names it: its host (and port, when it has one of its own),
 /// or its scheme (`file`), as `webkit.rs` names it from WebKit's origin.
 fn site_of(url: &str) -> String {
-    let (scheme, rest) = url.split_once("://").unwrap_or((url, ""));
+    let (scheme, rest) = url.split_once(':').unwrap_or((url, ""));
+    // A document a page made has that page's site in its address (`blob:https://…`).
+    if scheme.eq_ignore_ascii_case("blob") {
+        return site_of(rest);
+    }
+    // No host (`about:blank`, `data:`): whatever else is in there isn't one.
+    let Some(rest) = rest.strip_prefix("//") else {
+        return scheme.to_string();
+    };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
     if host.is_empty() {
@@ -547,7 +658,8 @@ fn site_of(url: &str) -> String {
 mod tests {
     use super::super::asks::AskKind;
     use super::{
-        PopupGoes, as_webkit_error, asked_size, media_kind, png_of, popup_goes, rgba_of, site_of,
+        PopupGoes, as_webkit_error, asked_size, media_kind, png_of, popup_goes, rgba_of, senders,
+        site_of,
     };
 
     #[test]
@@ -607,6 +719,27 @@ mod tests {
         assert_eq!(site_of("http://localhost:3000/"), "localhost:3000");
         assert_eq!(site_of("https://user@host.dev/x"), "host.dev");
         assert_eq!(site_of("file:///tmp/a.html"), "file");
+        assert_eq!(site_of("blob:https://example.com/1-2"), "example.com");
+        assert_eq!(site_of("data:text/html,https://example.com/"), "data");
+        assert_eq!(site_of("about:blank"), "about");
+        assert_eq!(site_of(""), "");
+    }
+
+    #[test]
+    fn a_message_on_a_shared_manager_is_its_own_pages() {
+        let two = ["https://example.com/", "https://login.example.org/?a=1"];
+        let from = |url: &str| senders(&two, &format!(r#"{{"t":"meta","url":"{url}"}}"#));
+        assert_eq!(from("https://login.example.org/?a=1"), [1]);
+        assert_eq!(from("https://example.com/"), [0]);
+        assert!(from("https://example.net/").is_empty());
+        // One page alone needn't say where it is.
+        assert_eq!(senders(&two[..1], "anything"), [0]);
+        // Trek's own page doesn't say; another page that doesn't is nobody's.
+        assert_eq!(
+            senders(&["trek://newtab/", two[1]], r#"{"t":"servers"}"#),
+            [0]
+        );
+        assert!(senders(&two, r#"{"t":"servers"}"#).is_empty());
     }
 
     #[test]

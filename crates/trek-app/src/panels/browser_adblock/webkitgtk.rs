@@ -346,11 +346,15 @@ pub fn apply(wv: &wry::WebView, remove: &[List], add: &[List]) {
 
 /// `apply`, on WebKitGTK's own view.
 pub fn apply_to(view: &webkit2gtk::WebView, remove: &[List], add: &[List]) {
-    let Some(manager) = view.user_content_manager() else {
-        return;
-    };
+    if let Some(manager) = view.user_content_manager() {
+        apply_on(&manager, remove, add);
+    }
+}
+
+/// `apply`, on the content manager one or more views have.
+pub fn apply_on(manager: &webkit2gtk::UserContentManager, remove: &[List], add: &[List]) {
     let raw: *mut ffi::WebKitUserContentManager = manager.to_glib_none().0;
-    // SAFETY: the view's live manager, and live lists; WebKit takes references of its own.
+    // SAFETY: a live manager, and live lists; WebKit takes references of its own.
     unsafe {
         for list in remove {
             ffi::webkit_user_content_manager_remove_filter(raw, list.0.as_ptr());

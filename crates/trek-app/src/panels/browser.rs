@@ -938,8 +938,9 @@ type PopupConfig = std::convert::Infallible;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 thread_local! {
-    /// Popup views made inside WebKit's call, until the panel takes them (`Msg::Popup`).
-    static POPUPS: RefCell<HashMap<u64, wry::WebView>> = RefCell::default();
+    /// Popup views made inside WebKit's call, with the tab that opened each, until the panel takes
+    /// them (`Msg::Popup`).
+    static POPUPS: RefCell<HashMap<u64, (u64, wry::WebView)>> = RefCell::default();
 }
 
 /// Events from the native views, bridged onto the GPUI thread.
@@ -2137,9 +2138,10 @@ mod gtk_context {
                 Box::into_raw(Box::new(wry::WebContext::new(Some(dir))))
             });
             // SAFETY: the context is leaked, so it lives as long as the app; only `build_view`
-            // takes it, on the main thread, for the one builder it makes and builds right away
-            // (it isn't called again meanwhile: a Linux popup is a tab made later), so no two of
-            // these borrows are ever alive at once.
+            // takes it, on the main thread, for the one builder it makes and builds right away.
+            // It isn't called again meanwhile: a popup's view is made inside WebKitGTK's `create`
+            // signal, which only GTK's loop brings, and nothing runs that loop while a view is
+            // built. So no two of these borrows are ever alive at once.
             (unsafe { &mut *ptr }, first)
         })
     }
@@ -2903,14 +2905,19 @@ impl BrowserPanel {
             profile,
         )?;
         let view = built.webview();
-        POPUPS.with(|p| p.borrow_mut().insert(id, built));
+        webkitgtk::opened_by(id, opener);
+        POPUPS.with(|p| p.borrow_mut().insert(id, (opener, built)));
         webkitgtk::when_ready(&view, move |size| {
-            let _ = tx.try_send(Msg::Popup {
+            let popup = Msg::Popup {
                 id,
                 opener,
                 url: url.clone(),
                 size,
-            });
+            };
+            if tx.try_send(popup).is_err() {
+                // The Browser is gone. Not here: this is the view's own signal.
+                gtk::glib::idle_add_local_once(move || Self::drop_popup(id));
+            }
         });
         Some(view)
     }
@@ -2946,7 +2953,7 @@ impl BrowserPanel {
             None,
         )?;
         let view = webkit::web_view(&built);
-        POPUPS.with(|p| p.borrow_mut().insert(id, built));
+        POPUPS.with(|p| p.borrow_mut().insert(id, (opener, built)));
         let _ = tx.try_send(Msg::Popup {
             id,
             opener,
@@ -3382,9 +3389,35 @@ impl BrowserPanel {
             browser_adblock::page::remove(id);
         }
         #[cfg(target_os = "linux")]
-        browser_adblock::page::remove(id);
+        {
+            browser_adblock::page::remove(id);
+            webkitgtk::forget(id);
+            // Popups it opened that haven't shown yet have no tab to show over.
+            let waiting: Vec<u64> = POPUPS.with_borrow(|p| {
+                let of_this = p.iter().filter(|(_, (opener, _))| *opener == id);
+                of_this.map(|(popup, _)| *popup).collect()
+            });
+            waiting.into_iter().for_each(Self::drop_popup);
+        }
         #[cfg(windows)]
         webview2::unhook(id);
+    }
+
+    /// Let go of popup `id`, which no panel took.
+    #[cfg(target_os = "linux")]
+    fn drop_popup(id: u64) {
+        if let Some(view) = POPUPS.with(|p| p.borrow_mut().remove(&id)) {
+            drop(view);
+            Self::popup_gone(id);
+        }
+    }
+
+    /// Popup `id`'s view is gone before it was a tab.
+    #[cfg(target_os = "linux")]
+    fn popup_gone(id: u64) {
+        site::forget(id);
+        browser_adblock::page::remove(id);
+        webkitgtk::forget(id);
     }
 
     /// The tab in front was in front until now (it's going to the back, or a sweep looks).
@@ -3853,14 +3886,14 @@ impl BrowserPanel {
                 size,
             } => {
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
-                if let Some(built) = POPUPS.with(|p| p.borrow_mut().remove(&id)) {
+                if let Some((_, built)) = POPUPS.with(|p| p.borrow_mut().remove(&id)) {
                     // Linux: a link out of a site's page that its script opened, which only now is
                     // known to ask for no size (one that does is a sign-in window, and stays):
                     // the person's own browser has it, as on the Mac.
                     #[cfg(target_os = "linux")]
                     if size.is_none() && self.site_leaves(opener, &url) {
                         drop(built);
-                        site::forget(id);
+                        Self::popup_gone(id);
                         self.handle(Msg::Outside(url), window, cx);
                         return;
                     }
@@ -5815,7 +5848,7 @@ impl BrowserPanel {
                     this.sync_views(cx);
                 }),
             )
-            // Counted by the capture build's checks (a page's popup is a tab of its own on Linux).
+            // Counted by the capture build's checks (a page's popup without a size is a tab of its own).
             .test_support()
             .into_any_element()
     }
