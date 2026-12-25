@@ -314,11 +314,15 @@ fn a_pick_elsewhere_leaves_an_unsent_threads_own() {
         });
 
         // A new thread elsewhere starts on the last one, while it's signed in.
-        assert_eq!(draft_in(&trek, cx, None), (mock(), Some(home.clone())));
+        let new_thread = |cx: &mut TestAppContext| {
+            draft_in(&trek, cx, Some(project.clone()));
+            draft_in(&trek, cx, None)
+        };
+        assert_eq!(new_thread(cx), (mock(), Some(home.clone())));
         reports(&trek, cx, &home, AgentStatus::default());
-        assert_eq!(draft_in(&trek, cx, None), (mock(), None));
+        assert_eq!(new_thread(cx), (mock(), None));
         reports(&trek, cx, &home, signed_in(1., None));
-        assert_eq!(draft_in(&trek, cx, None), (mock(), Some(home.clone())));
+        assert_eq!(new_thread(cx), (mock(), Some(home.clone())));
 
         // In the editor's composer a pick applies at once, and counts all the same.
         trek.update(cx, |ws, cx| {
