@@ -246,7 +246,7 @@ impl Workspace {
                 )));
             }
             Some(m) => Some(m.clone()),
-            None => crate::composer::default_model(&models).map(|m| m.id.clone()),
+            None => self.default_model_for(&agent).map(|m| m.id),
         };
         let mut effort = match req.effort.as_deref() {
             Some(e) => trek_core::Effort::parse(e)

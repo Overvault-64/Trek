@@ -38,7 +38,10 @@ pub struct AcpInfo {
 fn launch_spec(agent: &AgentId) -> Result<(PathBuf, Vec<String>, String)> {
     // Tests talk to a stand-in agent (the fake-acp binary from trek-test-fixtures).
     #[cfg(test)]
-    if *agent == AgentId::Acp(tests::FAKE.into()) {
+    if [tests::FAKE, tests::FAKE_OPENCODE]
+        .map(|id| AgentId::Acp(id.into()))
+        .contains(agent)
+    {
         return Ok((trek_test_fixtures::bin("fake-acp"), vec![], "Fake".into()));
     }
     let (binary, args, name, hint): (&str, Vec<&str>, String, &str) = match agent {
@@ -1527,6 +1530,8 @@ pub async fn run(
     let mut opened = None;
     // The saved conversation can't be reopened: the session starts over, and the user is told.
     let mut lost = false;
+    // The session reopened has a conversation in it, so the model it's on is that one's.
+    let mut talked = false;
     if let Some(id) = &config.resume {
         if init["agentCapabilities"]["loadSession"] == true {
             let params = json!({ "sessionId": id, "cwd": cwd, "mcpServers": mcp });
@@ -1535,6 +1540,7 @@ pub async fn run(
                 .await?
             {
                 Ok(r) => {
+                    talked = backlog.iter().any(is_conversation);
                     drop_replay(&mut backlog);
                     opened = Some((id.clone(), r));
                 }
@@ -1608,10 +1614,20 @@ pub async fn run(
     let mut ctl = controls(&result);
     let mut model = ctl.current_model.clone();
     let mut switched = None;
+    // OpenCode starts a session nobody named a model for on one of its own choosing, maybe a paid
+    // one: it goes on the user's choice or a checked free one instead, or nothing is sent.
+    let unnamed = config.model.is_none() && is_opencode(&config.agent) && !talked;
+    let wanted = match unnamed {
+        true => {
+            let own = crate::opencode::own_model();
+            crate::opencode_free::start_on(&[own.as_deref()], &ctl.models)
+        }
+        false => config.model.clone(),
+    };
     // A model the agent won't switch to (one the account's plan hasn't, say) is said in the
     // agent's words, with the one the session is on instead: never a silent fallback.
     let mut refused_model = None;
-    if let Some(want) = config.model.as_ref().filter(|m| model.as_ref() != Some(*m))
+    if let Some(want) = wanted.as_ref().filter(|m| model.as_ref() != Some(*m))
         && let Some((method, params)) = model_request(&ctl, &session_id, want)
     {
         match agent.call(method, params, &fs, &mut backlog, setup).await {
@@ -1683,11 +1699,18 @@ pub async fn run(
     for notice in left_out {
         events.send(AgentEvent::Notice(notice)).await?;
     }
-    let mut unset = FreeUnset::of(
-        config.model.as_deref(),
-        model.as_deref(),
-        refused_model.as_ref().map(|(_, why, gone)| (why, *gone)),
-    );
+    let mut unset = match &wanted {
+        None if unnamed => Some(ModelUnset {
+            why: said!("error-no-model-to-start-on"),
+            gone: true,
+        }),
+        _ => ModelUnset::of(
+            is_opencode(&config.agent),
+            wanted.as_deref(),
+            model.as_deref(),
+            refused_model.as_ref().map(|(_, why, gone)| (why, *gone)),
+        ),
+    };
     if let Some((want, why, _)) = refused_model.filter(|_| unset.is_none()) {
         let mut notice = model_refused(&agent.name, &want, why);
         if let Some(on) = &model {
@@ -1829,7 +1852,7 @@ pub async fn run(
                                 }
                             }
                         }
-                        unset = FreeUnset::of(Some(&model), s.model.as_deref(), why.as_ref().map(|(w, gone)| (w, *gone)));
+                        unset = ModelUnset::of(is_opencode(&config.agent), Some(&model), s.model.as_deref(), why.as_ref().map(|(w, gone)| (w, *gone)));
                         if let Some((method, params)) = effort_change(&ctl, &s.session_id, effort)
                             && let Ok(r) = agent.call(method, params, &fs, &mut backlog, wait).await?
                         {
@@ -1920,39 +1943,51 @@ fn model_refused(agent: &str, model: &str, why: Said) -> Said {
     )
 }
 
+/// `agent` is OpenCode, which answers on a model of its own choosing when none is set.
+fn is_opencode(agent: &AgentId) -> bool {
+    #[cfg(test)]
+    if *agent == AgentId::Acp(tests::FAKE_OPENCODE.into()) {
+        return true;
+    }
+    *agent == AgentId::OpenCode
+}
+
 /// Whether an agent's refusal of a model says it has none of that name (OpenCode: -32602, "model
 /// not found"), rather than that something went wrong with switching to it.
 fn no_such_model(e: &Value) -> bool {
     e["code"].as_i64() == Some(-32602) || rpc_message(e).to_lowercase().contains("not found")
 }
 
-/// The free model of OpenCode's that was asked for isn't the one the session runs on: nothing is
-/// sent, as the one it does run on may be paid, and nobody picked it.
-struct FreeUnset {
+/// The session isn't on the model of OpenCode's that was asked for, or none was and there's none to
+/// start on: nothing is sent, as the one it does run on may be paid, and nobody picked it.
+struct ModelUnset {
     why: Said,
     /// OpenCode doesn't have it any more: asking again changes nothing.
     gone: bool,
 }
 
-impl FreeUnset {
-    /// `wanted` was asked for and `refused`, with those words and as one there isn't or not, or the session is `on` another. A
-    /// refusal counts whatever it was on before: OpenCode answers the next prompt on a model of
-    /// its own choosing then, that one's own too when it's the one that went.
+impl ModelUnset {
+    /// `wanted` was asked for and `refused`, with those words and as one there isn't or not, or
+    /// it's a free one and the session is `on` another. A refusal by OpenCode (`opencode`) counts
+    /// whatever was wanted and whatever it was on before: OpenCode answers the next prompt on a
+    /// model of its own choosing then, that one's own too when it's the one that went.
     fn of(
+        opencode: bool,
         wanted: Option<&str>,
         on: Option<&str>,
         refused: Option<(&Said, bool)>,
-    ) -> Option<FreeUnset> {
-        let wanted = wanted.filter(|w| crate::opencode_free::picked_free(w))?;
+    ) -> Option<ModelUnset> {
+        let wanted = wanted
+            .filter(|w| crate::opencode_free::picked_free(w) || (opencode && refused.is_some()))?;
         if refused.is_none() && on == Some(wanted) {
             return None;
         }
         Some(match refused {
-            Some((why, false)) => FreeUnset {
+            Some((why, false)) => ModelUnset {
                 why: said!("error-free-model-refused", model = wanted, why = why),
                 gone: false,
             },
-            _ => FreeUnset {
+            _ => ModelUnset {
                 why: said!("error-free-model-gone", model = wanted),
                 gone: true,
             },
@@ -1968,6 +2003,14 @@ fn plan_refusal(agent: &str, has_plan_mode: bool, read_only: bool) -> Said {
         (false, false) => said!("error-plan-missing", agent = agent),
         (false, true) => said!("error-plan-missing-read-only", agent = agent),
     }
+}
+
+/// `v` is a message of the conversation `session/load` replays.
+fn is_conversation(v: &Value) -> bool {
+    matches!(
+        v["params"]["update"]["sessionUpdate"].as_str(),
+        Some("user_message_chunk" | "agent_message_chunk")
+    )
 }
 
 /// `session/load` replays the conversation as updates; the transcript already has it. Session
@@ -2732,6 +2775,8 @@ mod tests {
 
     /// The ACP agent id that runs the fake-acp fixture binary (see `launch_spec`).
     pub(super) const FAKE: &str = "test-fake";
+    /// The same, taken for OpenCode (`is_opencode`).
+    pub(super) const FAKE_OPENCODE: &str = "test-opencode";
 
     /// The fake agent's id, once its binary exists. A `cargo test -p trek-agents` run on a cold
     /// target builds it on first use, and that build must not count against the 20 s a test then
@@ -3364,6 +3409,84 @@ mod tests {
         assert!(!ends[1].contains("wasn't sent"), "{ends:?}");
         assert!(ends[2].contains(&unsent("opencode/old-free")), "{ends:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The model a session on OpenCode opens on when nobody named one, for what OpenCode `offers`
+    /// (paid ones first, and on one), and how its first turn ends.
+    fn opencode_unnamed(tag: &str, offers: &[&str]) -> (Option<String>, String) {
+        trek_test_fixtures::bin("fake-acp");
+        let dir = std::env::temp_dir().join(format!("trek-acp-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        trek_core::paths::isolate(dir.join("data"));
+        let models: serde_json::Map<String, Value> =
+            offers.iter().map(|m| (m.to_string(), json!([]))).collect();
+        let offer = json!({ "models": models, "current": offers[0] });
+        std::fs::write(dir.join("fake-acp-config.json"), offer.to_string()).unwrap();
+        let h = crate::start(SessionConfig {
+            agent: AgentId::Acp(FAKE_OPENCODE.into()),
+            cwd: dir.clone(),
+            model: None,
+            effort: Effort::Off,
+            hand_holding: HandHolding::Auto,
+            plan: false,
+            read_only: false,
+            resume: None,
+            resume_at: None,
+            fork: false,
+            recap: None,
+            fast: None,
+            mcp_servers: vec![],
+            instructions: None,
+            read_dirs: vec![],
+            claude_extra_tools: false,
+            compact_claude_at: None,
+            script: false,
+            transcript: None,
+            bot: None,
+        });
+        let said = trek_core::runtime().block_on(async {
+            let prompt = Command::Prompt {
+                text: "hi".into(),
+                images: vec![],
+            };
+            h.commands.send(prompt).await.unwrap();
+            let mut on = None;
+            loop {
+                match next_event(&h, &dir).await {
+                    AgentEvent::Started { model, .. } => on = model,
+                    AgentEvent::TurnComplete { error } => {
+                        let _ = h.commands.send(Command::Shutdown).await;
+                        break (on, error.map(|e| e.to_string()).unwrap_or_default());
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let log = std::fs::read_to_string(dir.join("acp-log.jsonl")).unwrap();
+        let sent = log.contains(r#""method":"session/prompt""#);
+        assert_eq!(sent, !said.1.contains("wasn't sent"), "{said:?}\n{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+        said
+    }
+
+    /// OpenCode's own pick for a session is never run on: a checked free model is, or nothing.
+    #[test]
+    fn opencode_never_answers_on_a_model_nobody_named() {
+        if crate::opencode::own_model().is_some() {
+            return eprintln!("skipped: this computer's OpenCode config names a model");
+        }
+        let checked = [
+            "opencode/gpt-5",
+            "opencode/big-pickle",
+            "opencode/hy4-flash-free",
+        ];
+        let (on, end) = opencode_unnamed("unnamed-checked", &checked);
+        assert_eq!(on.as_deref(), Some("opencode/hy4-flash-free"));
+        assert!(!end.contains("wasn't sent"), "{end}");
+        let unread = ["opencode/gpt-5", "opencode/deepseek-v5-free"];
+        let (_, end) = opencode_unnamed("unnamed-none", &unread);
+        assert!(crate::opencode_free::nothing_to_start_on(&end), "{end}");
     }
 
     /// A session asked to start on a model the agent won't switch to (one the account's plan
@@ -4022,7 +4145,8 @@ mod tests {
         assert!(free_limit(&json!({ "data": { "errorName": "provider.error" } })).is_none());
     }
 
-    /// A free model is run on or nothing is; anyone else's choice of model isn't touched.
+    /// A free model is run on or nothing is, and so is any model OpenCode turns down; another
+    /// agent's isn't touched.
     #[test]
     fn a_free_model_that_was_refused_stops_the_next_prompt() {
         let missing = json!({ "code": -32602, "message": "model not found" });
@@ -4033,21 +4157,25 @@ mod tests {
         let missing = Said::from(rpc_message(&missing));
         let slow = Said::from("it took too long".to_string());
         let a = "opencode/a-free";
-        assert!(FreeUnset::of(Some(a), Some(a), None).is_none());
+        let of = ModelUnset::of;
+        assert!(of(true, Some(a), Some(a), None).is_none());
         assert!(
-            FreeUnset::of(Some(a), Some("opencode/gpt-5"), None)
+            of(true, Some(a), Some("opencode/gpt-5"), None)
                 .unwrap()
                 .gone
         );
         // Refused while the session was on it (asked for again with another effort).
-        let again = FreeUnset::of(Some(a), Some(a), Some((&missing, true))).unwrap();
+        let again = of(true, Some(a), Some(a), Some((&missing, true))).unwrap();
         assert!(again.gone && again.why.contains("doesn't offer opencode/a-free any more"));
-        let passing = FreeUnset::of(Some(a), None, Some((&slow, false))).unwrap();
+        let passing = of(true, Some(a), None, Some((&slow, false))).unwrap();
         assert!(!passing.gone && passing.why.contains("it took too long"));
         for other in ["opencode/gpt-5", "anthropic/claude", "opencode-go/glm-5"] {
-            assert!(FreeUnset::of(Some(other), None, Some((&missing, true))).is_none());
+            let refused = Some((&missing, true));
+            assert!(of(true, Some(other), Some("opencode/x"), refused).is_some());
+            assert!(of(true, Some(other), Some("opencode/x"), None).is_none());
+            assert!(of(false, Some(other), None, refused).is_none());
         }
-        assert!(FreeUnset::of(None, Some("opencode/gpt-5"), None).is_none());
+        assert!(of(true, None, Some("opencode/gpt-5"), None).is_none());
     }
 
     #[test]

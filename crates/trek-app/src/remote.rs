@@ -1676,8 +1676,9 @@ impl Workspace {
             }
             if agent != prefs.agent {
                 // Another agent starts on its default model, as its model menu shows first.
-                prefs.model =
-                    crate::composer::default_model(&self.models_for(&agent)).map(|m| m.id.clone());
+                // OpenCode may have none it's safe to start on: the user picks one then, and a
+                // message sent before that isn't answered on another.
+                prefs.model = self.default_model_for(&agent).map(|m| m.id);
                 prefs.agent = agent;
             }
         }
@@ -1689,6 +1690,7 @@ impl Workspace {
                     prefs.agent.display_name()
                 )));
             }
+            self.chose_model(&prefs.agent, model, cx);
             prefs.model = Some(model.clone());
         }
         if let Some(effort) = &req.effort {
@@ -2711,8 +2713,8 @@ impl Workspace {
             .into_iter()
             .map(|agent| {
                 let infos = self.models_for(&agent);
-                // The one the model menu starts on (the newest Opus for Claude Code, else the first).
-                let default_model = crate::composer::default_model(&infos).map(|m| m.id.clone());
+                // The one the model menu starts on (the newest Opus for Claude Code, say).
+                let default_model = self.default_model_for(&agent).map(|m| m.id);
                 let models = infos
                     .into_iter()
                     .map(|m| tr::ModelOption {

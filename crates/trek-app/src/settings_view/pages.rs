@@ -518,6 +518,10 @@ impl SettingsView {
             Some(model_id.clone()),
             move |m: Option<String>, cx| {
                 w.update(cx, |ws, cx| {
+                    if let Some(m) = &m {
+                        let agent = AgentId::from_key(&ws.settings.general.default_agent);
+                        ws.chose_model(&agent, m, cx);
+                    }
                     ws.settings.general.default_model = m.clone();
                     if matches!(ws.route, Route::Draft { .. }) {
                         ws.draft_prefs.model = m;
