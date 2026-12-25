@@ -2045,7 +2045,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&empty);
         let why = own_speech_model(Some(&empty)).unwrap_err();
         assert!(
-            why.contains("clicking the mic in Trek's composer once downloads it (141 MB)")
+            why.contains("the mic in Trek's composer offers to download it (141 MB)")
                 || why.contains("AVX2"),
             "{why}"
         );

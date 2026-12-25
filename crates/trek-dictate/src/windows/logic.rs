@@ -391,7 +391,7 @@ mod tests {
         use crate::local::model::Fetch;
         assert_eq!(
             Problem::ModelOffline.sentence(),
-            "Dictation runs on this PC, but its speech model (141 MB) downloads the first time, and Trek couldn't reach the internet. Connect, then try again."
+            "Dictation runs on this PC, but its speech model (141 MB) has to be downloaded first, and Trek couldn't reach the internet. Connect, then try again."
         );
         assert_eq!(
             Problem::NoRoom.sentence(),

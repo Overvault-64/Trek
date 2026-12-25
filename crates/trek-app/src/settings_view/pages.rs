@@ -2072,6 +2072,7 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
+        let by_hand = self.workspace.read(cx).updates_by_hand();
         page.push(ui::group(
             vec![
                 Self::row(
@@ -2087,14 +2088,17 @@ impl SettingsView {
                     cx,
                 ),
                 Self::row("Check automatically", "Every 15 minutes, in the background.", self.switch("auto-check", s.updates.auto_check, |s, v| s.updates.auto_check = v), cx),
+            ]
+            .into_iter()
+            // Not for a .deb or the tarball, which nothing is downloaded for.
+            .chain((!by_hand).then(|| {
                 Self::row(
                     "Download automatically",
                     "Gets the update ready in the background. It installs when you restart or quit Trek, never while an agent is working.",
                     self.switch("auto-dl", s.updates.auto_download, |s, v| s.updates.auto_download = v),
                     cx,
-                ),
-            ]
-            .into_iter()
+                )
+            }))
             .chain(cfg!(windows).then(|| {
                 Self::row(
                     "Update while Trek is closed",

@@ -9,10 +9,10 @@
 //! take that ends with a sentence, a pause and "send it" goes in, and the message is sent a
 //! moment later unless it's stopped (`Phase::Sending`).
 //!
-//! Where dictation has to get ready first (the on-device engine of Windows and Linux downloading
-//! its speech model, the first time), the same row comes up while it does: what's happening and
-//! how far it's got, over a dotted line that fills as it goes, and ✕ to give up. On Linux the row
-//! asks before that (`Phase::Offering`): what dictation needs, its size on the button, and ✕.
+//! Where dictation needs a download first (the speech model of Windows' and Linux's on-device
+//! engine), the same row asks (`Phase::Offering`): what dictation needs, its size on the button,
+//! and ✕. While it downloads the row says what's happening and how far it's got, over a dotted
+//! line that fills as it goes, with ✕ to give up.
 //!
 //! The state machine, the preview and the level smoothing here are pure, so tests drive them
 //! without a microphone; `composer.rs` does the effects and `trek-dictate` the audio (macOS's

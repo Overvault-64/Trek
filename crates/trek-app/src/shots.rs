@@ -15,7 +15,7 @@
 //! `send <prompt>`, `attach <path>[|<path>…]` (into the main composer, as a drop: images as thumbnails, other files as tiles), `note text <markdown>|image <path>…|mode write|split|preview` (Notes; see `run`), `project <folder>` (added, and a draft in it), `diff` (the latest turn's changes in the Git tool),
 //! `pair` (a pairing code, its link written to `pair.txt`), `pair-phone [name]|leave` (a stand-in iPhone paired over the protocol, connected or gone), `heic-demo` (an iPhone photo made by the system's codec, attached), `open-link <trek:// link>` (as the system hands Trek one), `file <path> [contains <text>]` and `private <path>` (in the data folder unless absolute, `*name` for a name's end: there, holding `text`, and readable by the user alone), `second-launch <arg>` (Windows: Trek started again, handing `arg` over), `keep-working` / `show-main` (the windows closed with an agent at work, and the main one back), `freeze <seconds>` / `freeze told [n]` (the main thread held as a freeze holds it; the freeze watch told it, with a stacks file on a Mac), `close-main` (Windows: the close button's own path, with Keep Trek in the tray on), `badge <n>[+]` (the count on the app's icon), `count-all <id> <n>[+]` (`count` over every window), `tray off|on|<state>` (the system's tray or menu bar icon), `programs <name> <n>[+]` / `programs-ended` (programs running under Trek, then gone), `console-windows mark|new <n>` (Windows: console windows on screen), `native` (not translated or emulated), `banners mark|new <n>[+]` (Windows: banners in the notification center), `renders mark|<view> <n>+|<n>-|<=<view>…` (how often views drew, and frames no view drew for, `live`), `housekeeping hold|on` (the workspace's once-a-minute round held off, for at most 30 s, while renders are counted, or let run), `within <id>[*] <id>` (inside another, as drawn), `banner-permission off|restore` and `file-app <ext> on|off` (Windows: Trek's switch in the notification settings; a default app of the check's own), `cloud-file <abs-path> <text>|fetched <n>[+]|away|off` (Windows: a file that lives only in the cloud, from a sync provider of the check's own), `editor has <text>|note <text>` (the file in front shows it; the preview in front says it), `photos open|shown <0|1>|close` (Mac: the system's Photos picker as the + menu opens it, a sheet on the window), `bonjour on|found|off` (the phone server announced through the system's responder, under a name of the check's own, and found as a phone finds it), `programs-stop`, `motion on|system` (animations whatever the system asks, or back to its setting), `signed-out` (`gh`, as Trek starts it, has no login: a capture run never acts as the user), `self-contained` (no runtime from elsewhere loaded), `browser crash` / `browser expect crashed|failed[:<address>]|loaded|why:<word>|asked:<part>|nowhere:<part>|text-lacks:<words>|picking|heard:<answer>|picked:none|<part>…` (the page's process ended; the tab as the panel has it, and the reason Trek's page gives; what the bar asks, what any tab shows or holds, and the element picker; `browser` in `async fn browser`), `browser ask clear` / `browser composer-clear`, `pair-phone upload <name>` (the stand-in sends a file up), `push on|test|alert`, `push-to <port>` (every phone note, to a stand-in for ntfy on this computer), `new` (⌘N), `settled [on|off]`,
 //! `glass on|off`, `tint <0.2–0.95>`, `theme night|paper`, `title <text>` (renames the thread on screen), `dress <Agent>|<Fast model>|<Deep model>` or `dress off` (the mock agent under other names, for marketing frames of a whole window; captioned as examples wherever they're shown), `tools on|off|git|explorer|terminal|browser|sidechat|simulator`,
-//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `server-ask-demo [always|form]` (a remote server's question before it does something), `server-call <connection> <tool> <json>` (an agent's call to a connection of the profile, its answer in `server-call.json`), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|clear` (an update staged, for the updater's states with work running), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `workers-demo <state>` (made-up sub-agents and background work for it, for the sidebar's card), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
+//! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `server-ask-demo [always|form]` (a remote server's question before it does something), `server-call <connection> <tool> <json>` (an agent's call to a connection of the profile, its answer in `server-call.json`), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|deb|tarball|clear` (an update staged, for the updater's states with work running; `deb` and `tarball`: a new version said to a Linux install updated by hand), `reading on|off` (whether an answer is being read aloud, by a voice that hasn't given up), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `workers-demo <state>` (made-up sub-agents and background work for it, for the sidebar's card), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
 //! `wait <ms>` or `wait idle|permission|question|plan [cap ms]`, `wait file <path> [cap ms]` (until the app has written it), `wait formatted [cap ms]` (until Format Document's formatter has answered), `record <name> <ms> [fps]` (frames
 //! to `<name>.frames/` plus `<name>.ffconcat` for ffmpeg's concat demuxer; `record stop`, `record wait`),
 //! `editor on|off|root|view|panel|chat|ai|open …` (Trek IDE; see `run`), `terminal feed <text>|link <n>`
@@ -1633,6 +1633,16 @@ async fn artifacts(
     Ok(())
 }
 
+/// The ad blocker is on and blocks: its lists are read, and the web view has compiled them.
+fn blocker_ready(state: &serde_json::Value) -> bool {
+    let b = &state["blocker"];
+    b["on"] == true
+        && b["ready"] == true
+        && b["busy"].is_null()
+        && b["error"].is_null()
+        && b["stats"]["webkit_lists"].as_u64().is_some_and(|n| n > 0)
+}
+
 /// `browser expect`'s conditions on the Browser's state (`shots_state`): one of them, `want`.
 fn expect_state(state: &serde_json::Value, url: &str, want: &str) -> anyhow::Result<()> {
     match want.split_once(':').unwrap_or((want, "")) {
@@ -1713,6 +1723,16 @@ fn expect_state(state: &serde_json::Value, url: &str, want: &str) -> anyhow::Res
             state["pick_heard"].as_str() == Some(answer),
             "browser expect: the picker last answered {}, not {answer:?} ({url})",
             state["pick_heard"]
+        ),
+        ("blocker", "ready") => anyhow::ensure!(
+            blocker_ready(state),
+            "browser expect: the ad blocker isn't ready ({})",
+            state["blocker"]
+        ),
+        ("blocker", "off") => anyhow::ensure!(
+            state["blocker"]["on"] == false,
+            "browser expect: the ad blocker is on ({})",
+            state["blocker"]
         ),
         ("crashed", _) => anyhow::ensure!(
             state["crashed"] == true,
@@ -2043,14 +2063,22 @@ async fn browser(
         // `waiting` from Trek's own world, `pick`, `cancel`, `gone`); `picked:none` (no element
         // picked in the composer), `picked:<part>` (one or more, each on an address with that in
         // it).
+        //
+        // `blocker:ready` (the ad blocker is on, its lists read and compiled, waited for up to
+        // four minutes: the first time downloads them) and `blocker:off` (it is off).
         "expect" => {
             let mut state =
                 main.update(cx, |_, window, cx| panel.read(cx).shots_state(window, cx))?;
             // A page from the network comes when it comes: one still on its way is waited for.
             let asked = Instant::now();
-            while rest.split_whitespace().any(|want| want == "loaded")
+            // So are the ad blocker's lists, which are downloaded and compiled once.
+            while (rest.split_whitespace().any(|want| want == "loaded")
                 && state["loading"] == true
-                && asked.elapsed() < Duration::from_secs(20)
+                && asked.elapsed() < Duration::from_secs(20))
+                || (rest.split_whitespace().any(|want| want == "blocker:ready")
+                    && !blocker_ready(&state)
+                    && state["blocker"]["error"].is_null()
+                    && asked.elapsed() < Duration::from_secs(240))
             {
                 cx.background_executor()
                     .timer(Duration::from_millis(250))
@@ -3072,6 +3100,15 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     }
     if verb == "update-demo" {
         return update_demo(ws, arg, cx);
+    }
+    if verb == "reading" {
+        let on = crate::speech::playing(cx).is_some();
+        match arg.trim() {
+            "on" => anyhow::ensure!(on, "reading: nothing is being read aloud"),
+            "off" => anyhow::ensure!(!on, "reading: an answer is still being read aloud"),
+            other => anyhow::bail!("reading {other}? (on|off)"),
+        }
+        return Ok(());
     }
     if verb == "resume-demo" {
         return resume_demo(ws, arg, cx);
@@ -7211,7 +7248,8 @@ fn import_demo(ws: &Entity<Workspace>, cx: &mut App) -> anyhow::Result<()> {
 /// Send to agent can be seen with nothing going to GitHub. States: failed, failed-more (another
 /// check fails on the commit), again (a new commit fails, each time), cancelled (the run was, its
 /// summary failing), cancelled-failed (after a check had failed), pending, passing, auto (the
-/// project sends by itself), off (it doesn't), offline.
+/// project sends by itself), off (it doesn't), offline. looked: passing, on a pull request the
+/// thread only looked at. merged: someone merged it on GitHub, and nothing tells Trek.
 fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
     let dir = trek_core::paths::data_dir().join("checks-demo");
     std::fs::create_dir_all(&dir)?;
@@ -7277,7 +7315,7 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
             ],
         ),
         "pending" => (oid_after, vec![running]),
-        "passing" => (
+        "passing" | "looked" | "merged" => (
             oid_after,
             vec![
                 check("clippy", "SUCCESS", 1),
@@ -7300,11 +7338,15 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
         "additions": 42, "deletions": 7, "statusCheckRollup": checks,
         "commits": [],
     });
-    std::fs::write(dir.join("view.json"), view.to_string())?;
     // What `pr view` says once the made-up `gh` has been asked to merge (the card's Merge).
     let mut merged = view.clone();
     merged["state"] = "MERGED".into();
     std::fs::write(dir.join("merged.json"), merged.to_string())?;
+    if arg == "merged" {
+        std::fs::write(dir.join("view.json"), merged.to_string())?;
+        return Ok(());
+    }
+    std::fs::write(dir.join("view.json"), view.to_string())?;
     std::fs::write(
         dir.join("log.txt"),
         "clippy\tRun clippy\t2026-11-05T10:00:00.1234567Z ##[group]Run cargo clippy -- -D warnings\n         clippy\tRun clippy\t2026-11-05T10:00:41.1234567Z error: this `if` has identical blocks\n         clippy\tRun clippy\t2026-11-05T10:00:41.2234567Z   --> crates/auth/src/session.rs:88:5\n         clippy\tRun clippy\t2026-11-05T10:00:41.3234567Z error: could not compile `auth` (lib)\n         clippy\tRun clippy\t2026-11-05T10:00:41.4234567Z ##[error]Process completed with exit code 101.\n",
@@ -7351,7 +7393,9 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
         }
         // A card in the transcript, as `gh pr create` leaves it, the first time.
         let url = "https://github.com/acme/web/pull/128";
-        let row = crate::pr_card::row_id(url);
+        // One it opened is known by its address, one it looked at by its number.
+        let opened = arg != "looked";
+        let row = crate::pr_card::row_id(if opened { url } else { "128" });
         if let Some(live) = ws.live.get_mut(&id) {
             let has = live
                 .items
@@ -7367,7 +7411,7 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
                     base: "main".into(),
                     repo_dir: dir.display().to_string(),
                     phase: crate::pr_card::Phase::Open,
-                    opened: true,
+                    opened,
                     created_ms: crate::pr_card::now_ms(),
                     ..Default::default()
                 };
@@ -7383,6 +7427,9 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
                 ws.pr_checks_saw(&id, &row, &card, cx);
             }
         }
+        if !opened {
+            ws.watch_pr(&id, &row, cx);
+        }
         ws.pr_checks_look_now(&id, url, cx);
         cx.emit(crate::workspace::WorkspaceEvent::Transcript {
             id: id.to_string(),
@@ -7393,9 +7440,10 @@ fn checks_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
     Ok(())
 }
 
-/// `update-demo ready|wait|later|clear`: an update staged, as this build couldn't get one any other
+/// `update-demo ready|wait|later|deb|tarball|clear`: an update staged, as this build couldn't get one any other
 /// way (a dev build can't update itself), to look at what the updater says with work running. The
-/// staged path names nothing: Install now only fails, as this isn't an app bundle anyway.
+/// staged path names nothing: Install now only fails, as this isn't an app bundle anyway. `deb` and
+/// `tarball`: what a Linux install that updates by hand says of a new version.
 fn update_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Result<()> {
     use crate::workspace::{UpdateAction, UpdateStatus};
     ws.update(cx, |ws, cx| {
@@ -7419,11 +7467,25 @@ fn update_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
                 ws.updater.status = ready;
                 ws.run_update_action(UpdateAction::Later, cx);
             }
+            by_hand @ ("deb" | "tarball") => {
+                use trek_core::update::Blocker;
+                ws.blocked = Some(Some(match by_hand {
+                    "deb" => Blocker::Packaged,
+                    _ => Blocker::NotAppImage,
+                }));
+                ws.updater.later = None;
+                ws.updater.status = UpdateStatus::Available {
+                    version: "9.9.9".into(),
+                };
+            }
             "clear" => {
+                ws.blocked = None;
                 ws.updater.later = None;
                 ws.updater.status = UpdateStatus::Idle;
             }
-            other => anyhow::bail!("update-demo: unknown state {other:?} (ready|wait|later|clear)"),
+            other => anyhow::bail!(
+                "update-demo: unknown state {other:?} (ready|wait|later|deb|tarball|clear)"
+            ),
         }
         cx.notify();
         Ok(())

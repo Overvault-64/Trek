@@ -1803,9 +1803,10 @@ impl Workspace {
         // Started the way the Mac's composer starts one, without taking over the Mac's screen.
         // `draft_became` too: the Mac's own draft didn't become this thread, and the terminal dock
         // would give the draft's shells to it.
-        let (route, prefs, tabs, became, split) = (
+        let (route, prefs, picks, tabs, became, split) = (
             self.route.clone(),
             self.draft_prefs.clone(),
+            self.draft_picks.clone(),
             self.tabs.clone(),
             self.draft_became.clone(),
             self.split.clone(),
@@ -1831,6 +1832,7 @@ impl Workspace {
         };
         self.route = route;
         self.draft_prefs = prefs;
+        self.draft_picks = picks;
         self.tabs = tabs;
         self.draft_became = became;
         // Nor does it take a pane of a split on the Mac.
@@ -3154,6 +3156,8 @@ impl Workspace {
         if let Some(remote) = self.remote.as_mut() {
             remote.watched.insert(id.to_string(), w);
         }
+        // Someone looks at its cards there now.
+        self.pr_came_back(id, cx);
         out
     }
 

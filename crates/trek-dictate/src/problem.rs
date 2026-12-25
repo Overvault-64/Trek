@@ -58,7 +58,7 @@ pub enum Problem {
     /// Anything else, by its code (an HRESULT, or a status that can't be told apart).
     Code(u32),
     // Trek's on-device engine (`local`):
-    /// The speech model downloads the first time, and the internet couldn't be reached.
+    /// The speech model has to be downloaded first, and the internet couldn't be reached.
     ModelOffline,
     /// The speech model's download stopped part of the way: why, in a few words.
     ModelDownload(String),
@@ -157,7 +157,7 @@ impl Problem {
             Problem::Unclear => "The sound from the microphone was too poor for Windows to make out.".into(),
             Problem::Stopped => "Windows speech recognition stopped without saying why.".into(),
             Problem::Code(code) => format!("Windows speech recognition failed (error 0x{code:08X})."),
-            Problem::ModelOffline => format!("Dictation runs on {}, but its speech model ({}) downloads the first time, and Trek couldn't reach the internet. Connect, then try again.", WINDOWS.this_computer, crate::local::model::size(&crate::local::model::BASE)),
+            Problem::ModelOffline => format!("Dictation runs on {}, but its speech model ({}) has to be downloaded first, and Trek couldn't reach the internet. Connect, then try again.", WINDOWS.this_computer, crate::local::model::size(&crate::local::model::BASE)),
             Problem::ModelDownload(why) => format!("The speech model's download stopped ({why}). Try again: it carries on from where it stopped."),
             Problem::ModelCorrupt => "The speech model didn't download correctly, so it was deleted. Try again to download it afresh.".into(),
             Problem::NoRoom => format!("There isn't room on {} for dictation's speech model ({}). Free up some space, then try again.", WINDOWS.this_computer, crate::local::model::size(&crate::local::model::BASE)),
