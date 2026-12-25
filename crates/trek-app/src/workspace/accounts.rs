@@ -336,6 +336,10 @@ impl Workspace {
             tracing::warn!("forget account: {e:#}");
         }
         self.settings.accounts.retain(|a| a.id != id);
+        let default = &mut self.settings.general.default_account;
+        if default.as_deref() == Some(id) {
+            *default = None;
+        }
         self.save_settings(cx);
         for prefs in [
             &mut self.draft_prefs,

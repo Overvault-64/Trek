@@ -116,6 +116,55 @@ impl Workspace {
         cx.notify();
     }
 
+    /// `scope`'s composer went from `before` to `after`: with "Last selected" on, a new agent,
+    /// account, model or effort is what new threads start with. A thread on another machine
+    /// doesn't count: its agent may not be on this computer.
+    pub fn note_selected(
+        &mut self,
+        scope: &Scope,
+        before: &Prefs,
+        after: &Prefs,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = |p: &Prefs| {
+            let account = self.account_on(&p.agent, p.account.clone());
+            (p.agent.key(), p.model.clone(), p.effort, account)
+        };
+        let picked = selected(after);
+        if !self.settings.general.last_selected
+            || selected(before) == picked
+            || self.machine_in(scope).is_some()
+        {
+            return;
+        }
+        let g = &mut self.settings.general;
+        (
+            g.default_agent,
+            g.default_model,
+            g.default_effort,
+            g.default_account,
+        ) = picked;
+        self.save_settings(cx);
+    }
+
+    /// A draft in no project starts from what was last selected, not from what the last draft
+    /// took from its project. One set to start on another machine keeps what it has.
+    pub(super) fn apply_last_selected(&mut self) {
+        let g = &self.settings.general;
+        let agent = AgentId::from_key(&g.default_agent);
+        if !g.last_selected
+            || self.draft_machine(None).is_some()
+            || !self.ready_agents().contains(&agent)
+        {
+            return;
+        }
+        self.draft_prefs.agent = agent;
+        self.draft_prefs.model = g.default_model.clone();
+        self.draft_prefs.effort = g.default_effort;
+        self.draft_prefs.account =
+            self.account_on(&self.draft_prefs.agent, g.default_account.clone());
+    }
+
     /// "Stay on": the pick goes, and nothing has changed.
     pub fn stay_on_agent(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live.get_mut(id) {

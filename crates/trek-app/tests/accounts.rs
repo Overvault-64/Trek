@@ -130,6 +130,70 @@ fn a_new_thread_runs_on_the_account_picked_for_it() {
     });
 }
 
+/// With "Last selected", an account picked in a thread is the one new threads start on, in a
+/// project or not, until it's removed or a default is fixed.
+#[test]
+fn new_threads_start_on_the_last_selected_account() {
+    run(async |cx| {
+        let trek = open_with(cx, |s| s.general.last_selected = true);
+        let work = add(&trek, cx, &mock(), "Work");
+        let pick = |trek: &Trek, cx: &mut TestAppContext| {
+            let id = trek.quiet_thread(cx);
+            trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id), cx));
+            trek.render(cx);
+            for id in ["model-pill", "mm-account"] {
+                trek.click(cx, id);
+                trek.render(cx);
+            }
+            trek.click(cx, format!("account-{work}"));
+        };
+        let draft_in = |trek: &Trek, cx: &mut TestAppContext, project| {
+            trek.update(cx, |ws, cx| {
+                ws.navigate(Route::Draft { project }, cx);
+                ws.prefs().account
+            })
+        };
+        let saved = || {
+            trek_core::settings::Settings::load()
+                .general
+                .default_account
+        };
+        pick(&trek, cx);
+        assert_eq!(saved().as_ref(), Some(&work), "saved for the next launch");
+        let project = trek.project.clone();
+        assert_eq!(
+            draft_in(&trek, cx, Some(project.clone())).as_ref(),
+            Some(&work)
+        );
+        assert_eq!(draft_in(&trek, cx, None).as_ref(), Some(&work));
+
+        // A project on another agent starts on that one's normal login.
+        let relay = AgentId::Direct(trek_core::catalog::MOCK_RELAY_PROVIDER.into());
+        trek.update(cx, |ws, cx| {
+            assert!(ws.ready_agents().contains(&relay));
+            ws.update_project_prefs(&project, |p| p.agent = Some(relay.key()), cx);
+        });
+        assert_eq!(draft_in(&trek, cx, Some(project)), None);
+        assert_eq!(draft_in(&trek, cx, None).as_ref(), Some(&work));
+
+        trek.update(cx, |ws, cx| {
+            ws.settings.general.fix_default();
+            ws.save_settings(cx);
+        });
+        assert_eq!(draft_in(&trek, cx, None), None, "a fixed default has none");
+
+        trek.update(cx, |ws, cx| {
+            ws.settings.general.last_selected = true;
+            ws.save_settings(cx);
+        });
+        pick(&trek, cx);
+        assert_eq!(saved().as_ref(), Some(&work));
+        trek.update(cx, |ws, cx| ws.remove_account(&work, cx));
+        assert_eq!(saved(), None);
+        assert_eq!(draft_in(&trek, cx, None), None);
+    });
+}
+
 #[test]
 fn another_account_picks_the_thread_up_from_a_recap() {
     run(async |cx| {
