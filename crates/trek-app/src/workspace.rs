@@ -11483,10 +11483,12 @@ impl Workspace {
             self.ide_chat.forget(&t.id);
             self.side_chat.forget(&t.id);
         }
+        // What was on screen gives way to a draft where the thread worked.
+        let project = self.draft_folder(&thread);
         self.chats_moved();
         self.reload(cx);
         if was_open {
-            self.new_thread(cx);
+            self.navigate(Route::Draft { project }, cx);
         }
     }
 
