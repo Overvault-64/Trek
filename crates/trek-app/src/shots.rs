@@ -1185,7 +1185,7 @@ async fn screen(
     let took = cx
         .background_executor()
         .spawn(async move {
-            std::process::Command::new("import")
+            trek_core::procs::command("import")
                 .args(["-window", "root", "-trim", "+repage"])
                 .arg(to)
                 .output()
