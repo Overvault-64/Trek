@@ -955,64 +955,64 @@ impl SettingsView {
         ];
 
         page.extend([
-                Self::heading("Material", cx),
-                ui::group(
-                    vec![
-                        Self::row(
-                            "Liquid glass",
-                            if covered {
-                                "Your desktop shows through the window, blurred. Hidden while the background art fills the window.".to_string()
-                            } else {
-                                t!("platform-glass-note")
-                            },
-                            self.switch("glass", glass, |s, v| s.appearance.glass = v),
-                            cx,
-                        ),
-                        Self::row(
-                            "Frost",
-                            "Clear lets more of your desktop through; frosted keeps more of the theme's colour.",
-                            h_flex()
-                                .id("glass-frost")
-                                .test_support()
-                                .w(px(280.))
-                                .gap(px(10.))
-                                .when(!glass, |el| el.opacity(0.45))
-                                .child(
-                                    div()
-                                        .text_size(to_rems(text::META))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Clear"),
-                                )
-                                .child(
-                                    div().flex_1().child(
-                                        gpui_kit::component::slider::Slider::new(&self.glass_slider)
-                                            .disabled(!glass),
-                                    ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(to_rems(text::META))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Frosted"),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(34.))
-                                        .text_size(to_rems(text::META))
-                                        .text_right()
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .child(format!(
-                                            "{:.0}%",
-                                            super::frost_of(s.appearance.glass_tint)
-                                        )),
-                                )
-                                .into_any_element(),
-                            cx,
-                        ),
-                    ],
-                    cx,
-                ),
-            ]);
+            Self::heading("Material", cx),
+            ui::group(
+                vec![
+                    Self::row(
+                        t!("settings-glass"),
+                        if covered {
+                            t!("settings-glass-covered")
+                        } else {
+                            t!("platform-glass-note")
+                        },
+                        self.switch("glass", glass, |s, v| s.appearance.glass = v),
+                        cx,
+                    ),
+                    Self::row(
+                        t!("settings-glass-frost"),
+                        t!("settings-glass-frost-note"),
+                        h_flex()
+                            .id("glass-frost")
+                            .test_support()
+                            .w(px(280.))
+                            .gap(px(10.))
+                            .when(!glass, |el| el.opacity(0.45))
+                            .child(
+                                div()
+                                    .text_size(to_rems(text::META))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t!("settings-glass-clear")),
+                            )
+                            .child(
+                                div().flex_1().child(
+                                    gpui_kit::component::slider::Slider::new(&self.glass_slider)
+                                        .disabled(!glass),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(to_rems(text::META))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(t!("settings-glass-frosted")),
+                            )
+                            .child(
+                                div()
+                                    .w(px(34.))
+                                    .text_size(to_rems(text::META))
+                                    .text_right()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .child(format!(
+                                        "{:.0}%",
+                                        super::frost_of(s.appearance.glass_tint)
+                                    )),
+                            )
+                            .into_any_element(),
+                        cx,
+                    ),
+                ],
+                cx,
+            ),
+        ]);
 
         page.extend(self.text_size_section(s, cx));
         page.extend(self.background_section(s, cx));

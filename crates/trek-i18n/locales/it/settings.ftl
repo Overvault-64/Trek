@@ -99,8 +99,10 @@ settings-general-follow-up = Messaggi inviati mentre un agente lavora
 settings-general-follow-up-note = Con «Guida» l’agente riceve il messaggio al prossimo passaggio. Con «Metti in coda» lo riceve a fine turno. Usa ⌥↩ per inviare un messaggio nell’altra modalità.
 settings-general-steer = Guida
 settings-general-queue = Metti in coda
+settings-general-voice-send = Invia a voce
+settings-general-voice-send-note = Se chiudi un messaggio dettato con «send it», Trek lo invia. Se disattivi l’opzione, quelle parole restano nel messaggio e lo invii tu.
 settings-general-predict = Suggerisci mentre scrivo
-settings-general-predict-what = Il testo grigio nel prompt completa la parola che stai scrivendo o aggiunge un nome o un comando preso dagli ultimi messaggi del thread. Compare solo quando è probabile che sia giusto. Tab accetta tutto, { $word } accetta una parola, Esc scarta il suggerimento.
+settings-general-predict-what = Il testo grigio nel prompt completa la parola che stai scrivendo e compare solo quando è probabile che sia giusto. Tab o { $word } lo accetta, Esc lo scarta.
 settings-general-predict-on-device = Il modello di Apple genera il suggerimento gratis su { -this-computer }. I dati restano qui.
 settings-general-predict-local = Il modello { $model } genera il suggerimento tramite { $server } su { -this-computer }. I dati restano qui.
 settings-general-predict-remote = Il modello { $model } usa { $server } all’indirizzo { $at }, esterno a { -this-computer }. Se attivi l’opzione, Trek invia gli ultimi messaggi del thread e ciò che digiti a { $at }.
@@ -182,3 +184,76 @@ predict-why-old = Il modello locale di Apple richiede macOS 26 o versioni succes
 predict-why-unavailable = Il modello locale di Apple non è disponibile.
 predict-why-or-a-server = { $why } Puoi anche usare un server di modelli. Avvia Ollama, LM Studio o llama.cpp e attiva questa opzione.
 predict-why-a-server = Avvia Ollama, LM Studio o llama.cpp e attiva questa opzione.
+
+## Agent updates
+
+settings-check-now = Controlla ora
+settings-agent-updates-note = All’avvio e ogni 12 ore Trek confronta la CLI di ogni agente con la sua origine (npm, { $manager } o il produttore) e ogni agente aggiunto dall’ACP Registry con il registro. Gli aggiornamenti aspettano la fine dei turni in corso. { $last }
+agent-updates-checking = Controllo in corso…
+agent-updates-never-checked = Ancora nessun controllo.
+agent-updates-checked = Controllato { $ago }.
+agent-updates-checked-current = Controllato { $ago }: tutti gli agenti sono aggiornati.
+agent-updates-checked-current-some = Controllato { $ago }: tutti gli agenti che Trek controlla sono aggiornati.
+agent-updates-unchecked = Impossibile controllare { $names }.
+agent-updates-unchecked-why = Impossibile controllare { $names }: { $why }.
+agent-updates-unchecked-version = Impossibile controllare { $names }: { $count ->
+    [one] non ha
+   *[other] non hanno
+} indicato la propria versione.
+agent-updates-own-command = { $names } { $count ->
+    [one] usa un tuo comando, che Trek non controlla.
+   *[other] usano tuoi comandi, che Trek non controlla.
+}
+agent-updates-not-yet = { $names } { $count ->
+    [one] non è ancora stato controllato: «Controlla ora» lo confronta.
+   *[other] non sono ancora stati controllati: «Controlla ora» li confronta.
+}
+agent-updates-unknown = { $count ->
+    [one] Trek non riesce a capire come è stato installato { $names }, quindi non lo controlla.
+   *[other] Trek non riesce a capire come sono stati installati { $names }, quindi non li controlla.
+}
+
+## When something happened
+
+share-link-when = Condiviso { $when }. «Aggiorna link» lo sostituisce con il thread com’è ora.
+share-link-update = Aggiorna link
+passwords-added = aggiunta { $when }
+passwords-last-filled = ultimo utilizzo { $when }
+settings-passkeys-used = ultimo uso { $when }
+managers-key-used = { $allowed } · usata { $when }
+managers-key-unused = { $allowed } · non ancora usata
+settings-privacy-last-sent-what = { $when }, { $count ->
+    [one] 1 evento, come è stato inviato
+   *[other] { $count } eventi, come sono stati inviati
+} (chiave del progetto di Trek abbreviata).
+add-agent-registry-updated-now = Aggiornato adesso
+add-agent-registry-updated-ago = Aggiornato { $time } fa
+add-agent-registry-updated-on = Aggiornato: { $date }
+
+## Paired phones, machines and people
+
+mobile-connected-now = Connesso adesso
+mobile-seen-now = Ultima connessione: adesso
+mobile-seen-ago = Ultima connessione: { $time } fa
+mobile-seen-on = Ultima connessione: { $date }
+mobile-web-seen = Telecomando web · { $seen }
+mobile-update-last = Ultimo aggiornamento: { $line } · { $when }
+mobile-update-last-failed = Ultimo aggiornamento non riuscito: { $line } · { $when }
+bot-paired-ago = Abbinamento: { $when }
+seal-device = { $kind ->
+    [phone] Un telefono abbinato
+   *[computer] Un computer abbinato
+} { $when ->
+    [now] adesso
+    [ago] { $time } fa
+   *[on] in data { $time }
+}. Potrebbe leggere i tuoi thread e dare il consenso al posto tuo.
+
+## Liquid glass
+
+settings-glass = Liquid Glass
+settings-glass-covered = Il desktop traspare sfocato dalla finestra. L’effetto è nascosto mentre lo sfondo riempie la finestra.
+settings-glass-frost = Satinatura
+settings-glass-frost-note = «{ settings-glass-clear }» lascia vedere di più il desktop, «{ settings-glass-frosted }» mantiene di più il colore del tema.
+settings-glass-clear = Trasparente
+settings-glass-frosted = Satinato
