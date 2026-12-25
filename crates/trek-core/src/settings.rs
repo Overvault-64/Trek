@@ -1430,6 +1430,10 @@ pub struct General {
     /// `AgentId::key()` of the default agent.
     pub default_agent: String,
     pub default_model: Option<String>,
+    /// The model the user last picked for OpenCode. It's what OpenCode runs on when nobody names
+    /// one and it isn't the default agent (`Workspace::default_model_for`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opencode_model: Option<String>,
     pub default_effort: Effort,
     /// The default agent's account, by id, while `last_selected` is on. Unset: its normal login.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1535,6 +1539,7 @@ impl Default for General {
             language: None,
             default_agent: "claude-code".into(),
             default_model: None,
+            opencode_model: None,
             default_effort: Effort::Medium,
             default_account: None,
             last_selected: false,

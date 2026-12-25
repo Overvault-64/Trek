@@ -959,7 +959,17 @@ impl Workspace {
             return Ok(());
         }
         self.muse_asks = true;
-        self.remote_request(req, cx);
+        // Muse's pick of a model is for that thread, or for new ones while the setting says so: it
+        // isn't the user's choice for OpenCode.
+        match req {
+            tr::HostRequest::SetPrefs { req, reply } => {
+                let _ = reply.send(self.remote_set_prefs(req, cx));
+            }
+            tr::HostRequest::SetSettings { change, reply } => {
+                let _ = reply.send(self.remote_set_settings(change, cx));
+            }
+            req => self.remote_request(req, cx),
+        }
         self.muse_asks = false;
         Ok(())
     }
