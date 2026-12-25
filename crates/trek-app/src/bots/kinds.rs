@@ -157,6 +157,9 @@ impl BotsView {
             "enter" if self.narrow() && !alone => self.show_preview(true, cx),
             "enter" => self.make_kind(window, cx),
             "escape" if alone => self.show_preview(false, cx),
+            "escape" if !self.workspace.read(cx).bots.bots.is_empty() => {
+                self.leave_kinds(window, cx)
+            }
             key => {
                 let Some(to) = walked(kind, key) else {
                     return;
@@ -420,6 +423,9 @@ impl BotsView {
         h_flex()
             .id(SharedString::from(format!("hire-role-{}", r.key)))
             .test_support()
+            // The list is the one Tab stop; the arrow keys go between its rows.
+            .focusable()
+            .tab_stop(false)
             .role(Role::ListBoxOption)
             .aria_label(match starter {
                 true => format!("{}: {}. Good first bot", r.title, r.short),

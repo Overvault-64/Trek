@@ -139,6 +139,21 @@ fn the_kinds_have_the_room_of_the_list_of_bots_and_go_back_to_it() {
         assert!(trek.visible(cx, "hire-kinds") && trek.visible(cx, "hire-preview"));
         click(&trek, cx, "hire-back");
         assert!(trek.visible(cx, "bot-list") && !trek.visible(cx, "bots-hire"));
+        click(&trek, cx, "bot-add");
+        press(&trek, cx, "escape");
+        assert!(trek.visible(cx, "bot-list") && !trek.visible(cx, "bots-hire"));
+        // The list is one Tab stop: the next is Make this bot, not a row.
+        click(&trek, cx, "bot-add");
+        press(&trek, cx, "down");
+        press(&trek, cx, "tab");
+        press(&trek, cx, "shift-tab");
+        press(&trek, cx, "down");
+        assert!(read_out(&trek, cx).contains("Release scout, preview"));
+        press(&trek, cx, "tab");
+        press(&trek, cx, "enter");
+        assert!(trek.visible(cx, "hire-go"));
+        click(&trek, cx, "hire-roles-all");
+        press(&trek, cx, "escape");
 
         // Without room for both, the preview opens from the list: Enter, and Escape goes back.
         bots(&trek, cx, 760., 480.);
