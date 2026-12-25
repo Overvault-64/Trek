@@ -2117,7 +2117,7 @@ tests = ["crates/trek-agents/src/lib.rs", "crates/trek-agents/src/tests_cmd_args
 [[feature]]
 id = "mcp-sign-in"
 area = "Agents"
-what = "Remote MCP servers: sign in from Settings › Connections (OAuth in the browser), add a well-known one in a click from the page or the integrations sheet (209 servers with their makers' logos, by category, searchable; a command names its runtime and asks for its keys first; Microsoft 365's servers sign in with a code; Google Colab's works through a page in the user's browser, and an agent that doesn't look again for the tools that brings reaches them through `trek-mcp filter`), switch a server's tools on or off; a signed-in server reaches every agent through Trek, which keeps its token"
+what = "Remote MCP servers: sign in from Settings › Connections (OAuth in the browser), add a well-known one in a click from the page or the integrations sheet (210 servers with their makers' logos, by category, searchable; a command names its runtime and asks for its keys first; Microsoft 365's servers sign in with a code; Google Colab's works through a page in the user's browser, and an agent that doesn't look again for the tools that brings reaches them through `trek-mcp filter`), switch a server's tools on or off; a signed-in server reaches every agent through Trek, which keeps its token"
 macos = "yes"
 windows = "yes"
 linux = "yes"
