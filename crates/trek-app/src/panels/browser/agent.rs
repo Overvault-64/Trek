@@ -2902,7 +2902,7 @@ fn lower_first(s: &str) -> String {
     }
 }
 
-/// The page as the view draws it: TIFF from WebKit, PNG from WebView2.
+/// The page as the view draws it: TIFF from WebKit, PNG from WebView2 and WebKitGTK.
 #[cfg(target_os = "macos")]
 fn page_picture(wv: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, String>> {
     use objc2_app_kit::NSImage;
@@ -2929,7 +2929,12 @@ fn page_picture(wv: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, St
     super::capture_png(wv)
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+fn page_picture(wv: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, String>> {
+    super::webkitgtk::capture_png(wv)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn page_picture(_: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, String>> {
     let (tx, rx) = async_channel::bounded(1);
     let _ = tx.try_send(Err("Screenshots of the page aren't available here.".into()));

@@ -3,11 +3,13 @@
 //! another app opens), what Trek answers for an agent at work, which addresses the view loads
 //! itself and which go to the system, what a failed load says, and how big a popup's sheet is.
 //! `webkit.rs` feeds these from WebKit's delegates (macOS), `webview2.rs` from WebView2's events
-//! (Windows); the panel shows them.
+//! (Windows), `webkitgtk.rs` from WebKitGTK's signals (Linux); the panel shows them.
 
-// The bar is fed by WebKit on the Mac (`webkit.rs`) and WebView2 on Windows (`webview2.rs`);
-// elsewhere nothing constructs these.
-#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+// Elsewhere nothing constructs these.
+#![cfg_attr(
+    not(any(target_os = "macos", target_os = "linux", windows)),
+    allow(dead_code)
+)]
 
 /// Something a page waits on the user for, shown in a bar above it until answered.
 #[derive(Clone, Debug, PartialEq)]

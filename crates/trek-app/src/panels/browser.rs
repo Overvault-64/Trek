@@ -907,8 +907,9 @@ mod native {
     }
     pub fn set_dark(_: &wry::WebView, _: bool) {}
 
-    /// WebKitGTK says nothing Trek reads of sound playing: the page's own answer is all
-    /// (`suspend::PROBE_JS`).
+    #[cfg(target_os = "linux")]
+    pub use super::webkitgtk::{capture_png, plays_media};
+    #[cfg(not(target_os = "linux"))]
     pub fn plays_media(_: &wry::WebView) -> bool {
         false
     }
@@ -922,16 +923,18 @@ fn next_tab_id() -> u64 {
 }
 
 /// What a view a page opened (`window.open`) must be made from: WebKit's configuration for it
-/// (macOS), or the environment of the view that opened it (Windows). Elsewhere a popup opens as a
-/// plain tab.
+/// (macOS), the environment of the view that opened it (Windows), or that view (Linux). Elsewhere
+/// a popup opens as a plain tab.
 #[cfg(target_os = "macos")]
 type PopupConfig = objc2::rc::Retained<objc2_web_kit::WKWebViewConfiguration>;
 #[cfg(windows)]
 type PopupConfig = webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+type PopupConfig = webkit2gtk::WebView;
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 type PopupConfig = std::convert::Infallible;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 thread_local! {
     /// Popup views made inside WebKit's call, until the panel takes them (`Msg::Popup`).
     static POPUPS: RefCell<HashMap<u64, wry::WebView>> = RefCell::default();
@@ -963,8 +966,8 @@ enum Msg {
         origin: String,
         body: String,
     },
-    /// A new tab for `url`: a page's `window.open` on Linux and a ⌘- or middle-click on macOS
-    /// (`from`: the page's tab), an extension's new tab on macOS.
+    /// A new tab for `url`: a ⌘- or middle-click on macOS (`from`: the page's tab), an extension's
+    /// new tab on macOS.
     NewWindow {
         from: Option<u64>,
         url: String,
@@ -1301,19 +1304,19 @@ impl Page {
 }
 
 /// How long a page screenshot may take before Trek gives up on it.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The page screenshots asked for, one at a time. WebView2 never answers one for a view it isn't
 /// drawing, so each is given a number and the first of its answer and its timeout wins.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[derive(Default)]
 struct Captures {
     last: u64,
     waiting: Option<u64>,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 impl Captures {
     /// A screenshot starts; its number.
     fn begin(&mut self) -> u64 {
@@ -1400,7 +1403,7 @@ pub struct BrowserPanel {
     /// when it ran in the page's own world: the capture build's `browser expect heard:`.
     pick_heard: Option<String>,
     capturing: bool,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     captures: Captures,
     unavailable: bool,
     /// Light-only pages are being darkened (see `force_dark_js`).
@@ -2166,7 +2169,10 @@ mod gtk_context {
 }
 
 /// Capture `rect` (window points) of a window by number into a PNG at `dest`.
-#[cfg(not(windows))]
+#[cfg(any(
+    not(any(windows, target_os = "linux")),
+    all(target_os = "linux", feature = "shots")
+))]
 fn capture_window_rect(
     window_number: isize,
     window_width: f32,
@@ -2321,7 +2327,7 @@ impl BrowserPanel {
             pick_watch: None,
             pick_heard: None,
             capturing: false,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             captures: Captures::default(),
             unavailable: false,
             forced_dark: false,
@@ -2539,8 +2545,9 @@ impl BrowserPanel {
     /// nothing of the panel's (`tx` and `vars` are the panel's, cloned): reading the panel would
     /// hold the app too.
     /// `dark`: the scheme pages are asked for, set before the first page loads. `popup`: the
-    /// view is one a page opened, made from WebKit's configuration for it (macOS) or its opener's
-    /// WebView2 environment (Windows), and the web view loads its page itself (`open_popup`).
+    /// view is one a page opened, made from WebKit's configuration for it (macOS), its opener's
+    /// WebView2 environment (Windows) or its opener's view (Linux), and the web view loads its page
+    /// itself (`open_popup`).
     /// `history`: a kept back and forward list to put back in place of loading `url` (macOS).
     #[allow(clippy::too_many_arguments)]
     fn build_view(
@@ -2555,7 +2562,9 @@ impl BrowserPanel {
         profile: Option<&str>,
     ) -> Option<wry::WebView> {
         #[cfg(target_os = "macos")]
-        let (is_popup, popup_vars) = (popup.is_some(), vars.clone());
+        let is_popup = popup.is_some();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let popup_vars = vars.clone();
         // A site's page is the person's alone (`site`): no extension, no developer tools, and
         // nothing of Trek's that reads it.
         let site = site::is(id);
@@ -2635,7 +2644,18 @@ impl BrowserPanel {
                 }
                 None => builder.with_url(to_view(url)),
             };
-            #[cfg(not(any(target_os = "macos", windows)))]
+            // A popup's view is related to its opener's (WebKitGTK takes no other), so it's on the
+            // opener's context and in its web process, and loads no page of its own: WebKitGTK
+            // loads the popup's into it.
+            #[cfg(target_os = "linux")]
+            let builder = match popup {
+                Some(opener) => {
+                    use wry::WebViewBuilderExtUnix as _;
+                    builder.with_related_view(opener)
+                }
+                None => builder.with_url(to_view(url)),
+            };
+            #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             let _ = popup;
             // Downloads (a link's `download`, a response the view can't show, a redirect to a
             // file) go to Downloads, as wry would put them, and the panel says so. On Windows,
@@ -2696,7 +2716,7 @@ impl BrowserPanel {
             let _ = hook_downloads;
             // WKWebView takes its scheme from its appearance, which is set once it's made: so it
             // loads its first page after that (below), not as it's made.
-            #[cfg(not(any(target_os = "macos", windows)))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             let builder = builder.with_url(to_view(url));
             let builder = builder
                 .with_visible(false)
@@ -2754,13 +2774,15 @@ impl BrowserPanel {
             // On macOS `webkit.rs` answers WebKit's call for a new view itself (with a real
             // popup), so this is WebView2's: wry asks for the popup's view on a thread of its own
             // while WebView2 holds the request, and the panel makes it (`webview2::new_window`), so
-            // the page keeps it as its popup, `window.opener` and all. Elsewhere the page opens in
-            // a tab of its own, without `window.opener`.
+            // the page keeps it as its popup, `window.opener` and all. On Linux `webkitgtk.rs`
+            // answers WebKitGTK's own call, as on macOS.
             #[cfg(windows)]
             let builder = builder.with_new_window_req_handler(move |url, features| {
                 webview2::new_window(id, url, features, &t4)
             });
-            #[cfg(not(windows))]
+            #[cfg(target_os = "linux")]
+            drop(t4);
+            #[cfg(not(any(windows, target_os = "linux")))]
             let builder = builder.with_new_window_req_handler(move |url, _| {
                 let _ = t4.try_send(Msg::NewWindow {
                     from: Some(id),
@@ -2818,17 +2840,77 @@ impl BrowserPanel {
         }
         #[cfg(not(target_os = "macos"))]
         let _ = history;
-        // Linux: the page's dialogs, failed loads and crashes (`webkitgtk.rs`).
+        // Linux: the page's dialogs, permissions, popups, failed loads and crashes
+        // (`webkitgtk.rs`).
         #[cfg(target_os = "linux")]
         {
             if !site {
                 browser_adblock::page::install(&built, id);
             }
-            webkitgtk::hook(&built, id, tx);
+            let make: webkitgtk::MakePopup = {
+                let (tx, vars, parent) = (tx.clone(), popup_vars, *parent);
+                let profile = profile.map(str::to_string);
+                Box::new(move |url, opener_view| {
+                    Self::open_popup(
+                        id,
+                        url,
+                        opener_view.clone(),
+                        dark,
+                        &parent,
+                        tx.clone(),
+                        vars.clone(),
+                        profile.as_deref(),
+                    )
+                })
+            };
+            webkitgtk::hook(&built, id, tx, make);
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         let _ = dark;
         Some(built)
+    }
+
+    /// A page in tab `opener` opened `url` (`window.open`, `target=_blank`): make its view now,
+    /// inside WebKitGTK's call and related to the opener's (`from`), and hand it back for WebKitGTK
+    /// to load. The panel takes it as a tab once WebKitGTK says it's to show, which is when it
+    /// knows the size the page asked for: a sheet over the opener when there is one.
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::too_many_arguments)]
+    fn open_popup(
+        opener: u64,
+        url: String,
+        from: PopupConfig,
+        dark: bool,
+        parent: &ParentWindow,
+        tx: async_channel::Sender<Msg>,
+        vars: Rc<RefCell<String>>,
+        profile: Option<&str>,
+    ) -> Option<webkit2gtk::WebView> {
+        use wry::WebViewExtUnix as _;
+        let id = next_tab_id();
+        site::inherit(opener, id);
+        let built = Self::build_view(
+            id,
+            &url,
+            dark,
+            parent,
+            tx.clone(),
+            vars,
+            Some(from),
+            None,
+            profile,
+        )?;
+        let view = built.webview();
+        POPUPS.with(|p| p.borrow_mut().insert(id, built));
+        webkitgtk::when_ready(&view, move |size| {
+            let _ = tx.try_send(Msg::Popup {
+                id,
+                opener,
+                url: url.clone(),
+                size,
+            });
+        });
+        Some(view)
     }
 
     /// A page in tab `opener` opened `url` (`window.open`, `target=_blank`): make its view now,
@@ -3745,9 +3827,9 @@ impl BrowserPanel {
             }
             Msg::NewWindow { from, url } => {
                 let url = from_view(url);
-                // A page opening a file in a tab of its own (Linux's `window.open`, which wry
-                // hands over to be loaded here): the user is asked, as for its own tab, in the
-                // tab of the page that asked (it may be behind another), on that page's site.
+                // A page opening a file in a tab of its own: the user is asked, as for its own
+                // tab, in the tab of the page that asked (it may be behind another), on that
+                // page's site.
                 if file_gate::is_file(&url) {
                     let tab = from
                         .filter(|t| self.tabs.iter().any(|tab| tab.id == *t))
@@ -3768,8 +3850,18 @@ impl BrowserPanel {
                 url,
                 size,
             } => {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 if let Some(built) = POPUPS.with(|p| p.borrow_mut().remove(&id)) {
+                    // Linux: a link out of a site's page that its script opened, which only now is
+                    // known to ask for no size (one that does is a sign-in window, and stays):
+                    // the person's own browser has it, as on the Mac.
+                    #[cfg(target_os = "linux")]
+                    if size.is_none() && self.site_leaves(opener, &url) {
+                        drop(built);
+                        site::forget(id);
+                        self.handle(Msg::Outside(url), window, cx);
+                        return;
+                    }
                     let dark = self
                         .tab_mut(opener)
                         .and_then(|t| t.dark)
@@ -3777,7 +3869,7 @@ impl BrowserPanel {
                     let view = cx.new(|cx| WebView::new(built, window, cx));
                     self.add_tab(id, view, &url, dark, Some((opener, size)), window, cx);
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
                 let _ = (id, opener, url, size);
             }
             Msg::LoadStalled { tab, seq, url, why } => {
@@ -3837,7 +3929,9 @@ impl BrowserPanel {
                 let app = webkit::app_for(&url);
                 #[cfg(windows)]
                 let app = webview2::app_for(&url);
-                #[cfg(not(any(target_os = "macos", windows)))]
+                #[cfg(target_os = "linux")]
+                let app = webkitgtk::app_for(&url);
+                #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
                 let app = Some(String::from("its app"));
                 let kind = AskKind::OpenApp { url, app };
                 if !self.asks.iter().any(|a| a.tab == id && a.kind == kind) {
@@ -4380,8 +4474,9 @@ impl BrowserPanel {
         true
     }
 
-    /// WebView2 draws the page into a PNG itself, at the size the macOS window crop comes to.
-    #[cfg(windows)]
+    /// The web view draws the page into a PNG itself (WebView2, WebKitGTK), at the size the macOS
+    /// window crop comes to.
+    #[cfg(any(windows, target_os = "linux"))]
     fn screenshot(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else { return };
         // WebView2 draws nothing for a view that's hidden, and never says so.
@@ -4427,7 +4522,7 @@ impl BrowserPanel {
     }
 
     /// Screenshot `id` ended (an image to attach, or why not), unless it already did.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn captured(&mut self, id: u64, result: Result<PathBuf, String>, cx: &mut Context<Self>) {
         if !self.captures.end(id) {
             return;
@@ -4444,7 +4539,7 @@ impl BrowserPanel {
         cx.notify();
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     fn screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else { return };
         if self.capturing || !self.visible {
@@ -6434,7 +6529,7 @@ impl BrowserPanel {
     }
 
     /// The page as `screenshot` would capture it.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub fn shots_capture(
         &self,
         cx: &App,
@@ -6801,7 +6896,7 @@ impl BrowserPanel {
         })
     }
 
-    /// Ask tab `id`'s page whether it can go, take its picture (macOS), then suspend it
+    /// Ask tab `id`'s page whether it can go, take its picture (not on Windows), then suspend it
     /// (`finish_suspend`), unless it came to the front or got a hold meanwhile.
     fn begin_suspend(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
@@ -6861,15 +6956,26 @@ impl BrowserPanel {
         }));
     }
 
-    /// A picture of tab `id`'s page as it is now (macOS; elsewhere none is kept: Windows keeps
-    /// the page itself, and WebKitGTK's isn't wired up).
+    /// A picture of tab `id`'s page as it is now (none on Windows, which keeps the page itself).
     fn picture(&self, id: u64, cx: &App) -> Option<async_channel::Receiver<Option<Vec<u8>>>> {
         #[cfg(target_os = "macos")]
         {
             let tab = self.tabs.iter().find(|t| t.id == id)?;
             Some(native::picture(tab.view.read(cx).raw()))
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        {
+            let tab = self.tabs.iter().find(|t| t.id == id)?;
+            let drawn = native::capture_png(tab.view.read(cx).raw());
+            let (tx, rx) = async_channel::bounded(1);
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = tx.try_send(drawn.recv().await.ok().and_then(Result::ok));
+                })
+                .detach();
+            Some(rx)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (id, cx);
             None

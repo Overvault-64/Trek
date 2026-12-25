@@ -38,7 +38,7 @@
 //! page's answer, as JSON, to `browser-eval.json`), `browser press <keys>` (macOS: a real key
 //! event such as `cmd-v`, through AppKit as the keyboard sends it), and
 //! `browser snap <name>` (the page as it draws, to `<name>.png`: WebView2's capture on Windows,
-//! WebKit's snapshot on macOS, even with the window behind others).
+//! WebKit's snapshot on macOS and Linux, even with the window behind others).
 //!
 //! Input without a pointer or a keyboard (events dispatched to the window, never real OS input):
 //! `click|rclick|hover <element id>` (`name#3` for a row's id; `elements` writes the ids on screen
@@ -1978,7 +1978,7 @@ async fn browser(
         }
         "snap" => {
             anyhow::ensure!(!rest.is_empty(), "browser snap needs a name");
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             {
                 let png = cx
                     .update(|cx| panel.read(cx).shots_capture(cx))
@@ -2005,8 +2005,8 @@ async fn browser(
                     .save_with_format(dir.join(format!("{rest}.png")), image::ImageFormat::Png)?;
                 Ok(())
             }
-            #[cfg(not(any(windows, target_os = "macos")))]
-            anyhow::bail!("browser snap: Windows and macOS only")
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            anyhow::bail!("browser snap: not on this platform")
         }
         "eval" => {
             anyhow::ensure!(!rest.is_empty(), "browser eval needs a script");

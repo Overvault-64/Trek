@@ -469,8 +469,9 @@ impl InnerWebView {
     web_context: &mut WebContext,
     attributes: &mut WebViewAttributes,
   ) {
-    // window.close()
-    webview.connect_close(move |webview| unsafe { webview.destroy() });
+    // Trek: a page's `window.close()` no longer destroys the view here. It left whoever holds the
+    // `WebView` with a dead one, unheard: destroying it drops every other handler of the signal
+    // too, the Browser's own (which closes the tab) among them.
 
     // Synthetic mouse events
     synthetic_mouse_events::setup(webview);

@@ -11,32 +11,169 @@
 //!   (GIO's, the resolver's, WebKit's own) given as the Mac's codes they mean, so `asks::load_failure`
 //!   words them once for both.
 //! - A page whose web process ends says so (`Msg::Crashed`).
+//! - Camera, microphone and location ask on the bar too, for that request only. WebKitGTK refuses
+//!   a request nobody takes, without a word; the ones the bar has no question for (notifications,
+//!   the screen) are still left to it.
+//! - `window.open` and `target=_blank` get a real view, made inside WebKitGTK's `create` signal and
+//!   related to the page that asked (`MakePopup`), so the popup keeps `window.opener` and a sign-in
+//!   can post its answer back. `window.close()` closes the tab.
+//! - A link only another app opens is asked about (`Msg::External`): WebKitGTK would fail the load.
+//! - A picture of the page is WebKitGTK's own snapshot (`capture_png`).
 
 use super::Msg;
-use super::asks::{AskKind, Reply};
+use super::asks::{AskKind, LinkKind, Reply, link_kind, scheme_of};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use webkit2gtk::{ScriptDialog, ScriptDialogType, WebViewExt as _};
+use webkit2gtk::{
+    MediaCaptureState, PermissionRequest, PermissionRequestExt as _, ScriptDialog,
+    ScriptDialogType, WebViewExt as _,
+};
+
+/// Makes the view a page opens (`window.open`), from its address and the view of the page that
+/// asked. `None` refuses it (the page's `window.open` returns `null`).
+pub type MakePopup = Box<dyn Fn(String, &webkit2gtk::WebView) -> Option<webkit2gtk::WebView>>;
+
+/// What a page waits on the user for.
+enum Waiting {
+    Dialog(ScriptDialog),
+    /// Let go of unanswered, WebKitGTK refuses it.
+    Permission(PermissionRequest),
+}
 
 /// Ask ids: their own numbers, as each platform's are.
 static NEXT_ASK: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
-    /// The dialogs a page waits on, by ask id. GTK's: the main thread's alone.
-    static WAITING: RefCell<HashMap<u64, ScriptDialog>> = RefCell::new(HashMap::new());
+    /// What pages wait on, by ask id. GTK's: the main thread's alone.
+    static WAITING: RefCell<HashMap<u64, Waiting>> = RefCell::new(HashMap::new());
 }
 
-/// Tell the panel what tab `tab`'s page does that wry doesn't say.
-pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>) {
+/// Keep `waiting` for the user and tell the panel. Whether there was a panel to ask.
+fn ask(
+    tab: u64,
+    tx: &async_channel::Sender<Msg>,
+    site: String,
+    kind: AskKind,
+    waiting: Waiting,
+) -> bool {
+    let id = NEXT_ASK.fetch_add(1, Ordering::Relaxed);
+    WAITING.with(|w| w.borrow_mut().insert(id, waiting));
+    let asked = tx
+        .try_send(Msg::Ask {
+            tab,
+            id,
+            site,
+            kind,
+        })
+        .is_ok();
+    if !asked {
+        WAITING.with(|w| w.borrow_mut().remove(&id));
+    }
+    asked
+}
+
+/// Tell the panel what tab `tab`'s page does that wry doesn't say, and open its popups with
+/// `popup`.
+pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popup: MakePopup) {
     use wry::WebViewExtUnix as _;
     let view = built.webview();
-    // A page's `window.open` reaches wry's new-window handler (a tab of its own), as WKWebView's
-    // does on the Mac: WebKitGTK otherwise drops one no click started.
     if let Some(settings) = webkit2gtk::WebViewExt::settings(&view) {
         use webkit2gtk::SettingsExt as _;
+        // A page's `window.open` reaches `create` (below), as WKWebView's does on the Mac:
+        // WebKitGTK otherwise drops one no click started.
         settings.set_javascript_can_open_windows_automatically(true);
+        // `navigator.mediaDevices`: off unless asked for in some versions.
+        settings.set_enable_media_stream(true);
+        // An isolated capture run uses WebKitGTK's stand-in camera and microphone: a check must
+        // not turn on the real ones, and CI's machine has none.
+        #[cfg(feature = "shots")]
+        if trek_core::paths::isolated() {
+            settings.set_enable_mock_capture_devices(true);
+        }
     }
+    let opens = tx.clone();
+    view.connect_create(move |view, action| {
+        use webkit2gtk::{URIRequestExt as _, glib::Cast as _};
+        let url = action
+            .request()
+            .and_then(|r| r.uri())
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+        match popup_goes(&url) {
+            // An address another app opens gets no view: the bar asks about it.
+            PopupGoes::App => {
+                let _ = opens.try_send(Msg::External { tab, url });
+                return None;
+            }
+            // A file of this computer's opens in no popup: the user is asked in the opener's tab,
+            // and a yes opens it there (`file_gate`).
+            PopupGoes::File => {
+                let _ = opens.try_send(Msg::LocalFile { tab, url });
+                return None;
+            }
+            PopupGoes::View => {}
+        }
+        // A link out of a site's page, in a window of its own, goes to the person's own browser.
+        // One the page's script opened may be a sign-in window, which stays: that shows by the
+        // size it asks for, which WebKitGTK says as the window is to show (`Msg::Popup`).
+        let here = view.uri().map(|u| u.to_string()).unwrap_or_default();
+        if action.navigation_type() == webkit2gtk::NavigationType::LinkClicked
+            && super::site::leaves(tab, &here, &url)
+        {
+            let _ = opens.try_send(Msg::Outside(url));
+            return None;
+        }
+        let url = if url.is_empty() {
+            "about:blank".to_string()
+        } else {
+            url
+        };
+        popup(url, view).map(|made| made.upcast::<gtk::Widget>())
+    });
+    // wry took this signal by destroying the view, which left the tab empty and unheard of
+    // (vendor/lb-wry, "Trek:").
+    let closes = tx.clone();
+    view.connect_close(move |_| {
+        let _ = closes.try_send(Msg::Closed(tab));
+    });
+    let requests = tx.clone();
+    view.connect_permission_request(move |view, request| {
+        use webkit2gtk::glib::object::{Cast as _, ObjectExt as _};
+        let kind = if request.is::<webkit2gtk::GeolocationPermissionRequest>() {
+            Some(AskKind::Location)
+        } else if let Some(media) = request.downcast_ref::<webkit2gtk::UserMediaPermissionRequest>()
+        {
+            use webkit2gtk::UserMediaPermissionRequestExt as _;
+            media_kind(
+                media.is_for_video_device(),
+                media.is_for_audio_device(),
+                for_screen(media),
+            )
+        } else if request.is::<webkit2gtk::DeviceInfoPermissionRequest>() {
+            // The names of the cameras and microphones, for a page that uses one the user
+            // allowed (a call's list of devices); any other page gets none.
+            if !captures(view) {
+                return false;
+            }
+            request.allow();
+            return true;
+        } else {
+            None
+        };
+        // The rest as WebKitGTK decides: no, but for holding the pointer.
+        let Some(kind) = kind else {
+            return false;
+        };
+        let site = view.uri().map(|u| site_of(&u)).unwrap_or_default();
+        ask(
+            tab,
+            &requests,
+            site,
+            kind,
+            Waiting::Permission(request.clone()),
+        )
+    });
     // The page's messages (`window.ipc.postMessage`, wry's "ipc" handler), as wry's own handler
     // would hand them over but without ending the app (`page_sender`). The view is held weakly:
     // its own content manager keeps this.
@@ -73,22 +210,8 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>) {
             _ => AskKind::Confirm(message),
         };
         let site = view.uri().map(|u| site_of(&u)).unwrap_or_default();
-        let id = NEXT_ASK.fetch_add(1, Ordering::Relaxed);
-        WAITING.with(|w| w.borrow_mut().insert(id, dialog.clone()));
-        if dialogs
-            .try_send(Msg::Ask {
-                tab,
-                id,
-                site,
-                kind,
-            })
-            .is_err()
-        {
-            // No panel to ask: WebKitGTK's own dialog, as before.
-            WAITING.with(|w| w.borrow_mut().remove(&id));
-            return false;
-        }
-        true
+        // No panel to ask: WebKitGTK's own dialog, as before.
+        ask(tab, &dialogs, site, kind, Waiting::Dialog(dialog.clone()))
     });
     // A file of this computer's the tab wasn't allowed is refused (below). And while an agent's
     // action that wasn't approved as a submission runs in this tab, a form submission to another
@@ -111,7 +234,7 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>) {
         };
         // A file of this computer's that Trek didn't load in this tab for the user, whatever
         // asked for it (a link, the page's script, a frame): refused, and the user asked
-        // (`file_gate`). A page's `window.open` of one comes as `Msg::NewWindow`, asked the same.
+        // (`file_gate`). A page's `window.open` of one is asked about the same (`create`, above).
         let target = action
             .request()
             .and_then(|r| r.uri())
@@ -120,6 +243,12 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>) {
         if !super::file_gate::allows(tab, &target) {
             decision.ignore();
             let _ = guarded.try_send(Msg::LocalFile { tab, url: target });
+            return true;
+        }
+        // An address another app opens (`mailto:`): the bar asks.
+        if link_kind(&target) == LinkKind::App {
+            decision.ignore();
+            let _ = guarded.try_send(Msg::External { tab, url: target });
             return true;
         }
         // A link out of a site's page goes to the person's own browser (`site`).
@@ -177,10 +306,170 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>) {
     });
 }
 
+/// Where a page's `window.open` of an address goes.
+#[derive(Debug, PartialEq, Eq)]
+enum PopupGoes {
+    View,
+    App,
+    File,
+}
+
+fn popup_goes(url: &str) -> PopupGoes {
+    if super::file_gate::is_file(url) {
+        PopupGoes::File
+    } else if link_kind(url) == LinkKind::App {
+        PopupGoes::App
+    } else {
+        PopupGoes::View
+    }
+}
+
+/// What the bar asks for a page's `getUserMedia`. `None` for the screen (`getDisplayMedia`), which
+/// it has no question for, and for a request that names no device.
+fn media_kind(video: bool, audio: bool, screen: bool) -> Option<AskKind> {
+    match (screen, video, audio) {
+        (true, ..) | (false, false, false) => None,
+        (false, true, true) => Some(AskKind::CameraAndMicrophone),
+        (false, true, false) => Some(AskKind::Camera),
+        (false, false, true) => Some(AskKind::Microphone),
+    }
+}
+
+/// Whether a media request is for the screen or a window of it.
+fn for_screen(request: &webkit2gtk::UserMediaPermissionRequest) -> bool {
+    use gtk::glib::translate::ToGlibPtr as _;
+    // SAFETY: a live request of the type asked for; the function only reads it.
+    unsafe {
+        webkit2gtk::ffi::webkit_user_media_permission_is_for_display_device(
+            request.to_glib_none().0,
+        ) != 0
+    }
+}
+
+/// Whether the page uses the camera or microphone (muted ones included).
+fn captures(view: &webkit2gtk::WebView) -> bool {
+    view.camera_capture_state() != MediaCaptureState::None
+        || view.microphone_capture_state() != MediaCaptureState::None
+}
+
+/// Whether the page plays sound, or uses the camera or microphone: a tab that does isn't
+/// suspended (`suspend`).
+pub fn plays_media(built: &wry::WebView) -> bool {
+    use wry::WebViewExtUnix as _;
+    let view = built.webview();
+    view.is_playing_audio() || captures(&view)
+}
+
+/// Call `show` once popup `view` is to show, with the size its page asked for, if it did.
+pub fn when_ready(view: &webkit2gtk::WebView, show: impl Fn(Option<(f64, f64)>) + 'static) {
+    view.connect_ready_to_show(move |view| {
+        use webkit2gtk::WindowPropertiesExt as _;
+        let size = view.window_properties().and_then(|p| {
+            let asked = p.geometry();
+            asked_size(asked.width(), asked.height())
+        });
+        show(size);
+    });
+}
+
+/// A window's size as WebKitGTK gives it: nothing where the page asked for none.
+fn asked_size(width: i32, height: i32) -> Option<(f64, f64)> {
+    (width > 0 && height > 0).then_some((f64::from(width), f64::from(height)))
+}
+
+/// The app that opens `url` in this desktop session, by its name; `None` when none does.
+pub fn app_for(url: &str) -> Option<String> {
+    use gtk::gio::prelude::AppInfoExt as _;
+    let scheme = scheme_of(url)?.to_ascii_lowercase();
+    gtk::gio::AppInfo::default_for_uri_scheme(&scheme).map(|app| app.name().to_string())
+}
+
+/// The page as WebKitGTK draws it, as a PNG at the view's size in device pixels, whether or not
+/// the view is on screen.
+pub fn capture_png(built: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, String>> {
+    use wry::WebViewExtUnix as _;
+    let (tx, rx) = async_channel::bounded(1);
+    built.webview().snapshot(
+        webkit2gtk::SnapshotRegion::Visible,
+        webkit2gtk::SnapshotOptions::NONE,
+        None::<&gtk::gio::Cancellable>,
+        move |drawn| match drawn.map_err(|e| e.to_string()).and_then(pixels) {
+            // Encoded off the main thread, which has only copied the pixels.
+            Ok(picture) => {
+                std::thread::spawn(move || {
+                    let _ = tx.try_send(png_of(&picture));
+                });
+            }
+            Err(e) => {
+                let _ = tx.try_send(Err(e));
+            }
+        },
+    );
+    rx
+}
+
+/// A cairo surface's pixels.
+fn pixels(surface: gtk::cairo::Surface) -> Result<image::RgbaImage, String> {
+    let surface = gtk::cairo::ImageSurface::try_from(surface)
+        .map_err(|_| "WebKitGTK's picture isn't an image")?;
+    let (Ok(w), Ok(h), Ok(stride)) = (
+        u32::try_from(surface.width()),
+        u32::try_from(surface.height()),
+        usize::try_from(surface.stride()),
+    ) else {
+        return Err("The page didn't draw.".into());
+    };
+    if !matches!(
+        surface.format(),
+        gtk::cairo::Format::ARgb32 | gtk::cairo::Format::Rgb24
+    ) {
+        return Err(format!("WebKitGTK's picture is {:?}", surface.format()));
+    }
+    let mut picture = None;
+    surface
+        .with_data(|data| picture = rgba_of(data, w, h, stride))
+        .map_err(|e| e.to_string())?;
+    picture.ok_or_else(|| "The page didn't draw.".into())
+}
+
+/// Cairo's pixels (a native-endian `u32` each: alpha, red, green, blue, the colours multiplied by
+/// the alpha) as plain RGBA over white, which is what a page without a background is drawn on.
+/// `None` for an empty picture, or fewer bytes than its size says.
+fn rgba_of(data: &[u8], w: u32, h: u32, stride: usize) -> Option<image::RgbaImage> {
+    let row = w as usize * 4;
+    if w == 0 || h == 0 || stride < row || data.len() < stride * (h as usize - 1) + row {
+        return None;
+    }
+    let mut out = Vec::with_capacity(row * h as usize);
+    for line in data.chunks(stride).take(h as usize) {
+        for px in line[..row].chunks_exact(4) {
+            let [a, r, g, b] = u32::from_ne_bytes([px[0], px[1], px[2], px[3]]).to_be_bytes();
+            let over = |c: u8| c.saturating_add(255 - a);
+            out.extend([over(r), over(g), over(b), 255]);
+        }
+    }
+    image::RgbaImage::from_raw(w, h, out)
+}
+
+fn png_of(picture: &image::RgbaImage) -> Result<Vec<u8>, String> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
 /// Answer ask `id`, and let its page go on.
 pub fn answer(id: u64, reply: &Reply) {
-    let Some(dialog) = WAITING.with(|w| w.borrow_mut().remove(&id)) else {
-        return;
+    let dialog = match WAITING.with(|w| w.borrow_mut().remove(&id)) {
+        Some(Waiting::Dialog(dialog)) => dialog,
+        Some(Waiting::Permission(request)) => {
+            return match reply {
+                Reply::No => request.deny(),
+                _ => request.allow(),
+            };
+        }
+        None => return,
     };
     match dialog.dialog_type() {
         ScriptDialogType::Alert => {}
@@ -256,7 +545,61 @@ fn site_of(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_webkit_error, site_of};
+    use super::super::asks::AskKind;
+    use super::{
+        PopupGoes, as_webkit_error, asked_size, media_kind, png_of, popup_goes, rgba_of, site_of,
+    };
+
+    #[test]
+    fn the_bar_asks_for_the_devices_a_page_named() {
+        assert_eq!(
+            media_kind(true, true, false),
+            Some(AskKind::CameraAndMicrophone)
+        );
+        assert_eq!(media_kind(true, false, false), Some(AskKind::Camera));
+        assert_eq!(media_kind(false, true, false), Some(AskKind::Microphone));
+        // The screen is never asked for as if it were the camera.
+        assert_eq!(media_kind(true, false, true), None);
+        assert_eq!(media_kind(false, false, false), None);
+    }
+
+    #[test]
+    fn a_popup_gets_a_view_only_for_what_the_view_shows() {
+        assert_eq!(popup_goes(""), PopupGoes::View);
+        assert_eq!(popup_goes("about:blank"), PopupGoes::View);
+        assert_eq!(popup_goes("https://example.com/"), PopupGoes::View);
+        assert_eq!(popup_goes("mailto:a@example.com"), PopupGoes::App);
+        assert_eq!(popup_goes("file:///etc/hosts"), PopupGoes::File);
+    }
+
+    #[test]
+    fn only_a_popup_that_asked_for_a_size_has_one() {
+        assert_eq!(asked_size(420, 320), Some((420., 320.)));
+        assert_eq!(asked_size(0, 0), None);
+        assert_eq!(asked_size(420, 0), None);
+    }
+
+    #[test]
+    fn a_page_picture_keeps_its_colours_and_drops_the_padding() {
+        let px = |argb: u32| argb.to_ne_bytes();
+        // Two pixels a line and four bytes of padding, two lines.
+        let mut data = vec![];
+        data.extend(px(0xff10_2030));
+        data.extend(px(0xffff_0000));
+        data.extend([9; 4]);
+        // Half see-through black, and nothing at all: over white.
+        data.extend(px(0x8000_0000));
+        data.extend(px(0x0000_0000));
+        let picture = rgba_of(&data, 2, 2, 12).expect("a picture");
+        assert_eq!(picture.get_pixel(0, 0).0, [0x10, 0x20, 0x30, 255]);
+        assert_eq!(picture.get_pixel(1, 0).0, [255, 0, 0, 255]);
+        assert_eq!(picture.get_pixel(0, 1).0, [127, 127, 127, 255]);
+        assert_eq!(picture.get_pixel(1, 1).0, [255, 255, 255, 255]);
+        let back = image::load_from_memory(&png_of(&picture).expect("a PNG")).expect("read");
+        assert_eq!(back.to_rgba8(), picture);
+        assert!(rgba_of(&data, 2, 3, 12).is_none(), "too few bytes");
+        assert!(rgba_of(&[], 0, 0, 0).is_none());
+    }
 
     #[test]
     fn a_dialog_names_the_site_its_page_is_on() {
