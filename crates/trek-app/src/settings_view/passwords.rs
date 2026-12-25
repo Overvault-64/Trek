@@ -503,6 +503,7 @@ impl SettingsView {
             out.push(
                 div()
                     .id("passwords-keyring")
+                    .test_support()
                     .pt(px(10.))
                     .child(Self::note(KEYRING, cx))
                     .into_any_element(),
@@ -512,6 +513,7 @@ impl SettingsView {
         let said = self.passwords.said.as_ref().map(|(said, bad)| {
             div()
                 .id("passwords-said")
+                .test_support()
                 .pt(px(10.))
                 .max_w(px(560.))
                 .text_size(px(text::BODY))
@@ -708,6 +710,7 @@ impl SettingsView {
             let extra = revealed.map(|pw| {
                 div()
                     .id(("password-shown", ix))
+                    .test_support()
                     .pt(px(4.))
                     .font_family("monospace")
                     .text_size(px(text::BODY))
