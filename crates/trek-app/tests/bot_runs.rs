@@ -5,18 +5,10 @@ mod common;
 
 use common::{Trek, mock, open, run};
 use gpui_kit::TestAppContext;
-use std::sync::{Mutex, MutexGuard};
 use trek_app::workspace::bots::NewTrekBot;
 use trek_core::bots::access::{Access, Conn};
 use trek_core::bots::{Schedule, TrekBot, store};
 use trek_core::{AgentId, catalog, desk};
-
-/// The bots' file is one for the whole process: a test that puts something in its way has it to
-/// itself.
-fn alone() -> MutexGuard<'static, ()> {
-    static ONE: Mutex<()> = Mutex::new(());
-    ONE.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// The bots' file can't be written while this is here, as on a full disk.
 struct Unwritable(std::path::PathBuf);
@@ -80,7 +72,6 @@ fn wrong(trek: &Trek, cx: &TestAppContext, id: &str) -> (Option<String>, usize) 
 
 #[test]
 fn a_run_that_cant_be_written_down_waits_and_happens_once() {
-    let _one = alone();
     run(async |cx| {
         let trek = open(cx);
         let id = bot(&trek, cx, daily);
@@ -105,7 +96,6 @@ fn a_run_that_cant_be_written_down_waits_and_happens_once() {
 
 #[test]
 fn a_weekly_check_that_cant_be_written_down_waits_too() {
-    let _one = alone();
     run(async |cx| {
         let trek = open(cx);
         let id = bot(&trek, cx, |t| {
@@ -146,7 +136,6 @@ fn off(trek: &Trek, cx: &mut TestAppContext, off: bool) {
 
 #[test]
 fn a_bot_whose_agent_isnt_ready_waits_and_never_takes_another() {
-    let _one = alone();
     run(async |cx| {
         let trek = open(cx);
         let id = bot(&trek, cx, daily);
@@ -182,8 +171,86 @@ fn a_bot_whose_agent_isnt_ready_waits_and_never_takes_another() {
 }
 
 #[test]
+fn what_a_run_waited_for_goes_when_nothing_waits_any_more() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = bot(&trek, cx, daily);
+        off(&trek, cx, true);
+        tick(&trek, cx);
+        assert!(wrong(&trek, cx, &id).0.is_some());
+        // Its schedule is turned off: there's no run to wait.
+        let schedule = made(&trek, cx, &id).schedule;
+        let set = |trek: &Trek, cx: &mut TestAppContext, to| {
+            trek.update(cx, |ws, _| {
+                let b = (ws.bots.bots.iter_mut()).find(|b| b.id == id).unwrap();
+                b.trek.as_mut().unwrap().schedule = to;
+            })
+        };
+        set(&trek, cx, None);
+        tick(&trek, cx);
+        assert_eq!(wrong(&trek, cx, &id), (None, 1));
+        // The next one that waits is said again.
+        set(&trek, cx, schedule);
+        tick(&trek, cx);
+        assert!(wrong(&trek, cx, &id).0.is_some());
+        assert_eq!(wrong(&trek, cx, &id).1, 2);
+    });
+}
+
+#[test]
+fn a_thread_on_another_agent_isnt_gone_on_with_while_the_bots_own_isnt_ready() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = bot(&trek, cx, |_| {});
+        trek.update(cx, |ws, cx| {
+            ws.bot_send(&id, None, "mock:say Hello".into(), vec![], cx)
+        });
+        let thread = made(&trek, cx, &id).threads[0].clone();
+        trek.wait_done(cx, &thread, trek_core::RunState::Idle).await;
+        let said = trek.items(cx, &thread).len();
+        // The bot is moved to an agent that isn't here.
+        trek.update(cx, |ws, _| {
+            let b = (ws.bots.bots.iter_mut()).find(|b| b.id == id).unwrap();
+            b.trek.as_mut().unwrap().agent = Some(AgentId::ClaudeCode.key());
+        });
+        assert!(
+            trek.read(cx, |ws, _| ws.bot_cant_take(&id, false))
+                .is_some()
+        );
+        trek.update(cx, |ws, cx| {
+            ws.bot_send(&id, None, "And now?".into(), vec![], cx)
+        });
+        assert_eq!(trek.items(cx, &thread).len(), said, "nothing went");
+        let unsent = trek.read(cx, |ws, _| ws.bots.unsent.get(&id).cloned());
+        assert_eq!(unsent.as_deref(), Some("And now?"));
+        assert!(wrong(&trek, cx, &id).0.unwrap().contains("Claude Code"));
+    });
+}
+
+#[test]
+fn claude_code_named_for_want_of_any_agent_isnt_ready() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = bot(&trek, cx, |t| {
+            daily(t);
+            t.agent = Some(AgentId::ClaudeCode.key());
+        });
+        trek.update(cx, |ws, _| {
+            ws.agents.clear();
+            ws.settings.disabled_agents = vec![mock().key(), AgentId::ClaudeCode.key()];
+        });
+        tick(&trek, cx);
+        let t = made(&trek, cx, &id);
+        assert!(
+            t.threads.is_empty() && t.last_run.is_none(),
+            "the run waits"
+        );
+        assert!(wrong(&trek, cx, &id).0.is_some());
+    });
+}
+
+#[test]
 fn a_run_due_as_trek_opens_waits_quietly_while_agents_are_looked_for() {
-    let _one = alone();
     run(async |cx| {
         let trek = open(cx);
         let id = bot(&trek, cx, daily);

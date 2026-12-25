@@ -754,20 +754,29 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Run the weekly checks that are due: of a bot that still has the CV, isn't paused and isn't
+    /// Whether `b` was given `what` of the desk.
+    fn reads(b: &trek_core::bots::Bot, what: &str) -> bool {
+        (b.trek.as_ref())
+            .and_then(|t| t.access.as_ref())
+            .is_some_and(|a| a.has(access::Conn::named(what)))
+    }
+
+    /// Whether `b`'s weekly check is due: of a bot that still has the CV, isn't paused and isn't
     /// held with the staff (its place on it, its limits).
+    pub(super) fn weekly_due(&self, b: &trek_core::bots::Bot, now: i64) -> bool {
+        !self.bot_halted(b)
+            && Self::reads(b, desk::CV)
+            && (b.trek.as_ref().and_then(|t| t.weekly)).is_some_and(|w| w.schedule.due(now, w.last))
+    }
+
+    /// Run the weekly checks that are due.
     pub(super) fn weekly_tick(&mut self, now: i64, cx: &mut Context<Self>) {
         let due: Vec<(String, bool)> = self
             .bots
             .bots
             .iter()
-            .filter(|b| !self.bot_halted(b))
-            .filter_map(|b| {
-                let t = b.trek.as_ref()?;
-                let has = |s| (t.access.as_ref()).is_some_and(|a| a.has(access::Conn::named(s)));
-                let due = t.weekly.is_some_and(|w| w.schedule.due(now, w.last));
-                (due && has(desk::CV)).then(|| (b.id.clone(), has(desk::PROFILE)))
-            })
+            .filter(|b| self.weekly_due(b, now))
+            .map(|b| (b.id.clone(), Self::reads(b, desk::PROFILE)))
             .collect();
         for (id, profile) in due {
             let ran = |t: &mut TrekBot, at: Option<i64>| {

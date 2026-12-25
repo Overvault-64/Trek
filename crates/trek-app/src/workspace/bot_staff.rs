@@ -1456,11 +1456,9 @@ impl Workspace {
             .filter(|t| self.thread(t).is_some())
             .cloned();
         if let Some(thread) = thread {
-            self.bot_apply_prefs(&b, &thread, cx);
-            if let Some(why) = self
-                .thread(&thread)
-                .and_then(|t| Self::bot_refusal(&t.agent, t.cwd.as_deref()))
-            {
+            if let Some(why) = self.bot_apply_prefs(&b, &thread, cx).or_else(|| {
+                (self.thread(&thread)).and_then(|t| Self::bot_refusal(&t.agent, t.cwd.as_deref()))
+            }) {
                 return Err(why);
             }
             self.staff_hold_to_access(&thread, cx);

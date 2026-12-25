@@ -214,8 +214,9 @@ impl Workspace {
                 .filter(|t| self.thread(t).is_some());
             match thread {
                 Some(thread) => {
-                    self.bot_apply_prefs(&bot, &thread, cx);
-                    if let Some(why) = self.thread(&thread).and_then(|t| {
+                    let held = self.bot_apply_prefs(&bot, &thread, cx);
+                    if let Some(why) = held.or_else(|| {
+                        let t = self.thread(&thread)?;
                         trek_core::google::check(
                             &t.agent,
                             t.cwd.as_deref(),
