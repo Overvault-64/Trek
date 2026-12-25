@@ -320,7 +320,7 @@ Or download it yourself:
 - A tray icon where the desktop shows them (Ubuntu does; GNOME elsewhere needs the AppIndicator extension). No menu bar: the palette (Ctrl+K), Settings and context menus have every command.
 - Keys are kept in your desktop's keyring (GNOME Keyring or KWallet).
 - Dictation runs on the computer with an on-device speech model (141 MB): the first click of the mic asks before downloading it, and what you say never leaves the computer. It records through PipeWire or PulseAudio.
-- Not on Linux: the iOS Simulator and iPhone tools, and the Browser's ad blocker and extensions. Computer use works in X11 sessions, in front. Snapshots use the desktop's screenshot portal or X11.
+- Not on Linux: the iOS Simulator and iPhone tools, and extensions and passkeys in the Browser, which its web engine (WebKitGTK) can't do. The Browser's ad blocker is off until you turn it on in its ⋯ menu (it downloads about 46 MB of lists). Computer use works in X11 sessions, in front. Snapshots use the desktop's screenshot portal or X11.
 - Every feature, platform by platform: [docs/PARITY.md](docs/PARITY.md).
 
 </details>

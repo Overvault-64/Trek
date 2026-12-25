@@ -1627,6 +1627,16 @@ async fn artifacts(
     Ok(())
 }
 
+/// The ad blocker is on and blocks: its lists are read, and the web view has compiled them.
+fn blocker_ready(state: &serde_json::Value) -> bool {
+    let b = &state["blocker"];
+    b["on"] == true
+        && b["ready"] == true
+        && b["busy"].is_null()
+        && b["error"].is_null()
+        && b["stats"]["webkit_lists"].as_u64().is_some_and(|n| n > 0)
+}
+
 /// `browser expect`'s conditions on the Browser's state (`shots_state`): one of them, `want`.
 fn expect_state(state: &serde_json::Value, url: &str, want: &str) -> anyhow::Result<()> {
     match want.split_once(':').unwrap_or((want, "")) {
@@ -1707,6 +1717,16 @@ fn expect_state(state: &serde_json::Value, url: &str, want: &str) -> anyhow::Res
             state["pick_heard"].as_str() == Some(answer),
             "browser expect: the picker last answered {}, not {answer:?} ({url})",
             state["pick_heard"]
+        ),
+        ("blocker", "ready") => anyhow::ensure!(
+            blocker_ready(state),
+            "browser expect: the ad blocker isn't ready ({})",
+            state["blocker"]
+        ),
+        ("blocker", "off") => anyhow::ensure!(
+            state["blocker"]["on"] == false,
+            "browser expect: the ad blocker is on ({})",
+            state["blocker"]
         ),
         ("crashed", _) => anyhow::ensure!(
             state["crashed"] == true,
@@ -2037,14 +2057,22 @@ async fn browser(
         // `waiting` from Trek's own world, `pick`, `cancel`, `gone`); `picked:none` (no element
         // picked in the composer), `picked:<part>` (one or more, each on an address with that in
         // it).
+        //
+        // `blocker:ready` (the ad blocker is on, its lists read and compiled, waited for up to
+        // four minutes: the first time downloads them) and `blocker:off` (it is off).
         "expect" => {
             let mut state =
                 main.update(cx, |_, window, cx| panel.read(cx).shots_state(window, cx))?;
             // A page from the network comes when it comes: one still on its way is waited for.
             let asked = Instant::now();
-            while rest.split_whitespace().any(|want| want == "loaded")
+            // So are the ad blocker's lists, which are downloaded and compiled once.
+            while (rest.split_whitespace().any(|want| want == "loaded")
                 && state["loading"] == true
-                && asked.elapsed() < Duration::from_secs(20)
+                && asked.elapsed() < Duration::from_secs(20))
+                || (rest.split_whitespace().any(|want| want == "blocker:ready")
+                    && !blocker_ready(&state)
+                    && state["blocker"]["error"].is_null()
+                    && asked.elapsed() < Duration::from_secs(240))
             {
                 cx.background_executor()
                     .timer(Duration::from_millis(250))

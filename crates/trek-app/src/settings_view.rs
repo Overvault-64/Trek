@@ -1326,11 +1326,6 @@ impl SettingsView {
     fn adblock_rows(&self, s: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::panels::browser_adblock::{self, AdBlocker};
         use gpui_kit::component::Disableable as _;
-        // Linux's WebKitGTK takes neither the content rules macOS compiles uBlock Origin's lists
-        // into nor WebView2's extensions: nothing to import them into.
-        if crate::words::is_linux() {
-            return vec![];
-        }
         let blocker = AdBlocker::get(cx);
         let blocker = blocker.read(cx);
         let (imported, busy, error) = (
@@ -1354,6 +1349,8 @@ impl SettingsView {
         let what = if crate::words::is_windows() {
             "Block ads with your own copy of uBlock Origin: pick its folder. It works until Edge \
              drops Manifest V2 extensions, planned for 2027."
+        } else if crate::words::is_linux() {
+            "Block ads with your own copy of uBlock Origin: pick its folder."
         } else {
             "Block ads with your own copy of uBlock Origin: pick its folder, or a .zip or .crx of it."
         };
