@@ -550,7 +550,7 @@ impl BotsView {
                                             .bottom(px(-4.))
                                             .left(px(-4.))
                                             .right(px(-4.))
-                                            .rounded(px(radius::BUTTON + 4.))
+                                            .rounded(px(radius::CARD))
                                             .shadow(ui::focus_ring(cx)),
                                     )
                                 })
