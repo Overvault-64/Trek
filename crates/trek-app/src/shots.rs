@@ -91,7 +91,7 @@ use std::time::{Duration, Instant};
 mod cloud_files;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod computer_use;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod dns_sd;
 mod plugin_keys;
 
@@ -4928,7 +4928,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     // announcing that), with this Trek's lasting id; found as a phone finds it (`shots/dns_sd.rs`:
     // resolved through the system's DNS-SD, its port the server's and its TXT record this Trek's
     // id and that name); and taken off the network again.
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if verb == "bonjour" {
         static ADVERT: Mutex<Option<(crate::remote::bonjour::Advert, u16)>> = Mutex::new(None);
         const NAME: &str = "Trek live check";

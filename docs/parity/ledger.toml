@@ -1666,12 +1666,12 @@ area = "iPhone"
 what = "The phone finds the computer again when its address changes (Bonjour)"
 macos = "yes"
 windows = "yes"
-linux = "no"
+linux = "yes"
 live = ["bonjour on", "wait 1500", "bonjour found", "bonjour off"]
-how = { macos = "Its mDNS responder (dns_sd's DNSServiceRegister).", windows = "Windows' own DNS-SD (DnsServiceRegister, Windows 10 1809 and later), with the same _trek._tcp name and record the Mac publishes." }
-note = "Linux: no Bonjour record (`bonjour.rs`; Avahi's would bring it): a phone reaches the computer at the address it paired with, and pairs again when that changes."
-code = ["crates/trek-app/src/remote/bonjour.rs"]
-tests = ["crates/trek-app/src/remote/bonjour.rs", "crates/trek-app/src/shots/dns_sd.rs"]
+how = { macos = "Its mDNS responder (dns_sd's DNSServiceRegister).", windows = "Windows' own DNS-SD (DnsServiceRegister, Windows 10 1809 and later), with the same _trek._tcp name and record the Mac publishes.", linux = "Avahi, over the system bus (`org.freedesktop.Avahi`), with the same name and record: announced from a thread of its own, again when Avahi restarts, under the name Avahi offers where this one is taken." }
+note = "Linux: needs Avahi (avahi-daemon), which most desktops run; where it doesn't run nothing is announced and the log says so, and a phone reaches the computer at the addresses it was given. The live check has Avahi find the record again (`ResolveService`), as a phone's look-up reaches it; no phone was tried against one."
+code = ["crates/trek-app/src/remote/bonjour.rs", "crates/trek-app/src/remote/bonjour/avahi.rs"]
+tests = ["crates/trek-app/src/remote/bonjour.rs", "crates/trek-app/src/remote/bonjour/avahi.rs", "crates/trek-app/src/shots/dns_sd.rs"]
 
 [[feature]]
 id = "phone-reachable"

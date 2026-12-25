@@ -896,6 +896,8 @@ mod native {
     pub fn hard_reload(wv: &wry::WebView) {
         let _ = wv.reload();
     }
+    /// For the captures of a window that Linux's Browser has no need of (`capture_png`).
+    #[cfg(any(not(target_os = "linux"), feature = "shots"))]
     pub fn window_number(_: &wry::WebView) -> Option<isize> {
         None
     }
