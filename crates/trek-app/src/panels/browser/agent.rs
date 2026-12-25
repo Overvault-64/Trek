@@ -27,6 +27,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use trek_agents::Decision;
 use trek_core::HandHolding;
+use trek_i18n::{said, t};
 
 /// What a call gets once the user has taken the browser back.
 pub const TOOK_OVER: &str = "The user took over the browser: stop using it and wait for them. (They can hand it back, or carry on with you in their next message.)";
@@ -234,7 +235,7 @@ impl BrowserPanel {
         self.agent.last = Some(Activity {
             thread: call.thread.clone(),
             title: call.title.clone(),
-            action: starting(&call.method).into(),
+            action: starting(&call.method),
             at: Instant::now(),
         });
         self.agent.queue.push_back(call);
@@ -354,9 +355,9 @@ impl BrowserPanel {
                             .flex_shrink_0()
                             .font_weight(FontWeight::MEDIUM)
                             .child(if busy {
-                                "Agent is using the browser"
+                                t!("browser-agent-using")
                             } else {
-                                "Agent used the browser"
+                                t!("browser-agent-used")
                             }),
                     )
                     .child(
@@ -374,8 +375,8 @@ impl BrowserPanel {
                             .xsmall()
                             .outline()
                             .icon(Lucide::Hand)
-                            .label("Stop")
-                            .tooltip("Take the browser back: the agent's browser tools stop for this turn")
+                            .label(t!("composer-stop"))
+                            .tooltip(t!("browser-agent-stop-tip"))
                             .on_click(cx.listener(|this, _, _, cx| this.agent_stop(cx))),
                     )
                     .into_any_element(),
@@ -397,15 +398,13 @@ impl BrowserPanel {
                         .text_ellipsis()
                         .whitespace_nowrap()
                         .text_color(theme.muted_foreground)
-                        .child(
-                            "You have the browser. The agent can use it again in its next turn.",
-                        ),
+                        .child(t!("browser-agent-taken")),
                 )
                 .child(
                     Button::new("browser-agent-hand-back")
                         .xsmall()
                         .ghost()
-                        .label("Hand back")
+                        .label(t!("browser-agent-hand-back"))
                         .on_click(cx.listener(|this, _, _, cx| this.agent_hand_back(cx))),
                 )
                 .into_any_element()
@@ -481,7 +480,7 @@ impl BrowserPanel {
             .filter(|id| !self.checkouts.holds(*id))
             .filter_map(|id| match self.tabs.iter().find(|t| t.id == id) {
                 Some(t) => {
-                    let (url, title) = self.for_agent(t.page.address(), t.page.label());
+                    let (url, title) = self.for_agent(t.page.address(), t.page.label().into());
                     Some((t.id, title, url, t.page.loading))
                 }
                 None => self.waiting.iter().find(|w| w.id == id).map(|w| {
@@ -499,12 +498,11 @@ impl BrowserPanel {
     /// The tab in front's page, as an agent reads it.
     fn agent_page(&self) -> Option<PageNow> {
         let tab = self.active_tab()?;
-        let url = tab
-            .page
-            .failed
-            .clone()
-            .unwrap_or_else(|| tab.page.url.clone());
-        let (url, title) = self.for_agent(url, tab.page.label());
+        let url = match tab.page.failed {
+            Some(_) => Self::bar_address(tab),
+            None => tab.page.url.clone(),
+        };
+        let (url, title) = self.for_agent(url, tab.page.label().into());
         Some(PageNow {
             tab: tab.id,
             url,
@@ -517,22 +515,22 @@ impl BrowserPanel {
 }
 
 /// "Clicking…" for the strip while a call of `method` runs.
-fn starting(method: &str) -> &'static str {
+fn starting(method: &str) -> String {
     match method {
-        "browser_open" => "Opening a page…",
-        "browser_snapshot" | "browser_text" => "Reading the page…",
-        "browser_click" => "Clicking…",
-        "browser_type" => "Typing…",
-        trek_ipc::browser::FILL_SECRET => "Filling a sign-in…",
-        "browser_press" => "Pressing a key…",
-        "browser_select" => "Choosing an option…",
-        "browser_hover" => "Pointing…",
-        "browser_scroll" => "Scrolling…",
-        "browser_wait" => "Waiting on the page…",
-        "browser_screenshot" => "Taking a screenshot…",
-        "browser_eval" => "Running a script…",
-        "browser_back" | "browser_forward" | "browser_reload" => "Moving through history…",
-        _ => "Working with tabs…",
+        "browser_open" => t!("browser-agent-opening"),
+        "browser_snapshot" | "browser_text" => t!("browser-agent-reading"),
+        "browser_click" => t!("browser-agent-clicking"),
+        "browser_type" => t!("browser-agent-typing"),
+        trek_ipc::browser::FILL_SECRET => t!("browser-agent-signing-in"),
+        "browser_press" => t!("browser-agent-pressing"),
+        "browser_select" => t!("browser-agent-choosing"),
+        "browser_hover" => t!("browser-agent-pointing"),
+        "browser_scroll" => t!("browser-agent-scrolling"),
+        "browser_wait" => t!("browser-agent-waiting-page"),
+        "browser_screenshot" => t!("browser-agent-screenshot"),
+        "browser_eval" => t!("browser-agent-script"),
+        "browser_back" | "browser_forward" | "browser_reload" => t!("browser-agent-history"),
+        _ => t!("browser-agent-tabs"),
     }
 }
 
@@ -1042,7 +1040,7 @@ impl Run<'_> {
         let mut whole = true;
         loop {
             match rx.try_recv() {
-                Ok(found) => return Ok(found),
+                Ok(found) => return Ok(frames::of_sites(found)),
                 Err(async_channel::TryRecvError::Closed) => return Ok(vec![]),
                 Err(async_channel::TryRecvError::Empty) => {}
             }
@@ -1942,7 +1940,7 @@ impl Run<'_> {
         if let Some(b) = buys {
             ask = Some(match ask {
                 Some(mut a) => {
-                    a.detail = format!("{}\n\n{}", b.detail, a.detail);
+                    a.detail = b.detail.and("\n\n", a.detail);
                     a
                 }
                 None => b,
@@ -1953,34 +1951,28 @@ impl Run<'_> {
             let page = probe.and_then(|p| p["page"].as_str()).unwrap_or_default();
             ask = Some(core::Ask {
                 kind: core::Sensitive::Eval,
-                title: format!(
-                    "Take a screenshot of {}",
-                    super::host_of(page).unwrap_or_else(|| "the page".into())
-                ),
-                detail: "If the page shows the password, the screenshot does too.".into(),
+                title: said!("browser-allow-screenshot", site = core::site_named(page)),
+                detail: said!("browser-allow-screenshot-note"),
                 site: core::site_of(page),
                 hidden: 0,
             });
         }
         if filled && let Some(a) = ask.as_mut() {
-            a.detail = format!(
-                "{} holds a password Trek filled in for you, and a script can read it. Allow this only if you know what the script does.\n\n{}",
-                if in_front {
-                    "This page"
-                } else {
-                    "Another tab of this site"
-                },
-                a.detail
-            );
+            let holds = if in_front {
+                said!("browser-allow-filled-page")
+            } else {
+                said!("browser-allow-filled-tab")
+            };
+            a.detail = holds.and("\n\n", std::mem::take(&mut a.detail));
         }
         if untrusted {
             ask = Some(match ask {
                 Some(mut a) => {
-                    a.detail = format!(
-                        "Trek's check of this page ran in the page's own world, so it can't be trusted to say what {} does.\n\n{}",
-                        probe.and_then(|p| p["describe"].as_str()).unwrap_or("it"),
-                        a.detail
-                    );
+                    let unchecked = match probe.and_then(|p| p["describe"].as_str()) {
+                        Some(element) => said!("browser-allow-untrusted", element = element),
+                        None => said!("browser-allow-untrusted-unnamed"),
+                    };
+                    a.detail = unchecked.and("\n\n", a.detail);
                     a
                 }
                 None => core::page_world_ask(tool, probe),
@@ -1990,7 +1982,7 @@ impl Run<'_> {
         if held && let Some(out) = core::outgoing_ask(tool, args, probe) {
             ask = Some(match ask {
                 Some(mut a) => {
-                    a.detail = format!("{}\n\n{}", a.detail, out.detail);
+                    a.detail = a.detail.and("\n\n", out.detail);
                     a.hidden = a.hidden.max(out.hidden);
                     a
                 }
@@ -2010,7 +2002,7 @@ impl Run<'_> {
             .this
             .update(self.cx, |p, cx| {
                 if let Some(a) = p.agent.last.as_mut() {
-                    a.action = "Waiting for your approval…".into();
+                    a.action = t!("browser-agent-waiting");
                     a.at = Instant::now();
                 }
                 cx.notify();
@@ -2037,7 +2029,7 @@ impl Run<'_> {
             ));
         }
         let (request, rx) = workspace.update(self.cx, |ws, cx| {
-            let (title, detail) = (ask.title.clone(), ask.detail.clone());
+            let (title, detail) = (ask.title.clone().into(), ask.detail.clone().into());
             if held {
                 ws.browser_ask_for_bot(&thread, title, detail, cx)
             } else if always {
@@ -2274,7 +2266,7 @@ impl Run<'_> {
             .this
             .update(self.cx, |p, cx| {
                 if let Some(a) = p.agent.last.as_mut() {
-                    a.action = "Waiting for your approval…".into();
+                    a.action = t!("browser-agent-waiting");
                     a.at = Instant::now();
                 }
                 cx.notify();
@@ -2902,7 +2894,7 @@ fn lower_first(s: &str) -> String {
     }
 }
 
-/// The page as the view draws it: TIFF from WebKit, PNG from WebView2.
+/// The page as the view draws it: TIFF from WebKit, PNG from WebView2 and WebKitGTK.
 #[cfg(target_os = "macos")]
 fn page_picture(wv: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, String>> {
     use objc2_app_kit::NSImage;
@@ -2929,7 +2921,12 @@ fn page_picture(wv: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, St
     super::capture_png(wv)
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+fn page_picture(wv: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, String>> {
+    super::webkitgtk::capture_png(wv)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn page_picture(_: &wry::WebView) -> async_channel::Receiver<Result<Vec<u8>, String>> {
     let (tx, rx) = async_channel::bounded(1);
     let _ = tx.try_send(Err("Screenshots of the page aren't available here.".into()));

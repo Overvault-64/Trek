@@ -48,6 +48,7 @@ use gpui_kit::*;
 use gpui_wry::WebView;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use trek_i18n::{Said, said, t};
 
 /// The Chrome release extensions are told they run in, and the store's update service is asked
 /// as (one current when this was written).
@@ -73,11 +74,17 @@ pub struct Extension {
     pub icon: Option<PathBuf>,
     pub has_options: bool,
     /// What it may do, in words (`manifest::describe`).
-    pub permissions: Vec<String>,
+    pub permissions: Vec<Said>,
     /// What went wrong running it (WebKit's errors: an API it lacks stops a background).
-    pub problems: Vec<String>,
+    pub problems: Vec<Said>,
     /// It doesn't run: it didn't load, or its background stopped at an error.
     pub broken: bool,
+    /// It asked to register content scripts, and Trek withheld that until the user allows it to
+    /// read other extensions (macOS; `webkit::may_script`). The row offers to allow it.
+    pub scripting_withheld: bool,
+    /// The user let it read other extensions and can take that back (macOS; a starter from its
+    /// store can't, since that leave isn't the user's own). The row offers the way back.
+    pub scripting_revocable: bool,
 }
 
 /// A store's extension ids: 32 letters a–p (a key's hash, in Chromium's own alphabet).
@@ -135,20 +142,20 @@ pub fn crx_zip(bytes: &[u8]) -> Result<&[u8], String> {
         bytes
             .get(at..at + 4)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
-            .ok_or_else(|| "The download is cut short.".to_string())
+            .ok_or_else(|| t!("browser-download-cut"))
     };
     if !bytes.starts_with(b"Cr24") {
-        return Err("The download isn't an extension package.".into());
+        return Err(t!("browser-download-not-package"));
     }
     let start = match word(4)? {
         3 => 12 + word(8)?,
         2 => 16 + word(8)? + word(12)?,
-        v => return Err(format!("Extension packages of version {v} aren't known.")),
+        v => return Err(t!("browser-download-version", version = v)),
     };
     bytes
         .get(start..)
         .filter(|zip| zip.starts_with(b"PK\x03\x04"))
-        .ok_or_else(|| "The extension package is damaged.".to_string())
+        .ok_or_else(|| t!("browser-download-damaged"))
 }
 
 /// Where extensions from a store are unpacked: one folder each, by id, beside WebView2's data.
@@ -181,7 +188,8 @@ pub fn unpack_crx(bytes: &[u8], dest: &Path) -> Result<(), String> {
     let unpacked = std::fs::write(&archive, zip)
         .map_err(|e| e.to_string())
         .and_then(|()| {
-            trek_core::registry::unpack_zip(&archive, &staging).map_err(|e| e.to_string())
+            trek_core::registry::unpack_zip(&archive, &staging)
+                .map_err(|e| Said::of(e.as_ref()).shown().into_owned())
         });
     let _ = std::fs::remove_file(&archive);
     if let Err(e) = unpacked {
@@ -189,9 +197,17 @@ pub fn unpack_crx(bytes: &[u8], dest: &Path) -> Result<(), String> {
         return Err(e);
     }
     let _ = std::fs::remove_dir_all(staging.join("_metadata"));
+    // What only Trek writes: a package's own would say it's from the store, or keep a permission
+    // from the user.
+    let _ = std::fs::remove_file(staging.join(updates::STORE_MARK));
     if !staging.join("manifest.json").is_file() {
         let _ = std::fs::remove_dir_all(&staging);
-        return Err("The package has no manifest.json.".into());
+        return Err(t!("browser-download-no-manifest"));
+    }
+    // Before the user is asked about it, or it goes in place of an earlier version.
+    if let Err(e) = compat::allowed(&staging).and_then(|()| compat::forget_added(&staging)) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
     }
     let _ = std::fs::remove_dir_all(dest);
     std::fs::rename(&staging, dest).map_err(|e| e.to_string())
@@ -213,20 +229,18 @@ fn download(store: Store, id: String) -> async_channel::Receiver<Result<PathBuf,
                 .send()
                 .await
                 .and_then(|r| r.error_for_status())
-                .map_err(|e| format!("The store didn't send the extension ({e})."))?;
+                .map_err(|e| t!("browser-store-not-sent", error = e.to_string()))?;
             let bytes = updates::read_capped(response, MAX_BYTES)
                 .await
-                .map_err(|e| format!("The extension couldn't be downloaded: {e}."))?;
+                .map_err(|e| t!("browser-store-not-downloaded", error = e))?;
             // The store's package for this id, signed as Chrome checks it (by the extension's
             // own key, and from the Chrome Web Store by the store's too).
             let zip = crx::verified(&bytes, &id, store == Store::Chrome)
-                .map_err(|e| format!("The store's package was refused: {e}"))?;
+                .map_err(|e| t!("browser-store-refused", error = e))?;
             let dest = incoming_dir().join(&id);
             unpack_crx(zip, &dest)?;
             // From the Chrome Web Store: Trek keeps it up to date.
-            if store == Store::Chrome {
-                let _ = std::fs::write(dest.join(updates::STORE_MARK), "");
-            }
+            updates::mark(&dest, store == Store::Chrome);
             Ok(dest)
         }
         .await;
@@ -269,6 +283,7 @@ fn unpack_file(path: PathBuf) -> async_channel::Receiver<Result<PathBuf, String>
 #[cfg(windows)]
 mod native {
     use super::Extension;
+    use trek_i18n::t;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2_13, ICoreWebView2BrowserExtension,
         ICoreWebView2BrowserExtensionList, ICoreWebView2Profile7,
@@ -283,13 +298,12 @@ mod native {
     pub type Reply<T> = async_channel::Receiver<Result<T, String>>;
 
     fn profile(wv: &ICoreWebView2) -> Result<ICoreWebView2Profile7, String> {
-        const OLD: &str = "This WebView2 can't run extensions: update the Microsoft Edge \
-                           WebView2 Runtime.";
-        let wv13 = wv.cast::<ICoreWebView2_13>().map_err(|_| OLD.to_string())?;
+        let old = || t!("browser-extensions-old-webview2");
+        let wv13 = wv.cast::<ICoreWebView2_13>().map_err(|_| old())?;
         unsafe { wv13.Profile() }
             .map_err(|e| e.message())?
             .cast::<ICoreWebView2Profile7>()
-            .map_err(|_| OLD.to_string())
+            .map_err(|_| old())
     }
 
     fn text(read: impl FnOnce(*mut PWSTR) -> windows_61::core::Result<()>) -> String {
@@ -314,7 +328,7 @@ mod native {
     fn entries(
         list: Option<ICoreWebView2BrowserExtensionList>,
     ) -> Result<Vec<ICoreWebView2BrowserExtension>, String> {
-        let list = list.ok_or("WebView2 listed nothing.")?;
+        let list = list.ok_or_else(|| t!("browser-extensions-not-listed"))?;
         let mut count = 0u32;
         unsafe { list.Count(&mut count) }.map_err(|e| e.message())?;
         (0..count)
@@ -360,7 +374,7 @@ mod native {
             ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, ext| {
                 let added = result.map_err(|e| e.message()).and_then(|()| {
                     ext.map(|e| describe(&e))
-                        .ok_or_else(|| "WebView2 added nothing.".to_string())
+                        .ok_or_else(|| t!("browser-extension-not-added"))
                 });
                 let _ = done.try_send(added);
                 Ok(())
@@ -387,7 +401,7 @@ mod native {
                 }
             };
             let Some(ext) = ext else {
-                let _ = tx.try_send(Err("That extension is gone.".into()));
+                let _ = tx.try_send(Err(t!("browser-extension-gone")));
                 return;
             };
             let done = tx.clone();
@@ -422,6 +436,8 @@ mod native {
 mod backend {
     use super::Extension;
     use std::path::Path;
+    #[cfg(not(target_os = "macos"))]
+    use trek_i18n::t;
 
     pub type Reply<T> = async_channel::Receiver<Result<T, String>>;
 
@@ -433,22 +449,36 @@ mod backend {
     }
 
     #[cfg(windows)]
-    const NO_VIEW: &str = "Open a page in the Browser first.";
+    fn no_view<T>() -> Reply<T> {
+        now(Err(t!("browser-extensions-no-view")))
+    }
 
     #[cfg(windows)]
     pub fn list(wv: Option<&wry::WebView>) -> Reply<Vec<Extension>> {
-        wv.map(super::native::list)
-            .unwrap_or_else(|| now(Err(NO_VIEW.into())))
+        wv.map(super::native::list).unwrap_or_else(no_view)
     }
     #[cfg(windows)]
-    pub fn add(wv: Option<&wry::WebView>, folder: &Path, _id: &str) -> Reply<Extension> {
+    pub fn add(
+        wv: Option<&wry::WebView>,
+        folder: &Path,
+        _id: &str,
+        _allow_scripting: bool,
+    ) -> Reply<Extension> {
         wv.map(|wv| super::native::add(wv, folder))
-            .unwrap_or_else(|| now(Err(NO_VIEW.into())))
+            .unwrap_or_else(no_view)
     }
     #[cfg(windows)]
     pub fn change(wv: Option<&wry::WebView>, id: String, enable: Option<bool>) -> Reply<()> {
         wv.map(|wv| super::native::change(wv, id, enable))
-            .unwrap_or_else(|| now(Err(NO_VIEW.into())))
+            .unwrap_or_else(no_view)
+    }
+    #[cfg(windows)]
+    pub fn permit_scripting(_: Option<&wry::WebView>, _: String) -> Reply<()> {
+        now(Ok(()))
+    }
+    #[cfg(windows)]
+    pub fn forbid_scripting(_: Option<&wry::WebView>, _: String) -> Reply<()> {
+        now(Ok(()))
     }
 
     #[cfg(target_os = "macos")]
@@ -460,25 +490,51 @@ mod backend {
         })
     }
     #[cfg(target_os = "macos")]
-    pub fn add(_: Option<&wry::WebView>, folder: &Path, id: &str) -> Reply<Extension> {
-        now(super::webkit::add(folder, id))
+    pub fn add(
+        _: Option<&wry::WebView>,
+        folder: &Path,
+        id: &str,
+        allow_scripting: bool,
+    ) -> Reply<Extension> {
+        now(super::webkit::add(folder, id, allow_scripting))
     }
     #[cfg(target_os = "macos")]
     pub fn change(_: Option<&wry::WebView>, id: String, enable: Option<bool>) -> Reply<()> {
         now(super::webkit::change(&id, enable))
     }
+    #[cfg(target_os = "macos")]
+    pub fn permit_scripting(_: Option<&wry::WebView>, id: String) -> Reply<()> {
+        now(super::webkit::permit_scripting(&id))
+    }
+    #[cfg(target_os = "macos")]
+    pub fn forbid_scripting(_: Option<&wry::WebView>, id: String) -> Reply<()> {
+        now(super::webkit::forbid_scripting(&id))
+    }
 
     #[cfg(not(any(windows, target_os = "macos")))]
     pub fn list(_: Option<&wry::WebView>) -> Reply<Vec<Extension>> {
-        now(Err("This Browser runs no extensions.".into()))
+        now(Err(t!("browser-extensions-none-here")))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
-    pub fn add(_: Option<&wry::WebView>, _: &Path, _: &str) -> Reply<Extension> {
-        now(Err("This Browser runs no extensions.".into()))
+    pub fn add(
+        _: Option<&wry::WebView>,
+        _: &Path,
+        _: &str,
+        _allow_scripting: bool,
+    ) -> Reply<Extension> {
+        now(Err(t!("browser-extensions-none-here")))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     pub fn change(_: Option<&wry::WebView>, _: String, _: Option<bool>) -> Reply<()> {
-        now(Err("This Browser runs no extensions.".into()))
+        now(Err(t!("browser-extensions-none-here")))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub fn permit_scripting(_: Option<&wry::WebView>, _: String) -> Reply<()> {
+        now(Err(t!("browser-extensions-none-here")))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub fn forbid_scripting(_: Option<&wry::WebView>, _: String) -> Reply<()> {
+        now(Err(t!("browser-extensions-none-here")))
     }
 }
 
@@ -498,8 +554,7 @@ pub const AVAILABLE: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Settings › Browser's line on extensions: where they come from, and (macOS) what's installed.
 pub fn settings_summary() -> String {
-    let what = "Chrome Web Store extensions in the Browser: find, install and manage them on its \
-                Extensions page (also in the Browser's ⋯ menu).";
+    let what = t!("browser-extensions-summary");
     #[cfg(target_os = "macos")]
     {
         if !webkit::supported() {
@@ -508,12 +563,15 @@ pub fn settings_summary() -> String {
         let all = registry::load(&extensions_dir());
         let on = all.iter().filter(|e| e.enabled).count();
         match all.len() {
-            0 => what.to_string(),
-            n => format!("{what} {n} installed, {on} on."),
+            0 => what,
+            n => format!(
+                "{what} {}",
+                t!("browser-extensions-count", count = n, on = on)
+            ),
         }
     }
     #[cfg(not(target_os = "macos"))]
-    what.to_string()
+    what
 }
 
 /// Whether the Browser's menu should offer to block ads (macOS: no ad blocker installed and on;
@@ -719,7 +777,7 @@ pub fn toolbar(
                         .w(px(28.))
                         .h(px(28.))
                         .icon(Icon::new(crate::icons::Mark::Extensions))
-                        .tooltip(format!("{hidden} more extensions"))
+                        .tooltip(t!("browser-extensions-hidden", count = hidden))
                         .on_click(more),
                 )
                 .into_any_element()
@@ -846,18 +904,22 @@ pub fn prompt_strips(cx: &mut App) -> Vec<AnyElement> {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_medium().child(format!("{} wants to:", p.name)))
+                            .child(
+                                div()
+                                    .font_medium()
+                                    .child(t!("browser-extension-wants", name = &p.name)),
+                            )
                             .children(p.asks.iter().map(|a| {
                                 div()
                                     .text_color(theme.muted_foreground)
-                                    .child(format!("• {a}"))
+                                    .child(format!("• {}", a.shown()))
                             })),
                     )
                     .child(
                         Button::new(("browser-extension-deny", p.id))
                             .small()
                             .ghost()
-                            .label("Don't allow")
+                            .label(t!("browser-extension-deny"))
                             .on_click(move |_, _, cx| {
                                 webkit::answer(deny, false);
                                 cx.refresh_windows();
@@ -867,7 +929,7 @@ pub fn prompt_strips(cx: &mut App) -> Vec<AnyElement> {
                         Button::new(("browser-extension-allow", p.id))
                             .small()
                             .primary()
-                            .label("Allow")
+                            .label(t!("rules-allow"))
                             .on_click(move |_, _, cx| {
                                 webkit::answer(allow, true);
                                 cx.refresh_windows();
@@ -906,6 +968,7 @@ pub fn answer_prompt(allow: bool) -> Result<String, String> {
 /// id (downloaded). No prompt: the driver stands in for the user's Install. The extension's name.
 pub async fn install_for_driver(
     spec: String,
+    allow_scripting: bool,
     view: Option<Entity<WebView>>,
     cx: &mut AsyncApp,
 ) -> Result<String, String> {
@@ -926,7 +989,14 @@ pub async fn install_for_driver(
     };
     let m = manifest::read(&folder)?;
     let (folder, id) = settle(&folder, &m)?;
-    let reply = cx.update(|cx| backend::add(view.as_ref().map(|v| v.read(cx).raw()), &folder, &id));
+    let reply = cx.update(|cx| {
+        backend::add(
+            view.as_ref().map(|v| v.read(cx).raw()),
+            &folder,
+            &id,
+            allow_scripting,
+        )
+    });
     let ext = reply.recv().await.map_err(|e| e.to_string())??;
     Ok(if ext.name.is_empty() {
         m.name
@@ -935,7 +1005,7 @@ pub async fn install_for_driver(
     })
 }
 
-/// The installed list as JSON lines for the shots driver's `ext-list`.
+/// The installed list as JSON lines for the shots driver's `ext-list`, its texts in English.
 pub async fn list_for_driver(
     view: Option<Entity<WebView>>,
     cx: &mut AsyncApp,
@@ -944,6 +1014,11 @@ pub async fn list_for_driver(
     let items = reply.recv().await.map_err(|e| e.to_string())??;
     #[cfg(target_os = "macos")]
     let actions = webkit::actions();
+    let words = |all: &[Said]| {
+        all.iter()
+            .map(|w| w.as_str().to_string())
+            .collect::<Vec<_>>()
+    };
     Ok(serde_json::Value::Array(
         items
             .into_iter()
@@ -960,8 +1035,10 @@ pub async fn list_for_driver(
                     "version": e.version,
                     "enabled": e.enabled,
                     "has_options": e.has_options,
-                    "permissions": e.permissions,
-                    "problems": e.problems, "broken": e.broken,
+                    "permissions": words(&e.permissions),
+                    "problems": words(&e.problems), "broken": e.broken,
+                    "scripting_withheld": e.scripting_withheld,
+                    "scripting_revocable": e.scripting_revocable,
                     "action": action,
                 })
             })
@@ -991,6 +1068,39 @@ pub async fn change_for_driver(
     let id = ext.id.clone();
     let reply =
         cx.update(|cx| backend::change(view.as_ref().map(|v| v.read(cx).raw()), id, enable));
+    reply.recv().await.map_err(|e| e.to_string())?
+}
+
+/// Let extension `spec` read other extensions, or take that back (`allow`), for the driver: the
+/// Extensions page's row (not the ordinary permission prompt, which `ext-allow`/`ext-deny` answer).
+pub async fn scripting_for_driver(
+    spec: String,
+    allow: bool,
+    view: Option<Entity<WebView>>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let reply = cx.update(|cx| backend::list(view.as_ref().map(|v| v.read(cx).raw())));
+    let items = reply.recv().await.map_err(|e| e.to_string())??;
+    let needle = spec.to_lowercase();
+    let id = items
+        .iter()
+        .find(|e| e.id == spec)
+        .or_else(|| {
+            items
+                .iter()
+                .find(|e| e.name.to_lowercase().contains(&needle))
+        })
+        .ok_or_else(|| format!("No extension {spec:?} is installed."))?
+        .id
+        .clone();
+    let reply = cx.update(|cx| {
+        let raw = view.as_ref().map(|v| v.read(cx).raw());
+        if allow {
+            backend::permit_scripting(raw, id)
+        } else {
+            backend::forbid_scripting(raw, id)
+        }
+    });
     reply.recv().await.map_err(|e| e.to_string())?
 }
 
@@ -1030,16 +1140,26 @@ pub fn options_for_driver(spec: &str) -> Result<(), String> {
 /// in `incoming_dir` moves to its own folder by id; a folder of the user's stays where it is
 /// (Chromium's id for it, from its path or its key).
 fn settle(folder: &Path, m: &manifest::Manifest) -> Result<(PathBuf, String), String> {
-    if folder.starts_with(incoming_dir()) {
-        let id = folder
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let dest = extensions_dir().join(&id);
+    let incoming = folder.starts_with(incoming_dir());
+    let id = match folder.file_name().filter(|_| incoming) {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => manifest::folder_id(folder, m),
+    };
+    let dest = extensions_dir().join(&id);
+    // Anyone can give a package another's id (its `key` is public), and with it what that one
+    // stored: only a store, whose packages are checked for who signed them, puts one in place
+    // of a store's.
+    if updates::from_a_store(&dest) && !(incoming && updates::from_a_store(folder)) {
+        return Err(format!(
+            "{} is installed from an extension store. Remove it first to install it from here.",
+            manifest::read(&dest).map(|m| m.name).unwrap_or(id)
+        ));
+    }
+    if incoming {
         registry::replace_dir(folder, &dest)?;
         Ok((dest, id))
     } else {
-        Ok((folder.to_path_buf(), manifest::folder_id(folder, m)))
+        Ok((folder.to_path_buf(), id))
     }
 }
 
@@ -1055,6 +1175,11 @@ struct Pending {
     manifest: manifest::Manifest,
     /// The starter list's word on it, when it's there.
     fit: Option<catalog::Fit>,
+    /// It asks to register content scripts and isn't a starter from its store, so the Install card
+    /// warns and the user chooses whether to let it read other extensions (`allow_scripting`).
+    scripting_warn: bool,
+    /// The user's answer to that warning (default no).
+    allow_scripting: bool,
 }
 
 /// The Extensions page, in the Browser's page area while it's open.
@@ -1070,7 +1195,7 @@ pub struct ExtensionsPage {
     // read where WebKit reports changes
     seen: u64,
     /// What's under way ("Downloading…"), while something is.
-    busy: Option<&'static str>,
+    busy: Option<Said>,
     error: Option<String>,
     pending: Option<Pending>,
     /// The installed extension whose permissions are shown.
@@ -1092,10 +1217,7 @@ impl ExtensionsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Search, or paste a Chrome Web Store link or extension id")
-        });
+        let search = cx.new(|cx| InputState::new(window, cx));
         if let Some(address) = address.filter(|a| store_id(a).is_some()) {
             search.update(cx, |s, cx| s.set_value(address, window, cx));
         }
@@ -1140,18 +1262,18 @@ impl ExtensionsPage {
     /// Wait for `reply`, saying `what` meanwhile; then `done` with its answer, or the error shown.
     fn run<T: 'static>(
         &mut self,
-        what: &'static str,
+        what: Said,
         reply: async_channel::Receiver<Result<T, String>>,
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
-        self.busy = Some(what);
+        self.busy = Some(what.clone());
         self.error = None;
         let task = cx.spawn(async move |this, cx| {
             let answer = reply
                 .recv()
                 .await
-                .unwrap_or_else(|_| Err("The Browser didn't answer.".to_string()));
+                .unwrap_or_else(|_| Err(t!("browser-extensions-silent")));
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match answer {
@@ -1175,13 +1297,18 @@ impl ExtensionsPage {
             self.seen = webkit::generation();
         }
         let reply = backend::list(self.raw(cx));
-        self.run("Loading…", reply, cx, |this, items, cx| {
-            this.items = items;
-            this.loaded = true;
-            if std::mem::take(&mut this.ads_when_listed) {
-                this.block_ads(cx);
-            }
-        });
+        self.run(
+            said!("browser-extensions-loading"),
+            reply,
+            cx,
+            |this, items, cx| {
+                this.items = items;
+                this.loaded = true;
+                if std::mem::take(&mut this.ads_when_listed) {
+                    this.block_ads(cx);
+                }
+            },
+        );
     }
 
     /// Enter in the search: a store link or id installs; a name only filters the list.
@@ -1229,16 +1356,14 @@ impl ExtensionsPage {
         let (title, body, label) = match offer {
             catalog::AdOffer::Blocking => return None,
             catalog::AdOffer::Install => (
-                "Block ads on every site",
-                "uBlock Origin Lite blocks ads and trackers, YouTube's ads too, in its \
-                 recommended mode on every site. It comes from the Chrome Web Store; you'll see \
-                 what it may do before it installs.",
-                "Block ads",
+                t!("browser-extensions-block-ads"),
+                t!("browser-extensions-block-ads-note"),
+                t!("browser-extensions-block-ads-button"),
             ),
             catalog::AdOffer::TurnOn(_) => (
-                "Ads aren't blocked",
-                "Your ad blocker is installed but off.",
-                "Turn it on",
+                t!("browser-extensions-ads-off"),
+                t!("browser-extensions-ads-off-note"),
+                t!("browser-extensions-ads-turn-on"),
             ),
         };
         let busy = self.busy.is_some();
@@ -1294,7 +1419,7 @@ impl ExtensionsPage {
         self.pending = None;
         let fit = catalog::by_id(&id).map(catalog::fit);
         self.run(
-            "Downloading…",
+            said!("connections-downloading"),
             download(store, id),
             cx,
             move |this, folder, cx| this.review(folder, fit, cx),
@@ -1306,7 +1431,7 @@ impl ExtensionsPage {
             files: !folders,
             directories: folders,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(t!("asc-choose").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else {
@@ -1317,9 +1442,12 @@ impl ExtensionsPage {
                     if folders {
                         this.review(path, None, cx);
                     } else {
-                        this.run("Unpacking…", unpack_file(path), cx, |this, folder, cx| {
-                            this.review(folder, None, cx)
-                        });
+                        this.run(
+                            said!("browser-extensions-unpacking"),
+                            unpack_file(path),
+                            cx,
+                            |this, folder, cx| this.review(folder, None, cx),
+                        );
                     }
                 });
             }
@@ -1327,14 +1455,40 @@ impl ExtensionsPage {
         .detach();
     }
 
+    /// Populate the Install card for `folder`, for the shots driver's `ext-review`.
+    #[cfg(feature = "shots")]
+    pub fn review_for_driver(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        self.review(folder, None, cx);
+    }
+
     /// Show what the extension in `folder` may do, and wait for Install.
     fn review(&mut self, folder: PathBuf, fit: Option<catalog::Fit>, cx: &mut Context<Self>) {
         match manifest::read(&folder) {
             Ok(manifest) => {
+                // A starter installed from its store keeps `scripting` without a prompt; anything
+                // else that asks for it is warned about on the card (`webkit::may_script`).
+                let starter_from_store = updates::from_a_store(&folder)
+                    && folder
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .and_then(catalog::by_id)
+                        .is_some();
+                // Up front or as an optional permission, `scripting` is the one that reads other
+                // extensions, so the card warns about it either way.
+                // WebKit-only: on Windows (Chromium) the permission is enforced natively already.
+                let wants_scripting = manifest
+                    .permissions
+                    .iter()
+                    .chain(manifest.optional_permissions.iter())
+                    .any(|p| p == "scripting");
+                let scripting_warn =
+                    cfg!(target_os = "macos") && wants_scripting && !starter_from_store;
                 self.pending = Some(Pending {
                     folder,
                     manifest,
                     fit,
+                    scripting_warn,
+                    allow_scripting: false,
                 })
             }
             Err(e) => {
@@ -1371,17 +1525,35 @@ impl ExtensionsPage {
                 return;
             }
         };
-        let reply = backend::add(self.raw(cx), &folder, &id);
-        self.run("Installing…", reply, cx, |this, _, cx| this.refresh(cx));
+        let reply = backend::add(self.raw(cx), &folder, &id, p.allow_scripting);
+        self.run(said!("connections-installing"), reply, cx, |this, _, cx| {
+            this.refresh(cx)
+        });
+    }
+
+    /// Let extension `id` read other extensions (grant it `scripting`) and load it again.
+    fn allow_scripting(&mut self, id: String, cx: &mut Context<Self>) {
+        let reply = backend::permit_scripting(self.raw(cx), id);
+        self.run(said!("connections-saving"), reply, cx, |this, (), cx| {
+            this.refresh(cx)
+        });
+    }
+
+    /// Take back extension `id`'s leave to read other extensions and load it again.
+    fn forbid_scripting(&mut self, id: String, cx: &mut Context<Self>) {
+        let reply = backend::forbid_scripting(self.raw(cx), id);
+        self.run(said!("connections-saving"), reply, cx, |this, (), cx| {
+            this.refresh(cx)
+        });
     }
 
     /// Turn extension `id` on or off (`Some`), or remove it (`None`).
     fn change(&mut self, id: String, enable: Option<bool>, cx: &mut Context<Self>) {
         let reply = backend::change(self.raw(cx), id, enable);
         let what = if enable.is_some() {
-            "Saving…"
+            said!("connections-saving")
         } else {
-            "Removing…"
+            said!("settings-keys-removing")
         };
         self.run(what, reply, cx, |this, (), cx| this.refresh(cx));
     }
@@ -1415,17 +1587,31 @@ impl ExtensionsPage {
         }
     }
 
-    fn fit_label(fit: catalog::Fit, cx: &App) -> (Hsla, &'static str, Option<&'static str>) {
+    fn fit_label(fit: catalog::Fit, cx: &App) -> (Hsla, String, Option<String>) {
         match fit {
-            catalog::Fit::Works => (crate::palette::emerald(cx), "Works here", None),
-            catalog::Fit::Limited(why) => (crate::palette::caution(cx), "Partly works", Some(why)),
-            catalog::Fit::Broken(why) => (crate::palette::red(cx), "Doesn't run here", Some(why)),
+            catalog::Fit::Works => (
+                crate::palette::emerald(cx),
+                t!("browser-extension-works"),
+                None,
+            ),
+            catalog::Fit::Limited(why) => (
+                crate::palette::caution(cx),
+                t!("browser-extension-partly"),
+                Some(why()),
+            ),
+            catalog::Fit::Broken(why) => (
+                crate::palette::red(cx),
+                t!("browser-extension-fails"),
+                Some(why()),
+            ),
         }
     }
 
     fn installed_row(&self, ext: &Extension, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let (on_id, off_id, perm_id) = (ext.id.clone(), ext.id.clone(), ext.id.clone());
+        let allow_id = ext.id.clone();
+        let revoke_id = ext.id.clone();
         let expanded = self.expanded.as_deref() == Some(&ext.id);
         let busy = self.busy.is_some();
         // A broken one says why (the error, not WebKit's "failed to load" after it); a page's
@@ -1440,7 +1626,7 @@ impl ExtensionsPage {
                 .text_size(to_rems(text::META))
                 .text_color(theme.red)
                 .truncate()
-                .child(format!("Doesn't run: {problem}")),
+                .child(t!("browser-extension-problem", problem = problem.shown())),
             _ => div()
                 .text_size(to_rems(text::META))
                 .text_color(theme.muted_foreground)
@@ -1457,7 +1643,7 @@ impl ExtensionsPage {
             ui::icon_button(
                 ("browser-extension-options", ix),
                 IconName::Settings2,
-                "Options",
+                t!("updater-options"),
             )
             .on_click(move |_, _, _| webkit::open_options(&id))
         });
@@ -1509,7 +1695,7 @@ impl ExtensionsPage {
                                 ui::icon_button(
                                     ("browser-extension-permissions", ix),
                                     Icon::new(crate::assets::Lucide::ShieldCheck),
-                                    "Permissions",
+                                    t!("settings-page-permissions"),
                                 )
                                 .selected(expanded)
                                 .on_click(cx.listener(
@@ -1539,7 +1725,7 @@ impl ExtensionsPage {
                         ui::icon_button(
                             ("browser-extension-remove", ix),
                             Icon::new(crate::assets::Lucide::Trash),
-                            "Remove",
+                            t!("settings-remove"),
                         )
                         .disabled(busy)
                         .on_click(
@@ -1559,25 +1745,62 @@ impl ExtensionsPage {
                         .text_size(to_rems(text::META))
                         .text_color(theme.muted_foreground)
                         .when(!ext.permissions.is_empty(), |el| {
-                            el.child(div().text_color(theme.foreground).child("It can:"))
-                                .children(
-                                    ext.permissions
-                                        .iter()
-                                        .map(|p| div().child(format!("• {p}"))),
-                                )
+                            el.child(
+                                div()
+                                    .text_color(theme.foreground)
+                                    .child(t!("browser-extension-can")),
+                            )
+                            .children(
+                                ext.permissions
+                                    .iter()
+                                    .map(|p| div().child(format!("• {}", p.shown()))),
+                            )
                         })
                         .when(!ext.problems.is_empty(), |el| {
                             el.child(
                                 div()
                                     .pt(px(4.))
                                     .text_color(theme.foreground)
-                                    .child("What went wrong running it:"),
+                                    .child(t!("browser-extension-problems")),
                             )
-                            .children(
-                                ext.problems
-                                    .iter()
-                                    .take(6)
-                                    .map(|p| div().text_color(theme.red).child(format!("• {p}"))),
+                            .children(ext.problems.iter().take(6).map(|p| {
+                                div()
+                                    .text_color(theme.red)
+                                    .child(format!("• {}", p.shown()))
+                            }))
+                        })
+                        .when(ext.scripting_withheld, |el| {
+                            el.child(div().pt(px(4.)).child(
+                                "It can't read your other extensions. That's off so it \
+                                         can't see your password manager and the like; it still \
+                                         works on websites. Some of its features may need it.",
+                            ))
+                            .child(
+                                Button::new(("browser-extension-allow-scripting", ix))
+                                    .small()
+                                    .ghost()
+                                    .label("Let it read other extensions")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.allow_scripting(allow_id.clone(), cx)
+                                    })),
+                            )
+                        })
+                        .when(ext.scripting_revocable, |el| {
+                            el.child(div().pt(px(4.)).child(
+                                "It can read your other extensions, which you allowed. \
+                                         Stop it if you'd rather it couldn't see your password \
+                                         manager and the like.",
+                            ))
+                            .child(
+                                Button::new(("browser-extension-forbid-scripting", ix))
+                                    .small()
+                                    .ghost()
+                                    .label("Stop it reading other extensions")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.forbid_scripting(revoke_id.clone(), cx)
+                                    })),
                             )
                         }),
                 )
@@ -1625,8 +1848,10 @@ impl ExtensionsPage {
                             .text_size(to_rems(text::META))
                             .text_color(theme.muted_foreground)
                             .child(match why {
-                                Some(why) => format!("{} It {why}.", e.blurb),
-                                None => e.blurb.to_string(),
+                                Some(why) => {
+                                    t!("browser-starter-row", blurb = (e.blurb)(), why = why)
+                                }
+                                None => (e.blurb)(),
                             }),
                     ),
             )
@@ -1635,7 +1860,11 @@ impl ExtensionsPage {
                     .small()
                     .when(!installed, |b| b.outline())
                     .when(installed, |b| b.ghost())
-                    .label(if installed { "Installed" } else { "Install" })
+                    .label(if installed {
+                        t!("browser-extension-installed")
+                    } else {
+                        t!("connections-install")
+                    })
                     .disabled(installed || self.busy.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.install_from_store(Store::Chrome, e.id.to_string(), cx)
@@ -1673,7 +1902,7 @@ impl ExtensionsPage {
                                 div()
                                     .text_size(to_rems(text::LABEL))
                                     .font_medium()
-                                    .child(format!("Install {}?", m.name)),
+                                    .child(t!("browser-extension-install-ask", name = &m.name)),
                             )
                             .child(
                                 div()
@@ -1693,14 +1922,14 @@ impl ExtensionsPage {
                     .gap(px(2.))
                     .text_size(to_rems(text::META))
                     .child(div().child(if asks.is_empty() {
-                        "It asks for no permissions.".to_string()
+                        t!("browser-extension-asks-nothing")
                     } else {
-                        "It will be able to:".to_string()
+                        t!("browser-extension-will")
                     }))
                     .children(asks.iter().map(|a| {
                         div()
                             .text_color(theme.muted_foreground)
-                            .child(format!("• {a}"))
+                            .child(format!("• {}", a.shown()))
                     })),
             )
             .when(ad_blocker, |el| {
@@ -1708,16 +1937,7 @@ impl ExtensionsPage {
                     div()
                         .text_size(to_rems(text::META))
                         .text_color(theme.muted_foreground)
-                        .child(if cfg!(windows) {
-                            "That reach is what lets it hide ads inside pages, not only stop \
-                             them loading. It blocks in its recommended mode (Optimal) on every \
-                             site from the next page you open."
-                        } else {
-                            "That reach is what lets it hide ads inside pages, not only stop \
-                             them loading. It blocks in its recommended mode (Optimal) on every \
-                             site from the next page you open; its button beside the address \
-                             changes the mode for a site."
-                        }),
+                        .child(t!("browser-extension-ads-note")),
                 )
             })
             .when_some(
@@ -1727,10 +1947,48 @@ impl ExtensionsPage {
                         div()
                             .text_size(to_rems(text::META))
                             .text_color(color)
-                            .child(format!("{verdict}: it {why}.")),
+                            .child(t!("browser-starter-verdict", verdict = verdict, why = why)),
                     )
                 },
             )
+            .when(p.scripting_warn, |el| {
+                el.child(
+                    h_flex()
+                        .gap(px(8.))
+                        .items_start()
+                        .child(
+                            Switch::new("browser-extension-allow-scripting")
+                                .checked(p.allow_scripting)
+                                .small()
+                                .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                    if let Some(p) = this.pending.as_mut() {
+                                        p.allow_scripting = *on;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(to_rems(text::META))
+                                        .child("Let it read your other extensions"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(to_rems(text::META))
+                                        .text_color(crate::palette::caution(cx))
+                                        .child(
+                                            "It could read what you do on other extensions' \
+                                             pages, your password manager among them. Leave this \
+                                             off unless you trust it; it still works on websites.",
+                                        ),
+                                ),
+                        ),
+                )
+            })
             .child(
                 h_flex()
                     .justify_end()
@@ -1739,14 +1997,14 @@ impl ExtensionsPage {
                         Button::new("browser-extension-cancel")
                             .small()
                             .ghost()
-                            .label("Cancel")
+                            .label(t!("connections-cancel"))
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     )
                     .child(
                         Button::new("browser-extension-install")
                             .small()
                             .primary()
-                            .label("Install")
+                            .label(t!("connections-install"))
                             .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
                     ),
             )
@@ -1755,7 +2013,8 @@ impl ExtensionsPage {
 }
 
 impl Render for ExtensionsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::keep_placeholder(&self.search, t!("browser-extensions-search"), window, cx);
         // WebKit changed something (an extension loaded or failed): list again.
         #[cfg(target_os = "macos")]
         if self.loaded && self.busy.is_none() && webkit::generation() != self.seen {
@@ -1779,13 +2038,23 @@ impl Render for ExtensionsPage {
         let review = self
             .pending
             .as_ref()
-            .map(|p| (p.folder.clone(), p.manifest.clone(), p.fit))
-            .map(|(folder, manifest, fit)| {
+            .map(|p| {
+                (
+                    p.folder.clone(),
+                    p.manifest.clone(),
+                    p.fit,
+                    p.scripting_warn,
+                    p.allow_scripting,
+                )
+            })
+            .map(|(folder, manifest, fit, scripting_warn, allow_scripting)| {
                 self.review_card(
                     &Pending {
                         folder,
                         manifest,
                         fit,
+                        scripting_warn,
+                        allow_scripting,
                     },
                     cx,
                 )
@@ -1797,7 +2066,7 @@ impl Render for ExtensionsPage {
             .and_then(|offer| self.ad_card(&offer, cx));
         let query = self.query.trim().to_string();
         let searching_name = !query.is_empty() && store_id(&query).is_none();
-        let heading = |text: &'static str| {
+        let heading = |text: String| {
             div()
                 .pt(px(6.))
                 .text_size(to_rems(text::META))
@@ -1805,15 +2074,7 @@ impl Render for ExtensionsPage {
                 .text_color(theme.muted_foreground)
                 .child(text)
         };
-        let about = if cfg!(windows) {
-            "Chromium extensions from the Chrome Web Store or Edge Add-ons, a .zip or .crx, or an \
-             unpacked folder. They run in every page; WebView2 shows no toolbar button or popup \
-             for them."
-        } else {
-            "Chrome extensions from the Chrome Web Store, a .zip or .crx, or an unpacked folder, \
-             run by WebKit: content scripts, blocking rules, toolbar buttons and popups. Some need \
-             Chrome APIs WebKit doesn't have; the list below says which."
-        };
+
         v_flex()
             .id("browser-extensions")
             .size_full()
@@ -1828,14 +2089,14 @@ impl Render for ExtensionsPage {
                         div()
                             .flex_1()
                             .text_size(to_rems(text::TITLE))
-                            .child("Extensions"),
+                            .child(t!("settings-extensions")),
                     )
                     .child(
                         div().id("browser-extensions-close").test_support().child(
                             ui::icon_button(
                                 "browser-extensions-close-button",
                                 IconName::Close,
-                                "Close",
+                                t!("palette-close"),
                             )
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ExtensionsEvent::Close))),
                         ),
@@ -1845,7 +2106,7 @@ impl Render for ExtensionsPage {
                 div()
                     .text_size(to_rems(text::META))
                     .text_color(theme.muted_foreground)
-                    .child(about),
+                    .child(t!("browser-extensions-about")),
             )
             .when(!supported(), |el| {
                 #[cfg(target_os = "macos")]
@@ -1868,7 +2129,7 @@ impl Render for ExtensionsPage {
                         .child(
                             Button::new("browser-extensions-folder")
                                 .small()
-                                .label("Folder…")
+                                .label(t!("browser-extensions-folder"))
                                 .disabled(busy)
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.pick(true, window, cx)),
@@ -1877,21 +2138,21 @@ impl Render for ExtensionsPage {
                         .child(
                             Button::new("browser-extensions-file")
                                 .small()
-                                .label("File…")
+                                .label(t!("browser-extensions-file"))
                                 .disabled(busy)
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.pick(false, window, cx)),
                                 ),
                         ),
                 )
-                .when_some(self.busy, |el, what| {
+                .when_some(self.busy.as_ref(), |el, what| {
                     el.child(
                         h_flex()
                             .gap(px(8.))
                             .text_size(to_rems(text::META))
                             .text_color(theme.muted_foreground)
                             .child(Spinner::new().small())
-                            .child(what),
+                            .child(what.shown().into_owned()),
                     )
                 })
                 .when_some(self.error.clone(), |el, e| {
@@ -1903,7 +2164,7 @@ impl Render for ExtensionsPage {
                     )
                 })
                 .children(review)
-                .child(heading("Installed"))
+                .child(heading(t!("browser-extensions-installed")))
                 .child(
                     v_flex()
                         .rounded(px(radius::BUTTON))
@@ -1916,15 +2177,15 @@ impl Render for ExtensionsPage {
                                     .text_size(to_rems(text::LABEL))
                                     .text_color(theme.muted_foreground)
                                     .child(if self.loaded {
-                                        "No extensions yet."
+                                        t!("browser-extensions-empty")
                                     } else {
-                                        "Loading…"
+                                        t!("browser-extensions-loading")
                                     }),
                             )
                         })
                         .children(installed),
                 )
-                .child(heading("From the Chrome Web Store"))
+                .child(heading(t!("browser-extensions-from-store")))
                 .child(
                     v_flex()
                         .rounded(px(radius::BUTTON))
@@ -1943,10 +2204,7 @@ impl Render for ExtensionsPage {
                                     .text_color(crate::palette::link(cx))
                                     .cursor_pointer()
                                     .child(Icon::new(crate::assets::Lucide::Search).xsmall())
-                                    .child(format!(
-                                        "Search the Chrome Web Store for “{query}”, then paste the \
-                                         extension's link here"
-                                    ))
+                                    .child(t!("browser-extensions-search-store", query = &query))
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         cx.emit(ExtensionsEvent::Open(url.clone()))
                                     })),
@@ -2310,11 +2568,14 @@ mod tests {
             ("manifest.json", r#"{"name":"x","manifest_version":3}"#),
             ("js/content.js", "1"),
             ("_metadata/verified_contents.json", "[]"),
+            // The store's mark is Trek's alone to write: a package's own goes as it's unpacked.
+            (super::updates::STORE_MARK, ""),
         ]);
         unpack_crx(&crx3(&zip), &dest).unwrap();
         assert!(dest.join("manifest.json").is_file());
         assert!(dest.join("js/content.js").is_file());
         assert!(!dest.join("_metadata").exists());
+        assert!(!super::updates::from_a_store(&dest));
         // Again, over the last one: it's replaced.
         unpack_crx(&crx3(&zip_of(&[("manifest.json", "{}")])), &dest).unwrap();
         assert!(!dest.join("js").exists());

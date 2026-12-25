@@ -57,6 +57,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use trek_i18n::t;
 use trek_passkeys::vault::{Entry, Fill, Saved, Vault};
 use wry::WebViewExtMacOS as _;
 use zeroize::Zeroizing;
@@ -1060,45 +1061,58 @@ fn shown(origin: &str) -> &str {
 /// An account's name as the bar shows it: the site wrote it (or an import, in earlier versions), so it is one short
 /// line with nothing invisible in it (`trek_passkeys::store::named`).
 fn account(name: &str) -> String {
-    trek_passkeys::store::named(name, "").unwrap_or_else(|| "no user name".into())
+    trek_passkeys::store::named(name, "").unwrap_or_else(|| t!("passwords-no-user-name"))
 }
 
 /// What the bar says: headline, note, its no and its yes buttons.
 pub(super) struct BarWords {
     pub headline: String,
     pub note: String,
-    pub no: Option<&'static str>,
+    pub no: Option<String>,
     pub yes: Vec<String>,
 }
 
 /// Where a sign-in is, as the bar names it: the site, and for a frame the page it sits on.
 fn place(origin: &str, within: Option<&str>) -> String {
     match within {
-        Some(page) => format!("{} in a frame on {}", shown(origin), shown(page)),
+        Some(page) => t!(
+            "browser-password-framed-site",
+            site = shown(origin),
+            page = shown(page)
+        ),
         None => shown(origin).to_string(),
     }
 }
 
 fn words(ask: &BarAsk) -> BarWords {
-    let here = crate::words::words().this_computer;
     let at = place(ask.origin(), ask.within());
     // What a frame's sign-in is, said first in each note: the headline may be cut short.
-    let framed = ask.within().map(|page| {
-        format!(
-            "This sign-in is a frame from {} on the page at {}. ",
-            shown(ask.origin()),
-            shown(page)
-        )
-    });
-    let framed = framed.as_deref().unwrap_or_default();
+    let framed = |note: String| match ask.within() {
+        Some(page) => format!(
+            "{} {note}",
+            t!(
+                "browser-password-framed-note",
+                site = shown(ask.origin()),
+                page = shown(page)
+            )
+        ),
+        None => note,
+    };
     match ask {
         BarAsk::Fill { offers, within, .. } => BarWords {
             headline: match offers.as_slice() {
-                [(e, Fill::SameSite)] => {
-                    format!("On {at}: fill “{}”, saved for {}?", account(&e.username), e.site())
-                }
-                [(e, _)] => format!("On {at}: fill “{}”?", account(&e.username)),
-                _ => format!("On {at}: fill which password?"),
+                [(e, Fill::SameSite)] => t!(
+                    "browser-password-fill-saved-for",
+                    site = at,
+                    account = account(&e.username),
+                    saved = e.site()
+                ),
+                [(e, _)] => t!(
+                    "browser-password-fill-account",
+                    site = at,
+                    account = account(&e.username)
+                ),
+                _ => t!("browser-password-fill-which", site = at),
             },
             note: {
                 // The sites the passwords were saved for: the sign-in's own, or another part of
@@ -1109,21 +1123,21 @@ fn words(ask: &BarAsk) -> BarWords {
                         kept.push(e.site());
                     }
                 }
-                let kept = kept.join(" or ");
+                let kept = kept
+                    .into_iter()
+                    .map(str::to_string)
+                    .reduce(|first, last| t!("managers-or", first = first, last = last))
+                    .unwrap_or_default();
                 let other = offers.iter().any(|(_, f)| *f == Fill::SameSite);
                 match (within, other) {
-                    (Some(_), _) => format!(
-                        "{framed}Trek fills that frame alone, with a password saved for {kept}. Touch ID or your password confirms it."
-                    ),
-                    (None, true) => format!(
-                        "It's a password saved for {kept}. Touch ID or your password confirms it."
-                    ),
-                    (None, false) => "Touch ID or your password confirms it.".into(),
+                    (Some(_), _) => framed(t!("browser-password-fill-frame-note", sites = kept)),
+                    (None, true) => t!("browser-password-fill-other-note", sites = kept),
+                    (None, false) => t!("browser-password-fill-note"),
                 }
             },
-            no: Some("Not Now"),
+            no: Some(t!("browser-not-now")),
             yes: if offers.len() == 1 {
-                vec!["Fill".into()]
+                vec![t!("browser-password-fill")]
             } else {
                 offers
                     .iter()
@@ -1141,43 +1155,53 @@ fn words(ask: &BarAsk) -> BarWords {
             ..
         } => BarWords {
             headline: if *update {
-                format!("On {at}: update “{}”?", account(username))
+                t!(
+                    "browser-password-update-account",
+                    site = at,
+                    account = account(username)
+                )
             } else {
-                format!("On {at}: save “{}”?", account(username))
+                t!(
+                    "browser-password-save-account",
+                    site = at,
+                    account = account(username)
+                )
             },
             note: match within {
-                Some(_) => format!(
-                    "{framed}Trek keeps it for {} on {here}, sealed under a key in your login keychain, and offers it only to that site. Settings › Passwords & Keys has everything it keeps.",
-                    shown(ask.origin())
-                ),
-                None => format!(
-                    "Trek keeps it on {here}, sealed under a key in your login keychain, and offers it only on this site. Settings › Passwords & Keys has everything it keeps."
-                ),
+                Some(_) => framed(t!(
+                    "browser-password-save-frame-note",
+                    site = shown(ask.origin())
+                )),
+                None => t!("browser-password-save-note"),
             },
-            no: Some("Not Now"),
-            yes: vec![if *update { "Update" } else { "Save" }.into()],
+            no: Some(t!("browser-not-now")),
+            yes: vec![if *update {
+                t!("browser-password-update")
+            } else {
+                t!("connections-save")
+            }],
         },
         BarAsk::Reload { windows: true, .. } => BarWords {
-            headline: format!("On {at}: close its other windows first"),
-            note: format!("{framed}An agent ran a script in this page or in a window it shares with another tab, and that could read a password Trek fills in. Close the other window, reload this page, and the key fills it."),
-            no: Some("OK"),
+            headline: t!("browser-password-windows", site = at),
+            note: framed(t!("browser-password-windows-note")),
+            no: Some(t!("settings-shortcuts-refused-ok")),
             yes: vec![],
         },
         BarAsk::Reload { within, .. } => BarWords {
-            headline: format!("On {at}: reload the page, then fill"),
+            headline: t!("browser-password-reload", site = at),
             note: match within {
-                Some(_) => format!(
-                    "{framed}An agent ran a script on this page, or in another tab at {}'s site, and it could read a password Trek fills in. Reloading starts them afresh; the key fills it then.",
-                    shown(ask.origin())
-                ),
-                None => "An agent ran a script on this page or another tab of this site, and it could read a password Trek fills in. Reloading starts them afresh; the key fills it then.".into(),
+                Some(_) => framed(t!(
+                    "browser-password-reload-frame-note",
+                    site = shown(ask.origin())
+                )),
+                None => t!("browser-password-reload-note"),
             },
-            no: Some("Not Now"),
-            yes: vec!["Reload".into()],
+            no: Some(t!("browser-not-now")),
+            yes: vec![t!("plugins-reload")],
         },
         BarAsk::Busy { .. } => BarWords {
-            headline: format!("On {at}: confirm it’s you"),
-            note: format!("{framed}Touch ID or your Mac’s password, in the system’s own prompt."),
+            headline: t!("browser-password-confirm", site = at),
+            note: framed(t!("browser-system-prompt")),
             no: None,
             yes: vec![],
         },
@@ -1969,10 +1993,10 @@ impl BrowserPanel {
                     }
                     let _ = this.update(cx, |p, cx| {
                         let message = match saved {
-                            Ok(Saved::Added) => "Password saved".to_string(),
-                            Ok(Saved::Updated) => "Password updated".to_string(),
+                            Ok(Saved::Added) => t!("browser-password-saved"),
+                            Ok(Saved::Updated) => t!("browser-password-updated"),
                             Ok(Saved::Unchanged) => return,
-                            Err(e) => e.to_string(),
+                            Err(e) => e.said().shown().into_owned(),
                         };
                         p.workspace.update(cx, |_, cx| {
                             cx.emit(crate::workspace::WorkspaceEvent::Toast {
@@ -2003,15 +2027,18 @@ impl BrowserPanel {
                 ));
                 cx.notify();
                 // The site it was saved for, when that's another part of the sign-in's site.
-                let saved = match how {
-                    Fill::SameSite => format!(", saved for {},", entry.site()),
-                    Fill::Exact => String::new(),
+                let (account, site) = (account(&entry.username), place(&origin, within.as_deref()));
+                let reason = match how {
+                    Fill::SameSite => t!(
+                        "browser-password-reason-saved-for",
+                        account = account,
+                        saved = entry.site(),
+                        site = site
+                    ),
+                    Fill::Exact => {
+                        t!("browser-password-reason", account = account, site = site)
+                    }
                 };
-                let reason = format!(
-                    "fill your password for {}{saved} on {}",
-                    account(&entry.username),
-                    place(&origin, within.as_deref())
-                );
                 let id = entry.id.clone();
                 // Touch ID is waited for on a thread of its own. The password is read only if
                 // it is still one for this origin by `vault::fills`, as the list is now.
@@ -2118,7 +2145,7 @@ impl BrowserPanel {
             super::tool_button(
                 "browser-password-offer",
                 Lucide::KeyRound,
-                format!("Fill a password Trek keeps for {site}"),
+                t!("browser-password-offer", site = site),
             )
             .selected(true)
             .on_click(cx.listener(|this, _, _, cx| {

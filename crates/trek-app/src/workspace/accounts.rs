@@ -5,7 +5,7 @@
 //! nothing changes for anyone who adds none.
 
 use super::limits::login_key;
-use super::usage::{GROK_READ_EVERY_MS, READ_EVERY_MS, Snapshot, UsageRow};
+use super::usage::{GROK_READ_EVERY_MS, READ_EVERY_MS, Snapshot, UsageRow, with_last_limits};
 use super::{Scope, Workspace, WorkspaceEvent};
 use gpui_kit::Context;
 use std::collections::{HashMap, HashSet};
@@ -451,14 +451,22 @@ impl Workspace {
             // Another reading, asked for later, got here first.
             Ok(_) if self.read_since(&agent, Some(id), asked) => {}
             Ok(st) => {
-                let snapshot = Snapshot::of(&st, now);
-                if snapshot.plan.is_some() || !snapshot.limits.is_empty() {
-                    self.accounts.cached.insert(id.to_string(), snapshot);
-                    self.save_account_snapshots(cx);
+                let (old, cached) = (self.accounts.status.get(id), self.accounts.cached.get(id));
+                match with_last_limits(st, old, cached, now) {
+                    // No word on its limits: nothing to keep, nor to act on.
+                    Ok(late) => {
+                        self.accounts.status.insert(id.to_string(), late);
+                    }
+                    Err(st) => {
+                        let snapshot = Snapshot::of(&st, now);
+                        if snapshot.plan.is_some() || !snapshot.limits.is_empty() {
+                            self.accounts.cached.insert(id.to_string(), snapshot);
+                            self.save_account_snapshots(cx);
+                        }
+                        self.accounts.status.insert(id.to_string(), st);
+                        self.limits_read(&agent, Some(id), asked, cx);
+                    }
                 }
-                // A late answer has no windows: no word on them, and `limits_read` leaves it at that.
-                self.accounts.status.insert(id.to_string(), st);
-                self.limits_read(&agent, Some(id), asked, cx);
             }
             Err(e) => {
                 self.accounts

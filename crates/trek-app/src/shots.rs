@@ -13,7 +13,7 @@
 //!
 //! Commands: `route draft|no-project|basecamp|notes|appearance|settings:<page>|thread:<id>|title:<q>|project:<path>|first`,
 //! `send <prompt>`, `attach <path>[|<path>…]` (into the main composer, as a drop: images as thumbnails, other files as tiles), `note text <markdown>|image <path>…|mode write|split|preview` (Notes; see `run`), `project <folder>` (added, and a draft in it), `diff` (the latest turn's changes in the Git tool),
-//! `pair` (a pairing code, its link written to `pair.txt`), `pair-phone [name]|leave` (a stand-in iPhone paired over the protocol, connected or gone), `heic-demo` (an iPhone photo made by the system's codec, attached), `open-link <trek:// link>` (as the system hands Trek one), `file <path> [contains <text>]` and `private <path>` (in the data folder unless absolute, `*name` for a name's end: there, holding `text`, and readable by the user alone), `second-launch <arg>` (Windows: Trek started again, handing `arg` over), `keep-working` / `show-main` (the windows closed with an agent at work, and the main one back), `freeze <seconds>` / `freeze told [n]` (the main thread held as a freeze holds it; the freeze watch told it, with a stacks file on a Mac), `close-main` (Windows: the close button's own path, with Keep Trek in the tray on), `badge <n>[+]` (the count on the app's icon), `count-all <id> <n>[+]` (`count` over every window), `tray off|on|<state>` (the system's tray or menu bar icon), `programs <name> <n>[+]` / `programs-ended` (programs running under Trek, then gone), `console-windows mark|new <n>` (Windows: console windows on screen), `native` (not translated or emulated), `banners mark|new <n>[+]` (Windows: banners in the notification center), `renders mark|<view> <n>+|<n>-|<=<view>…` (how often views drew, and frames no view drew for, `live`), `housekeeping hold|on` (the workspace's once-a-minute round held off, for at most 30 s, while renders are counted, or let run), `within <id>[*] <id>` (inside another, as drawn), `banner-permission off|restore` and `file-app <ext> on|off` (Windows: Trek's switch in the notification settings; a default app of the check's own), `cloud-file <abs-path> <text>|fetched <n>[+]|away|off` (Windows: a file that lives only in the cloud, from a sync provider of the check's own), `editor has <text>|note <text>` (the file in front shows it; the preview in front says it), `photos open|shown <0|1>|close` (Mac: the system's Photos picker as the + menu opens it, a sheet on the window), `bonjour on|found|off` (the phone server announced through the system's responder, under a name of the check's own, and found as a phone finds it), `programs-stop`, `motion on|system` (animations whatever the system asks, or back to its setting), `signed-out` (`gh`, as Trek starts it, has no login: a capture run never acts as the user), `self-contained` (no runtime from elsewhere loaded), `browser crash` / `browser expect crashed|failed[:<address>]|loaded|why:<word>|asked:<part>|nowhere:<part>|text-lacks:<words>|picking|heard:<answer>|picked:none|<part>…` (the page's process ended; the tab as the panel has it, and the reason Trek's page gives; what the bar asks, what any tab shows or holds, and the element picker; `browser` in `async fn browser`), `browser ask clear` / `browser composer-clear`, `pair-phone upload <name>` (the stand-in sends a file up), `push on|test|alert`, `push-to <port>` (every phone note, to a stand-in for ntfy on this computer), `new` (⌘N), `settled [on|off]`,
+//! `pair` (a pairing code, its link written to `pair.txt`), `pair-phone [name]|leave` (a stand-in iPhone paired over the protocol, connected or gone), `heic-demo` (an iPhone photo made by the system's codec, attached), `open-link <trek:// link>` (as the system hands Trek one), `file <path> [contains <text>]` and `private <path>` (in the data folder unless absolute, `*name` for a name's end: there, holding `text`, and readable by the user alone), `second-launch <arg>` (Windows: Trek started again, handing `arg` over), `keep-working` / `show-main` (the windows closed with an agent at work, and the main one back), `freeze <seconds>` / `freeze told [n]` (the main thread held as a freeze holds it; the freeze watch told it, with a stacks file), `close-main` (Windows: the close button's own path, with Keep Trek in the tray on), `badge <n>[+]` (the count on the app's icon), `count-all <id> <n>[+]` (`count` over every window), `tray off|on|<state>` (the system's tray or menu bar icon), `programs <name> <n>[+]` / `programs-ended` (programs running under Trek, then gone), `console-windows mark|new <n>` (Windows: console windows on screen), `native` (not translated or emulated), `banners mark|new <n>[+]` (Windows: banners in the notification center), `renders mark|<view> <n>+|<n>-|<=<view>…` (how often views drew, and frames no view drew for, `live`), `housekeeping hold|on` (the workspace's once-a-minute round held off, for at most 30 s, while renders are counted, or let run), `within <id>[*] <id>` (inside another, as drawn), `banner-permission off|restore` and `file-app <ext> on|off` (Windows: Trek's switch in the notification settings; a default app of the check's own), `cloud-file <abs-path> <text>|fetched <n>[+]|away|off` (Windows: a file that lives only in the cloud, from a sync provider of the check's own), `editor has <text>|note <text>` (the file in front shows it; the preview in front says it), `photos open|shown <0|1>|close` (Mac: the system's Photos picker as the + menu opens it, a sheet on the window), `bonjour on|found|off` (the phone server announced through the system's responder, under a name of the check's own, and found as a phone finds it), `programs-stop`, `motion on|system` (animations whatever the system asks, or back to its setting), `signed-out` (`gh`, as Trek starts it, has no login: a capture run never acts as the user), `self-contained` (no runtime from elsewhere loaded), `browser crash` / `browser expect crashed|failed[:<address>]|loaded|why:<word>|asked:<part>|nowhere:<part>|text-lacks:<words>|picking|heard:<answer>|picked:none|<part>…` (the page's process ended; the tab as the panel has it, and the reason Trek's page gives; what the bar asks, what any tab shows or holds, and the element picker; `browser` in `async fn browser`), `browser ask clear` / `browser composer-clear`, `pair-phone upload <name>` (the stand-in sends a file up), `push on|test|alert`, `push-to <port>` (every phone note, to a stand-in for ntfy on this computer), `new` (⌘N), `settled [on|off]`,
 //! `glass on|off`, `tint <0.2–0.95>`, `theme night|paper`, `title <text>` (renames the thread on screen), `dress <Agent>|<Fast model>|<Deep model>` or `dress off` (the mock agent under other names, for marketing frames of a whole window; captioned as examples wherever they're shown), `tools on|off|git|explorer|terminal|browser|sidechat|simulator`,
 //! `range today|week|all` (Basecamp's), `accounts-demo` (accounts for Settings, the picker and the Usage card), `compact-demo` (the thread on screen large and idle past its prompt cache, for the Compact chip), `secret-demo` (a secret's request card), `server-ask-demo [always|form]` (a remote server's question before it does something), `server-call <connection> <tool> <json>` (an agent's call to a connection of the profile, its answer in `server-call.json`), `secret-use-demo` (an agent's `run_with_secrets` card, for a secret of Trek's own), `purchase-demo` (an agent's `purchase_request` to Link, for its purchase card: Link connected with a stand-in CLI, `TREK_SECRETS_BIN`), `shop-demo` (an agent's `checkout_handoff`, for its card: Shop turned on, with a stand-in at `TREK_SHOP_MCP_URL`), `usage-demo` (plans and limits for the Usage card, no real agent asked), `limits-demo` (the same windows for the mock agent, for the composer's context card), `update-demo ready|wait|later|deb|tarball|clear` (an update staged, for the updater's states with work running; `deb` and `tarball`: a new version said to a Linux install updated by hand), `reading on|off` (whether an answer is being read aloud, by a voice that hasn't given up), `resume-demo resuming|failed|offered|waiting` (the thread on screen's offer after a relaunch), `workers-demo <state>` (made-up sub-agents and background work for it, for the sidebar's card), `pace <f>` (the mock agent's speed: 1.0 demo, 0 instant),
 //! `wait <ms>` or `wait idle|permission|question|plan [cap ms]`, `wait file <path> [cap ms]` (until the app has written it), `wait formatted [cap ms]` (until Format Document's formatter has answered), `record <name> <ms> [fps]` (frames
@@ -38,7 +38,7 @@
 //! page's answer, as JSON, to `browser-eval.json`), `browser press <keys>` (macOS: a real key
 //! event such as `cmd-v`, through AppKit as the keyboard sends it), and
 //! `browser snap <name>` (the page as it draws, to `<name>.png`: WebView2's capture on Windows,
-//! WebKit's snapshot on macOS, even with the window behind others).
+//! WebKit's snapshot on macOS and Linux, even with the window behind others).
 //!
 //! Input without a pointer or a keyboard (events dispatched to the window, never real OS input):
 //! `click|rclick|hover <element id>` (`name#3` for a row's id; `elements` writes the ids on screen
@@ -91,7 +91,7 @@ use std::time::{Duration, Instant};
 mod cloud_files;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod computer_use;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod dns_sd;
 mod plugin_keys;
 
@@ -1978,7 +1978,7 @@ async fn browser(
         }
         "snap" => {
             anyhow::ensure!(!rest.is_empty(), "browser snap needs a name");
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             {
                 let png = cx
                     .update(|cx| panel.read(cx).shots_capture(cx))
@@ -2005,8 +2005,8 @@ async fn browser(
                     .save_with_format(dir.join(format!("{rest}.png")), image::ImageFormat::Png)?;
                 Ok(())
             }
-            #[cfg(not(any(windows, target_os = "macos")))]
-            anyhow::bail!("browser snap: Windows and macOS only")
+            #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+            anyhow::bail!("browser snap: not on this platform")
         }
         "eval" => {
             anyhow::ensure!(!rest.is_empty(), "browser eval needs a script");
@@ -2142,11 +2142,17 @@ async fn browser(
             let fail = |e: String| anyhow::anyhow!("browser {cmd}: {e}");
             match cmd {
                 "ext-install" => {
+                    // A trailing `+scripting` grants the content-script permission (what the
+                    // Install card asks the user), for a fixture that registers a site script.
+                    let (spec, allow_scripting) = match rest.strip_suffix(" +scripting") {
+                        Some(spec) => (spec.trim(), true),
+                        None => (rest, false),
+                    };
                     anyhow::ensure!(
-                        !rest.is_empty(),
+                        !spec.is_empty(),
                         "browser ext-install needs a folder, a .zip/.crx or a store id"
                     );
-                    let name = ext::install_for_driver(rest.to_string(), view, cx)
+                    let name = ext::install_for_driver(spec.to_string(), allow_scripting, view, cx)
                         .await
                         .map_err(fail)?;
                     tracing::info!("browser ext-install: {name}");
@@ -2182,10 +2188,36 @@ async fn browser(
             })?;
             Ok(())
         }
+        // Show the Install card for a folder, to picture its warnings (no native folder picker).
+        "ext-review" => {
+            anyhow::ensure!(!rest.is_empty(), "browser ext-review needs a folder");
+            let folder = std::path::PathBuf::from(rest);
+            main.update(cx, |_, window, cx| {
+                panel.update(cx, |p, cx| {
+                    p.review_extension_for_driver(folder, window, cx)
+                })
+            })?;
+            cx.update(|cx| cx.refresh_windows());
+            Ok(())
+        }
         "ext-allow" | "ext-deny" => {
             let name = crate::panels::browser_extensions::answer_prompt(cmd == "ext-allow")
                 .map_err(|e| anyhow::anyhow!("browser {cmd}: {e}"))?;
             tracing::info!("browser {cmd}: {name}");
+            cx.update(|cx| cx.refresh_windows());
+            Ok(())
+        }
+        // The Extensions page's row: let an extension read other extensions, or take that back.
+        "ext-permit" | "ext-forbid" => {
+            use crate::panels::browser_extensions as ext;
+            anyhow::ensure!(
+                !rest.is_empty(),
+                "browser {cmd} needs an extension's id or name"
+            );
+            let view = cx.update(|cx| panel.read(cx).shots_view());
+            ext::scripting_for_driver(rest.to_string(), cmd == "ext-permit", view, cx)
+                .await
+                .map_err(|e| anyhow::anyhow!("browser {cmd}: {e}"))?;
             cx.update(|cx| cx.refresh_windows());
             Ok(())
         }
@@ -2267,6 +2299,15 @@ async fn browser(
                 .await
                 .map_err(|_| anyhow::anyhow!("browser ext-update: no answer"))?;
             std::fs::write(dir.join("browser-ext-updates.txt"), line)?;
+            Ok(())
+        }
+        // `ext-tidy`: WebKit's tracking prevention goes through its sites now.
+        #[cfg(target_os = "macos")]
+        "ext-tidy" => {
+            cx.update(|_| crate::panels::browser_extensions::webkit::tidy())
+                .recv()
+                .await
+                .map_err(|_| anyhow::anyhow!("browser ext-tidy: WebKit has no such call"))?;
             Ok(())
         }
         #[cfg(target_os = "macos")]
@@ -4486,21 +4527,21 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     }
     // `freeze <seconds>`: the main thread held that long (at most a minute), as a freeze holds it,
     // for the freeze watch (`trek_logging::freeze`) to tell; `freeze told [n]`: it told n (1) or
-    // more this run, and on a Mac and Windows a stacks file is in the log folder (on Windows, with
-    // the main thread's frames in Trek's executable).
+    // more this run, and a stacks file is in the log folder (on Windows and Linux, with the main
+    // thread's frames in Trek's executable).
     if verb == "freeze" {
         let arg = arg.trim();
         if let Some(n) = arg.strip_prefix("told") {
             let want: usize = n.trim().parse().unwrap_or(1);
             let told = crate::logging::freeze::told();
             anyhow::ensure!(told >= want, "freeze told: {told} freezes told, not {want}");
-            if cfg!(any(target_os = "macos", windows)) {
+            if cfg!(any(target_os = "macos", windows, target_os = "linux")) {
                 let file = crate::logging::freeze::newest_file(&crate::logging::log_dir());
                 anyhow::ensure!(
                     file.is_some(),
                     "freeze told: no freeze-*.txt in the log folder"
                 );
-                if cfg!(windows) {
+                if cfg!(any(windows, target_os = "linux")) {
                     // Written once its two seconds of samples are in.
                     let path = file.unwrap_or_default();
                     let mut text = String::new();
@@ -4511,8 +4552,10 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         }
                         std::thread::sleep(std::time::Duration::from_millis(100));
                     }
+                    let exe = std::env::current_exe()?;
+                    let exe = exe.file_name().unwrap_or_default().to_string_lossy();
                     anyhow::ensure!(
-                        text.contains(".exe+0x") && text.contains("Trek: "),
+                        text.contains(&format!("{exe}+0x")) && text.contains("Trek: "),
                         "freeze told: {} has no frames in Trek: {text:?}",
                         path.display()
                     );
@@ -4928,7 +4971,7 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
     // announcing that), with this Trek's lasting id; found as a phone finds it (`shots/dns_sd.rs`:
     // resolved through the system's DNS-SD, its port the server's and its TXT record this Trek's
     // id and that name); and taken off the network again.
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if verb == "bonjour" {
         static ADVERT: Mutex<Option<(crate::remote::bonjour::Advert, u16)>> = Mutex::new(None);
         const NAME: &str = "Trek live check";
@@ -5951,7 +5994,14 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             // because its login is gone, as the agent says it: its Sign in button. Nothing runs.
             // A thread whose turn failed on one of OpenCode's free models: another one to retry on,
             // and the other ways to start. The model is gone, or (`limit`) the free limit is reached.
-            ("free-model-demo", mode) => ws.free_model_demo(mode == "limit", cx)?,
+            ("free-model-demo", mode) => {
+                let why = match mode {
+                    "limit" => crate::setup::FreeHelp::Limited,
+                    "none" => crate::setup::FreeHelp::NoModel,
+                    _ => crate::setup::FreeHelp::Stopped,
+                };
+                ws.free_model_demo(why, cx)?
+            }
             ("sign-in-demo", key) => ws.sign_in_demo(&trek_core::AgentId::from_key(key), cx)?,
             // A feature's permissions asked for in context, as its first use asks
             // (`ask computer-use|dictation|banners|protected-folder`; `ask off` puts it away).
