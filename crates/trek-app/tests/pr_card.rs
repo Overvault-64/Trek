@@ -1362,6 +1362,39 @@ fn a_card_that_comes_back_on_screen_catches_up_at_once() {
     });
 }
 
+/// Back sooner than its next look was due: it's looked at once the last one isn't fresh any more.
+/// A second window's transcript that closed keeps nothing in sight.
+#[test]
+fn a_card_that_comes_back_doesnt_wait_out_its_minute() {
+    use trek_app::workspace::{Route, SettingsPage};
+    run(async |cx| {
+        let trek = open(cx);
+        let gh = FakeGh::new("back-soon");
+        let (id, row) = ready_card(&trek, cx, &gh);
+        gh.pr(43, "MERGED");
+        let looks = gh.calls("pr view");
+        trek.update(cx, |ws, cx| {
+            ws.navigate(Route::Settings(SettingsPage::General), cx)
+        });
+        trek.render(cx);
+        time_passes(&trek, cx, 31);
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.render(cx);
+        settle(cx).await;
+        assert_eq!(gh.calls("pr view"), looks + 1);
+        assert_eq!(phase(&trek, cx, &id), Phase::Merged);
+
+        let rows = vec![row];
+        let view = trek.ws.entity_id();
+        trek.update(cx, |ws, cx| {
+            ws.pr_cards_shown(view, id.clone(), rows.clone(), cx);
+            assert!(ws.pr_checks.shows(view, &id, &rows));
+            ws.pr_checks.closed(view);
+            assert!(ws.pr_checks.shows(view, &id, &[]));
+        });
+    });
+}
+
 /// A script of the project's own merges it: one look as it ends, whoever has the thread open, and
 /// one more for a command that ends while the last look is fresh, once it isn't.
 #[test]

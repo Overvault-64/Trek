@@ -2881,6 +2881,10 @@ impl Workspace {
         }
         // The draft's choices go with it; one that doesn't start leaves them with the draft.
         let picked = project.clone().filter(|_| give_back);
+        let picks = picked
+            .as_ref()
+            .and_then(|p| self.draft_picks.get(p))
+            .cloned();
         let give_back = move |ws: &mut Self,
                               why: String,
                               text: String,
@@ -2984,7 +2988,10 @@ impl Workspace {
                     thread_id: Some(tid),
                     ..
                 }) => {
-                    if let Some(project) = &picked {
+                    // Not what was picked for the next one since.
+                    if let Some(project) = &picked
+                        && ws.draft_picks.get(project) == picks.as_ref()
+                    {
                         ws.draft_picks.remove(project);
                     }
                     // Its row may come after the reply: one to show until it does.

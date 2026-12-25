@@ -369,7 +369,7 @@ pub struct Prefs {
 /// What the user picked in the composer of a new thread that hasn't been sent, over its project's
 /// defaults (`Workspace::apply_project_defaults`): kept with it, as its text is, while they're
 /// somewhere else.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DraftPicks {
     /// With its model, which is one of its own.
     agent: Option<(AgentId, Option<String>)>,
@@ -7599,12 +7599,17 @@ impl Workspace {
             .into_iter()
             .partition(|e| matches!(e, AgentEvent::TaskOutput { .. }));
         if !outputs.is_empty() {
+            use crate::sidebar::workers_card::says_where_its_served;
+            // It turns out to be a server: the computer isn't kept awake for it any more.
+            let mut serves = false;
             if let Some(live) = self.live.get_mut(id) {
                 for ev in outputs {
                     if let AgentEvent::TaskOutput { id: task, output } = ev
                         && let Some(b) = live.background.iter_mut().find(|b| b.task.id == task)
                     {
                         if b.output.as_ref() != Some(&output) {
+                            serves |= says_where_its_served(&output)
+                                && !b.output.as_deref().is_some_and(says_where_its_served);
                             b.output = Some(output);
                             b.output_rev += 1;
                         }
@@ -7612,6 +7617,9 @@ impl Workspace {
                 }
             }
             cx.emit(WorkspaceEvent::Background { id: id.to_string() });
+            if serves {
+                cx.notify();
+            }
         }
         if events.is_empty() {
             return;
@@ -9379,7 +9387,8 @@ impl Workspace {
                     .explain()
                     .unwrap_or("Trek couldn't ask GitHub where it stands. Try again in a minute.");
                 self.pr_edit(id, row, cx, |c| crate::pr_card::merge_failed(c, why));
-                self.pr_checks_gh_failed(failure, None, cx);
+                let url = self.pr_card_at(id, row).and_then(|c| c.url);
+                self.pr_checks_gh_failed(failure, url.as_deref(), cx);
                 false
             }
         }

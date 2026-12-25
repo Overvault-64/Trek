@@ -469,17 +469,14 @@ pub fn lasts(
     output: Option<&str>,
 ) -> Lasts {
     let line = command.unwrap_or(title);
-    let watched = kind == BackgroundKind::Monitor;
     // `while true` with no way out of it.
     let endless = ["while true", "while :", "while sleep", "while 1"]
         .iter()
         .any(|w| line.contains(w))
         && !["break", "exit"].iter().any(|w| line.contains(w));
     let runs = commands(line);
-    let kinds: Vec<_> = runs
-        .iter()
-        .map(|run| JobKind::of_run(run, watched))
-        .collect();
+    // That an agent keeps an eye on it doesn't make a test run start over.
+    let kinds: Vec<_> = runs.iter().map(|run| JobKind::of_run(run, false)).collect();
     let for_good = |(run, kind): (&Vec<String>, &Option<JobKind>)| match kind {
         Some(JobKind::Checks) => false,
         Some(JobKind::DevServer | JobKind::TestWatcher | JobKind::Log | JobKind::Watcher) => true,
@@ -497,17 +494,18 @@ pub fn lasts(
     {
         return Lasts::UntilDone;
     }
-    // It says where it's served: a server under a name of its own (`./start.sh`).
-    let serves = |o: &str| {
-        ["://localhost:", "://127.0.0.1:", "://0.0.0.0:", "://[::1]:"]
-            .iter()
-            .any(|at| o.contains(at))
-    };
     // What an agent keeps an eye on is a watcher unless it's plainly a job.
-    if watched || output.is_some_and(serves) {
+    if kind == BackgroundKind::Monitor || output.is_some_and(says_where_its_served) {
         return Lasts::ForGood;
     }
     Lasts::Unknown
+}
+
+/// A command's output says where it's served: a server, under a name of its own (`./start.sh`).
+pub fn says_where_its_served(output: &str) -> bool {
+    ["://localhost:", "://127.0.0.1:", "://0.0.0.0:", "://[::1]:"]
+        .iter()
+        .any(|at| output.contains(at))
 }
 
 /// It does its job again each time a file changes: `--watch`, `make watch`, `npm run test:watch`.
@@ -537,8 +535,12 @@ fn runs_for_good(run: &[String]) -> bool {
     let program = program.rsplit('/').next().unwrap_or(program);
     let sub = args.first().copied().unwrap_or_default();
     let given = |word: &str| args.contains(&word);
-    // `-f`, alone or among others (`-fn`, `-100f`), as `tail` and the logs' readers take it.
-    let follows = given("--follow")
+    // `-f`, alone or among others (`-fn`, `-100f`), as `tail` and the logs' readers take it, or
+    // `--follow`, `--follow=name`.
+    let follows = args
+        .iter()
+        .filter_map(|a| a.strip_prefix("--follow"))
+        .any(|how| how.is_empty() || how.starts_with('=') && how != "=false")
         || args
             .iter()
             .any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains(['f', 'F']));
@@ -1218,6 +1220,7 @@ mod tests {
             "npx webpack serve",
             "tail -f build.log",
             "tail -n0 -F build.log",
+            "tail --follow=name build.log",
             "docker compose up",
             "docker compose logs -f web",
             "python3 -m http.server 8000",
@@ -1231,6 +1234,7 @@ mod tests {
             "./deploy.sh",
             "docker compose up -d",
             "tail -5 build.log",
+            "kubectl logs --follow=false web",
             "sleep 600",
             "cd server && ./deploy.sh",
             "cargo run -p server --bin seed",
@@ -1253,6 +1257,14 @@ mod tests {
             lasts("CI", ci, BackgroundKind::Monitor, None),
             Lasts::UntilDone
         );
+        // Kept an eye on, a test run still ends; one that starts over still doesn't.
+        for (line, how) in [
+            ("cargo test", Lasts::UntilDone),
+            ("npx vitest --watch", Lasts::ForGood),
+        ] {
+            let monitor = lasts("Tests", Some(line), BackgroundKind::Monitor, None);
+            assert_eq!(monitor, how, "{line}");
+        }
         // The call isn't known: its title is all there is (Codex names it by its command).
         assert_eq!(
             lasts("cargo test", None, BackgroundKind::Shell, None),

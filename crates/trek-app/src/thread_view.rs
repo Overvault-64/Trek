@@ -866,7 +866,12 @@ impl ThreadView {
         cx: &mut Context<Self>,
     ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
+        let view = cx.entity_id();
         let subscriptions = vec![
+            // Closed (its window was): what it showed isn't in sight there any more.
+            cx.on_release(move |this: &mut Self, cx| {
+                this.workspace.update(cx, |ws, _| ws.pr_checks.closed(view));
+            }),
             cx.observe(&workspace, |this, _, cx| this.sync(false, cx)),
             cx.subscribe(
                 &workspace,
@@ -4341,9 +4346,21 @@ impl ThreadView {
                 let row = row_id.clone();
                 // On another machine the card's buttons are the ones it offers, pressed there.
                 let elsewhere = crate::machines::is_remote(&thread);
-                if !elsewhere && crate::pr_card::can_have_news(&card) {
-                    at.open_prs.borrow_mut().push(row.clone());
-                }
+                // Rows are built past the edges too, to be measured: it's in sight once some of it
+                // is painted inside them.
+                let in_sight = (!elsewhere && crate::pr_card::can_have_news(&card)).then(|| {
+                    let (open_prs, row) = (at.open_prs.clone(), row.clone());
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            if bounds.intersects(&window.content_mask().bounds) {
+                                open_prs.borrow_mut().push(row);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                });
                 let offers = |action| {
                     !elsewhere
                         || at
@@ -4408,8 +4425,10 @@ impl ThreadView {
                 };
                 column(
                     div()
+                        .relative()
                         .w_full()
-                        .child(crate::pr_card::card(ix, &card, actions, at.clock, cx)),
+                        .child(crate::pr_card::card(ix, &card, actions, at.clock, cx))
+                        .children(in_sight),
                 )
                 .into_any_element()
             }

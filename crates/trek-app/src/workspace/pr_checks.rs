@@ -84,6 +84,23 @@ struct Looked {
     at: i64,
     /// Glances since that found nothing new.
     quiet: u32,
+    /// It came into sight since: the next look needn't wait longer than [`GAP_MS`].
+    back: bool,
+}
+
+impl Looked {
+    /// When a card in sight is looked at next.
+    fn next(&self, front: bool) -> i64 {
+        let wait = match self.back {
+            true => GAP_MS,
+            false => glance_ms(self.quiet, front),
+        };
+        self.at + wait
+    }
+
+    fn came_back(&mut self) {
+        (self.quiet, self.back) = (0, true);
+    }
 }
 
 /// What's been dealt with: this commit's failures, sent or dismissed. A new commit, or another
@@ -367,7 +384,13 @@ impl PrChecks {
     pub(super) fn look_begins(&mut self, id: &str, row: &str, now: i64) {
         let key = (id.to_string(), row.to_string());
         self.asked.remove(&key);
-        self.looked.entry(key).or_default().at = now;
+        let looked = self.looked.entry(key).or_default();
+        (looked.at, looked.back) = (now, false);
+    }
+
+    /// Transcript `view` is gone, and what it had in sight with it.
+    pub fn closed(&mut self, view: EntityId) {
+        self.shown.remove(&view);
     }
 
     /// As if `ms` had passed since every look so far.
@@ -760,7 +783,7 @@ impl Workspace {
                     .looked
                     .get_mut(&(thread.clone(), row.clone()))
             {
-                l.quiet = 0;
+                l.came_back();
             }
         }
         if rows.is_empty() {
@@ -776,7 +799,7 @@ impl Workspace {
     pub fn pr_came_back(&mut self, thread: &str, cx: &mut Context<Self>) {
         for ((id, _), l) in &mut self.pr_checks.looked {
             if id == thread {
-                l.quiet = 0;
+                l.came_back();
             }
         }
         let this = cx.weak_entity();
@@ -842,7 +865,7 @@ impl Workspace {
                 .map(move |row| ((id.clone(), row.clone()), front))
         });
         for (key, front) in shown.chain(phones) {
-            let at = looked(&key).map_or(0, |l| l.at + glance_ms(l.quiet, front));
+            let at = looked(&key).map_or(0, |l| l.next(front));
             due.entry(key)
                 .and_modify(|before| *before = at.min(*before))
                 .or_insert(at);
@@ -889,12 +912,19 @@ impl Workspace {
         }
         let owed = self.pr_checks.asked.contains(&(id.clone(), row.clone()));
         self.pr_checks.look_begins(&id, &row, now);
-        let merging = card.merging;
+        let (merging, url) = (card.merging, card.url.clone());
         self.pr_checks_look(card, now, cx, move |this, result, cx| {
             let next = match result {
-                Ok(next) => next,
-                Err(failure) => {
-                    this.pr_checks.gh_failed(failure, None, now_ms());
+                Some(Ok(next)) => next,
+                // The look didn't go out: what a command asked for is still owed.
+                None => {
+                    if owed {
+                        this.pr_checks.asked.insert((id, row));
+                    }
+                    return;
+                }
+                Some(Err(failure)) => {
+                    this.pr_checks.gh_failed(failure, url.as_deref(), now_ms());
                     this.pr_glanced(&id, &row, false);
                     // GitHub wasn't reached: what a command asked for is still owed.
                     if owed && matches!(failure, GhFailure::Offline | GhFailure::RateLimited) {
@@ -907,8 +937,9 @@ impl Workspace {
             let Some(card) = this.pr_card_at(&id, &row) else {
                 return;
             };
-            // Merge was pressed, or gave up, while GitHub was asked: what it said is older.
-            if card.merging != merging && !next.phase.terminal() {
+            // Merge was pressed, gave up or went through while GitHub was asked: what it said is
+            // older.
+            if (card.merging != merging || card.phase.terminal()) && !next.phase.terminal() {
                 return;
             }
             this.pr_checks_write_card(&id, &row, &next, cx);
@@ -1335,6 +1366,9 @@ impl Workspace {
         let merging = self.pr_card_at(&id, &row).map(|c| c.merging);
         card.merging = merging.unwrap_or(card.merging);
         self.pr_checks_look(card, now, cx, move |this, result, cx| {
+            let Some(result) = result else {
+                return;
+            };
             let now = this.pr_card_at(&id, &row).map(|c| c.merging);
             let over = matches!(&result, Ok(next) if next.phase.terminal());
             if now == merging || over || result.is_err() {
@@ -1345,13 +1379,13 @@ impl Workspace {
 
     /// Ask GitHub about `card`, the one look at a time (`looking`), and hand on what it says. Now
     /// and then it's asked first how much of its limit is left; near the end of that the look
-    /// doesn't go out.
+    /// doesn't go out (`None`).
     fn pr_checks_look(
         &mut self,
         card: Card,
         now: i64,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, Result<Card, GhFailure>, &mut Context<Self>) + 'static,
+        then: impl FnOnce(&mut Self, Option<Result<Card, GhFailure>>, &mut Context<Self>) + 'static,
     ) {
         self.pr_checks.looking = true;
         let gh_path = self.pr_checks.gh_path();
@@ -1389,9 +1423,7 @@ impl Workspace {
                 if let Some(rate) = rate {
                     this.pr_checks.rate_seen(&rate);
                 }
-                if let Some(result) = result {
-                    then(this, result, cx);
-                }
+                then(this, result, cx);
                 this.pr_glance(cx);
             });
         });

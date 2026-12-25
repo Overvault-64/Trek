@@ -336,7 +336,9 @@ actor ChatGPTService {
         if let refused {
             // Removed while its page was open, or signed out of since: it isn't brought back, and
             // what came is ended.
-            if let refresh = tokens.refresh { _ = await revoke(refresh, clientID) }
+            if let refresh = tokens.refresh, await !revoke(refresh, clientID) {
+                throw PhoneProviderError(message: "\(refused) ChatGPT couldn't be told, so also disconnect Trek in ChatGPT's settings.")
+            }
             throw PhoneProviderError(message: refused)
         }
         vault.pending = nil

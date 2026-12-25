@@ -162,7 +162,7 @@ settings-general-open-links-default-option = Standardbrowser
 
 settings-general-system = System
 settings-general-keep-awake = Während Agenten arbeiten, { -the-computer(case: "acc") } wach halten
-settings-general-keep-awake-note = Verhindert den Ruhezustand, bis jeder laufende Durchgang und jeder Build oder Test, den ein Agent weiterlaufen lässt, beendet ist. Der Bildschirm kann sich trotzdem ausschalten.
+settings-general-keep-awake-note = Verhindert den Ruhezustand, bis jeder laufende Durchgang beendet ist, und bis zu 4 Stunden für einen Build oder Test, den ein Agent weiterlaufen lässt. Der Bildschirm kann sich trotzdem ausschalten.
 settings-general-stay-in-tray = Trek im Infobereich behalten, wenn sein Fenster schließt
 settings-general-stay-in-tray-note = { -os.kind ->
     [linux] Agenten arbeiten weiter, und Banner kommen weiterhin. Das Tray-Symbol oder ein erneutes Öffnen von Trek holt das Fenster zurück. Wenn deaktiviert oder wenn es auf dem Desktop kein Tray gibt, beendet das Schließen Trek, sobald nichts mehr arbeitet.

@@ -239,7 +239,7 @@ struct ChatGPTTests {
     /// The account is taken off the list while its page is still open.
     @Test func aLateSignInCannotBringBackARemovedAccount() async throws {
         let issuer = try Issuer(), keys = String(decoding: issuer.keys, as: UTF8.self)
-        for removed in [false, true] {
+        for (removed, told) in [(false, true), (true, true), (true, false)] {
             let host = Self.place(), vault = Self.vault(), refresh = Self.made("refresh"), revoked = Box<[String]>([])
             var a = Self.account()
             a.clearTokens()
@@ -252,15 +252,17 @@ struct ChatGPTTests {
                 case "/jwks": web.respond(body: keys)
                 case "/revoke":
                     revoked.value += [web.form["token"] ?? "", web.form["client_id"] ?? ""]
-                    web.respond(body: "")
+                    web.respond(status: told ? 200 : 400, body: "")
                 default: web.respond(body: answer)
                 }
             }
             let service = Self.service(host, vault), callback = URL(string: "\(attempt.redirect)?code=c&state=\(attempt.state)")!
             if removed {
                 vault.forget(a.id)
-                await #expect { try await service.finish(attempt, callback: callback) } throws: { $0.localizedDescription.contains("removed") }
-                #expect(vault.account(a.id) == nil && revoked.value == [refresh, a.id], "and what came is ended at OpenAI")
+                await #expect { try await service.finish(attempt, callback: callback) } throws: {
+                    $0.localizedDescription.contains("removed") && $0.localizedDescription.contains("disconnect Trek in ChatGPT's settings") == !told
+                }
+                #expect(vault.account(a.id) == nil && Array(revoked.value.prefix(2)) == [refresh, a.id], "and what came is ended at OpenAI")
             } else {
                 #expect(try await service.finish(attempt, callback: callback).signedIn)
                 #expect(vault.account(a.id)?.refreshToken == refresh && revoked.value.isEmpty)

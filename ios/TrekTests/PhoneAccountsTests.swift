@@ -284,12 +284,12 @@ struct PhoneAccountsTests {
         #expect(ServiceView.formOver(was: ["a"], now: ["a", "b"], replacing: nil) && !ServiceView.formOver(was: ["a", "b"], now: ["a"], replacing: nil))
     }
 
-    @Test func aLateSignInCannotBringBackARemovedAccount() async throws {
+    @Test(arguments: [true, false]) func aLateSignInCannotBringBackARemovedAccount(told: Bool) async throws {
         let name = Self.slot("nanogpt"), key = Self.made("new"), session = StubWeb.session(), ended = Box<[String]>([])
         StubWeb.on("nano-gpt.com") { req, web in
             guard req.url?.path() == "/oauth/revoke" else { return web.respond(body: Self.json(["key": key, "client_id": "issued"])) }
             ended.value.append(web.form["token"] ?? "")
-            web.respond(body: "{}")
+            web.respond(status: told ? 200 : 400, body: "{}")
         }
         PhoneKeys.save(Self.made("old"), for: name)
         var a = try SignInAttempt(NanoGPTSignIn())
@@ -297,7 +297,9 @@ struct PhoneAccountsTests {
         let book = PhoneAccountBook(session: session)
         await book.remove(try #require(book.of("nanogpt").first { $0.name == name }))
         let back = URL(string: "\(a.redirect)?code=c&state=\(a.state)")!, attempt = a
-        await #expect { try await SignIns.finish(attempt, callback: back, again: name, session: session) } throws: { $0.localizedDescription.contains("removed") }
+        await #expect { try await SignIns.finish(attempt, callback: back, again: name, session: session) } throws: {
+            $0.localizedDescription.contains("removed") && $0.localizedDescription.contains("remove Trek in your account there") == !told
+        }
         #expect(!PhoneKeys.has(name) && SignIns.record(name) == nil && !PhoneAccount.of("nanogpt").contains { PhoneKeys.key($0.name) == key })
         #expect(ended.value == [key], "and what came is ended at NanoGPT")
         Self.drop(name)

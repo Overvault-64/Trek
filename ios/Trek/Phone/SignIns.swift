@@ -161,7 +161,10 @@ nonisolated enum SignIns {
         do {
             return try keep(r, provider: attempt.service.id, again: again)
         } catch {
-            _ = await attempt.service.revoke(r, session: session)
+            // A key of the user's own (OpenRouter's) isn't a sign-in: its refusal says where it stays.
+            if await !attempt.service.revoke(r, session: session), service(attempt.service.id) != nil {
+                throw PhoneProviderError(message: "\(error.localizedDescription) To end the sign-in at \(attempt.service.name) too, remove Trek in your account there.")
+            }
             throw error
         }
     }
