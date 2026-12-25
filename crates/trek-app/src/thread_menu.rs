@@ -16,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::PathBuf;
 use trek_core::store::Thread;
+use trek_i18n::t;
 
 /// A thread's `trek://` link: it opens the thread in Trek (`deep_link`).
 pub fn link(id: &str) -> String {
@@ -565,7 +566,7 @@ pub fn open_in_items(mut menu: PopupMenu, dir: PathBuf) -> PopupMenu {
     if cfg!(windows) {
         let folder = dir.clone();
         menu = menu.item(
-            PopupMenuItem::new(crate::words::words().file_manager)
+            PopupMenuItem::new(t!("platform-file-manager"))
                 .on_click(move |_, _, cx| cx.open_with_system(&folder)),
         );
         for target in trek_core::open_in::windows_targets() {
@@ -588,7 +589,7 @@ pub fn open_in_items(mut menu: PopupMenu, dir: PathBuf) -> PopupMenu {
     {
         let folder = dir.clone();
         menu = menu.item(
-            PopupMenuItem::new(crate::words::words().file_manager)
+            PopupMenuItem::new(t!("platform-file-manager"))
                 .on_click(move |_, _, cx| cx.open_with_system(&folder)),
         );
         for opener in crate::linux_open_in::openers() {

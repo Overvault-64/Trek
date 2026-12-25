@@ -13,3 +13,8 @@
     [dat] dem Mac
 }
 -tray-icon = Menüleistensymbol
+-credential-store = { $case ->
+   *[nom] dein Schlüsselbund
+    [acc] deinen Schlüsselbund
+    [dat] deinem Schlüsselbund
+}

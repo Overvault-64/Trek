@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::assets::Lucide;
+use trek_i18n::t;
 
 /// The picture, unfolded: header, frame, caption.
 const WIDTH: f32 = 340.;
@@ -843,7 +844,7 @@ impl Render for Pip {
                                     Lucide::X,
                                     format!(
                                         "Put away (bring it back from the {})",
-                                        crate::words::words().tray_label.to_lowercase()
+                                        t!("platform-tray").to_lowercase()
                                     )
                                     .into(),
                                 )

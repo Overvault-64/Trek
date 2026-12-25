@@ -27,6 +27,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::browser_tabs::{self, Kept, KeptTab};
+use trek_i18n::t;
 
 // Browser use: agents drive this tool's page (`trek-mcp browser`).
 mod agent;
@@ -7077,7 +7078,7 @@ impl Render for BrowserPanel {
         let theme = cx.theme().clone();
         if self.unavailable && self.tabs.is_empty() {
             // Windows 11 ships the WebView2 runtime, but it can be removed (and older systems lack it).
-            return super::empty(crate::words::words().browser_unavailable, cx)
+            return super::empty(t!("platform-browser-unavailable"), cx)
                 .id("browser-unavailable")
                 .gap(px(12.))
                 .when(cfg!(windows), |el| {

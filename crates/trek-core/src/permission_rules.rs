@@ -25,6 +25,7 @@ use crate::HandHolding;
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
+use trek_i18n::{Said, said};
 
 /// What a rule looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -89,7 +90,7 @@ pub struct PermissionRule {
 impl PermissionRule {
     /// "Deny command “rm”", for where a backtick would show as one.
     pub fn shown(&self) -> String {
-        if let Some(name) = self.built_in_name() {
+        if let Some(name) = self.built_in_said() {
             return name.to_string();
         }
         format!(
@@ -110,43 +111,46 @@ impl PermissionRule {
 
     /// Whether this is one of Trek's own rules ([`built_in`]) rather than one the user wrote.
     pub fn is_built_in(&self) -> bool {
-        self.built_in_name().is_some()
+        self.built_in_said().is_some()
     }
 
     /// What one of Trek's own rules is called wherever a rule is named.
-    fn built_in_name(&self) -> Option<&'static str> {
+    fn built_in_said(&self) -> Option<Said> {
         if own_apps::is_of_trek(self) {
-            return Some("Trek's own rule: no bot changes what Trek has of your bots and phones");
+            return Some(said!("notice-rule-own-files"));
         }
         if *self == own_apps::pages() {
-            return Some("Trek's own rule: a bot that looks for jobs reads pages through Trek");
+            return Some(said!("notice-rule-own-pages"));
         }
         if self.kind != RuleKind::Command || self.action != RuleAction::Deny {
             return None;
         }
         match self.pattern.as_str() {
-            own_apps::PUSH => {
-                Some("Trek's own rule: a bot changes your GitHub profile only with Trek's tool")
-            }
-            own_secrets::PATTERN => Some("Trek's own rule: no reading Trek's Keychain items"),
-            own_apps::PATTERN => Some(
-                "Trek's own rule: no command of a bot's uses your messages, contacts, calendar or reminders",
-            ),
+            own_apps::PUSH => Some(said!("notice-rule-own-push")),
+            own_secrets::PATTERN => Some(said!("notice-rule-own-keychain")),
+            own_apps::PATTERN => Some(said!("notice-rule-own-apps")),
             _ => None,
         }
     }
 
     /// "Deny command `rm`".
     pub fn describe(&self) -> String {
-        if let Some(name) = self.built_in_name() {
-            return name.to_string();
+        self.said().into()
+    }
+
+    /// `describe`, in a notice.
+    pub fn said(&self) -> Said {
+        if let Some(own) = self.built_in_said() {
+            return own;
         }
-        format!(
-            "{} {} `{}`",
-            self.action.label(),
-            self.kind.label().to_lowercase(),
-            self.pattern
-        )
+        let pattern = &self.pattern;
+        let action = self.action.label();
+        match self.kind {
+            RuleKind::Command => said!("notice-rule-command", action = action, pattern = pattern),
+            RuleKind::Edit => said!("notice-rule-edit", action = action, pattern = pattern),
+            RuleKind::Fetch => said!("notice-rule-fetch", action = action, pattern = pattern),
+            RuleKind::Tool => said!("notice-rule-tool", action = action, pattern = pattern),
+        }
     }
 }
 
@@ -1335,46 +1339,32 @@ pub fn refusal_for(rule: &PermissionRule, verdict: &Verdict) -> String {
 pub const UNSURE: &str = "Trek can't tell what this line runs,";
 
 /// What the user sees in the transcript when a rule stops something.
-pub fn stopped_note(rule: &PermissionRule, call: &Call) -> String {
+pub fn stopped_note(rule: &PermissionRule, call: &Call) -> Said {
     let target = if call.target.is_empty() {
         call.tool.as_str()
     } else {
         call.target.as_str()
     };
     let one_line: String = target.split_whitespace().collect::<Vec<_>>().join(" ");
-    let shown: String = one_line.chars().take(120).collect();
-    let cut = if one_line.chars().count() > 120 {
-        "…"
-    } else {
-        ""
-    };
+    let mut shown: String = one_line.chars().take(120).collect();
+    if one_line.chars().count() > 120 {
+        shown.push('…');
+    }
     if own_apps::is_of_trek(rule) {
-        return format!(
-            "Trek stopped a change to `{shown}{cut}`: bots don't change what Trek has of your bots and phones."
-        );
+        return said!("notice-rule-stopped-own-files", what = shown);
     }
     match rule.pattern.as_str() {
-        own_apps::PUSH => {
-            return format!(
-                "Trek stopped `{shown}{cut}`: this bot changes your GitHub profile only with the tool that asks you."
-            );
-        }
-        own_apps::PAGES => {
-            return format!("Trek stopped `{shown}{cut}`: this bot reads pages through Trek.");
-        }
+        own_apps::PUSH => return said!("notice-rule-stopped-push", what = shown),
+        own_apps::PAGES => return said!("notice-rule-stopped-pages", what = shown),
         _ => {}
     }
     if rule.is_built_in() && rule.pattern == own_apps::PATTERN {
-        return format!(
-            "Trek stopped `{shown}{cut}`: a bot's commands don't use your messages, contacts, calendar or reminders."
-        );
+        return said!("notice-rule-stopped-own-apps", what = shown);
     }
     if rule.is_built_in() {
-        return format!(
-            "Trek stopped `{shown}{cut}`: agents don't read Trek's own Keychain items."
-        );
+        return said!("notice-rule-stopped-keychain", what = shown);
     }
-    format!("Your rule stopped `{shown}{cut}` ({}).", rule.describe())
+    said!("notice-rule-stopped", what = shown, rule = rule.said())
 }
 
 /// The rule "Always allow…" offers for `call`, or `None` when no allow could cover it (more than

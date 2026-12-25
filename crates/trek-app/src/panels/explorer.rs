@@ -19,6 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use trek_i18n::t;
 
 /// Never listed, ignored or not.
 const HIDDEN: &[&str] = &[".git", ".DS_Store"];
@@ -984,7 +985,7 @@ fn row_menu(
         .separator()
     };
     menu.item(
-        PopupMenuItem::new(crate::words::words().reveal_in_file_manager)
+        PopupMenuItem::new(t!("platform-reveal-in-file-manager"))
             .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
     )
     .item(copy("Copy Path", path.display().to_string()))

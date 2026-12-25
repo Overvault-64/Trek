@@ -499,7 +499,7 @@ async fn bench(
     };
     let _ = commands.send(Command::Shutdown).await;
     let error = match ended {
-        Ok(error) => error,
+        Ok(error) => error.map(String::from),
         Err(()) => match tokio::time::timeout(Duration::from_secs(10), session).await {
             Ok(Ok(Err(e))) => Some(format!("{e:#}")),
             Ok(Err(e)) => Some(format!("the session panicked: {e}")),

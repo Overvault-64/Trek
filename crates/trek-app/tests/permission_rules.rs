@@ -377,7 +377,7 @@ fn an_agent_that_prints_its_secret_doesnt_get_it_into_the_transcript() {
             AgentEvent::TextDelta(format!("It's {front}")),
             AgentEvent::TextDelta(format!("{back}, by the way.")),
             AgentEvent::TextDone(format!("It's {value}, by the way.")),
-            AgentEvent::Notice(format!("note {value}")),
+            AgentEvent::Notice(format!("note {value}").into()),
         ];
         trek.update(cx, |ws, cx| ws.apply_events(&id, events, cx));
         nowhere_in_the_thread(&trek, cx, &id, value);

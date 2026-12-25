@@ -118,6 +118,47 @@ fn listed_for(trek: &Trek, cx: &mut TestAppContext, query: &str) -> Vec<String> 
     labels
 }
 
+#[test]
+fn either_language_finds_the_same_single_italian_command() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek_i18n::test::preview(true);
+        trek_i18n::apply(Some("it"));
+        for (italian, english) in [
+            ("Nuovo thread", "New thread"),
+            ("Impostazioni: Generali", "Settings: General"),
+        ] {
+            for query in [italian, english] {
+                let labels = listed_for(&trek, cx, query);
+                assert_eq!(labels.first().map(String::as_str), Some(italian));
+                assert_eq!(labels.iter().filter(|l| *l == italian).count(), 1);
+                assert!(!labels.iter().any(|l| l == english));
+            }
+        }
+        trek_i18n::set(trek_i18n::english());
+        trek_i18n::test::preview(false);
+    });
+}
+
+#[test]
+fn the_sidebars_search_follows_a_change_of_language() {
+    run(async |cx| {
+        let trek = open(cx);
+        trek_i18n::test::preview(true);
+        for (code, hint) in [("en", "Search"), ("it", "Cerca"), ("en", "Search")] {
+            trek_i18n::apply(Some(code));
+            trek.update(cx, |_, cx| cx.notify());
+            trek.render(cx);
+            let shown = cx.read(|cx| {
+                let sidebar = trek.root.read(cx).sidebar.read(cx);
+                sidebar.search.read(cx).presentation().placeholder().clone()
+            });
+            assert_eq!(shown, hint);
+        }
+        trek_i18n::test::preview(false);
+    });
+}
+
 /// Chooses the row `label` among what `query` lists (arrowing down to it, as a person does).
 fn choose(trek: &Trek, cx: &mut TestAppContext, query: &str, label: &str) {
     trek.press(cx, "secondary-k");

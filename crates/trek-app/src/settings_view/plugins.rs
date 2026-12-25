@@ -15,6 +15,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use trek_core::plugins::{self as core, Origin, Permission, Plugin};
+use trek_i18n::t;
 
 impl SettingsView {
     pub(super) fn plugins_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -77,7 +78,7 @@ impl SettingsView {
                         Button::new(SharedString::from(format!("plugin-problem-show-{}", pr.id)))
                             .small()
                             .ghost()
-                            .label(crate::words::words().show_in_file_manager)
+                            .label(t!("platform-show-in-file-manager"))
                             .on_click(move |_, _, cx| cx.reveal_path(&at));
                     // Remove takes a plugin's id; a folder named otherwise is the user's to move.
                     let remove = core::id_ok(&pr.id).then(|| {
@@ -524,7 +525,7 @@ impl SettingsView {
                                 .on_click(move |_, _, cx| plugins::reread(&ws2, cx)),
                         )
                         .item(
-                            PopupMenuItem::new(crate::words::words().show_in_file_manager)
+                            PopupMenuItem::new(t!("platform-show-in-file-manager"))
                                 .on_click(move |_, _, cx| cx.reveal_path(&folder)),
                         )
                         .separator()
@@ -616,7 +617,7 @@ impl SettingsView {
                     let (id2, ws2, name, file2) = (id.clone(), ws.clone(), name.clone(), file.clone());
                     menu.min_w(px(190.))
                         .item(
-                            PopupMenuItem::new(crate::words::words().show_in_file_manager)
+                            PopupMenuItem::new(t!("platform-show-in-file-manager"))
                                 .on_click(move |_, _, cx| {
                                     if let Some(f) = &file2 {
                                         cx.reveal_path(f)

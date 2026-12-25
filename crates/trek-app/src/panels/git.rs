@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use trek_core::file_kind::LineBreakdown;
 use trek_core::worktree::{self, Change, MergeBlock, Review, Worktree};
+use trek_i18n::t;
 
 #[derive(Clone, Debug)]
 pub struct FileChange {
@@ -2677,7 +2678,7 @@ impl GitPanel {
                             .small()
                             .ghost()
                             .icon(IconName::FolderOpen)
-                            .label(crate::words::words().show_in_file_manager)
+                            .label(t!("platform-show-in-file-manager"))
                             .on_click({
                                 let path = t.wt.path.clone();
                                 move |_, _, cx| cx.reveal_path(&path)

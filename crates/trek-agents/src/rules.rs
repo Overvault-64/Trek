@@ -9,7 +9,10 @@ use trek_core::permission_rules::{self as rules, Call, PermissionRule, RuleActio
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ruling {
     /// No: `message` is for the agent, `note` for the transcript.
-    Refuse { message: String, note: String },
+    Refuse {
+        message: String,
+        note: trek_i18n::Said,
+    },
     /// A person decides, whatever the level says.
     Ask,
     /// Yes, without asking.

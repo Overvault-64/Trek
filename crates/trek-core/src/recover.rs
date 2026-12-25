@@ -6,6 +6,7 @@
 
 use crate::types::AgentId;
 use std::time::Duration;
+use trek_i18n::{Said, said};
 
 /// What kind of failure an agent's error is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,27 +169,46 @@ fn turned_down(e: &str) -> bool {
 /// A failure, said so the user knows what to fix. Most agents' errors already do; the ones
 /// that don't (a provider's raw JSON, a full disk, a model the account can't use) get a plain
 /// reading. Anything else is returned as it was.
-pub fn plain(error: &str) -> String {
-    let e = error.trim();
-    let lower = e.to_lowercase();
+pub fn plain(error: impl Into<Said>) -> Said {
+    let error = trimmed(error);
+    let lower = error.to_lowercase();
     if lower.contains("no space left on device") || lower.contains("os error 28") {
-        return "The disk is full, so the agent couldn't start its tools. Free some space on this Mac, then send again.".into();
+        return said!("error-disk-full");
     }
     // A provider's error wrapped in its JSON body: what its message says.
-    let mut text = match json_message(e) {
-        Some(message) => {
-            let status = provider_status(e);
-            match status {
-                Some(s) => format!("The provider refused the request ({s}): {message}"),
-                None => format!("The provider refused the request: {message}"),
-            }
+    let text = match (json_message(&error), provider_status(&error)) {
+        (Some(message), Some(status)) => {
+            said!(
+                "error-provider-refused-status",
+                status = status,
+                message = message
+            )
         }
-        None => e.strip_prefix("Internal error: ").unwrap_or(e).to_string(),
+        (Some(message), None) => said!("error-provider-refused", message = message),
+        (None, _) => match error.strip_prefix("Internal error: ") {
+            Some(rest) => rest.into(),
+            None => error,
+        },
     };
     if lower.contains("model is not supported") || lower.contains("model is not available") {
-        text.push_str(" Pick another model for this thread, or sign the agent in with an account that has it.");
+        return text.and(" ", said!("error-other-model"));
     }
     text
+}
+
+fn trimmed(error: impl Into<Said>) -> Said {
+    let error = error.into();
+    match error.trim() {
+        t if t.len() == error.len() => error,
+        t => t.into(),
+    }
+}
+
+/// `error`, then `more` as a sentence of its own.
+fn followed(error: impl Into<Said>, more: Said) -> Said {
+    let error = trimmed(error);
+    let between = if error.ends_with('.') { " " } else { ". " };
+    error.and(between, more)
 }
 
 /// `"message":"…"` in an error's JSON body, the innermost one.
@@ -262,12 +282,22 @@ pub fn trying_again(next: Option<i64>, now: i64) -> String {
 /// What the thread says while it waits for the connection.
 pub const OFFLINE_TITLE: &str = "Offline";
 
-/// How the note left in place of a network error ends.
+/// How the note left in place of a network error ends, in English.
 const OFFLINE_NOTE: &str = " · Trek carries on when the connection is back.";
 
 /// The note left in place of a network error Trek is recovering from.
-pub fn offline_note(error: &str) -> String {
-    format!("{}{OFFLINE_NOTE}", error.trim())
+pub fn offline_note(error: impl Into<Said>) -> Said {
+    trimmed(error).and(" · ", said!("notice-offline"))
+}
+
+/// The note left in place of the error of an agent that crashed: `agent` was started again.
+pub fn restarted_note(error: impl Into<Said>, agent: &str) -> Said {
+    followed(error, said!("notice-restarted", agent = agent))
+}
+
+/// The note left in place of the error of an answer cut off at the output limit.
+pub fn continued_note(error: impl Into<Said>) -> Said {
+    followed(error, said!("notice-asked-to-carry-on"))
 }
 
 /// Whether `text` is such a note.
@@ -276,9 +306,8 @@ pub fn is_offline_note(text: &str) -> bool {
 }
 
 /// What a turn that recovery gave up on says.
-pub fn gave_up(error: &str) -> String {
-    let error = error.trim().trim_end_matches('.');
-    format!("{error}. Trek kept trying and gave up; send a message to try again.")
+pub fn gave_up(error: impl Into<Said>) -> Said {
+    followed(error, said!("error-gave-up"))
 }
 
 /// The hosts that say whether `agent` can reach its provider: any of them answering is enough.
@@ -501,10 +530,13 @@ mod tests {
             offline_note("API Error: Connection refused (ECONNREFUSED)"),
             "API Error: Connection refused (ECONNREFUSED) · Trek carries on when the connection is back."
         );
-        assert_eq!(
-            gave_up("Connection error."),
-            "Connection error. Trek kept trying and gave up; send a message to try again."
-        );
+        assert!(is_offline_note(&offline_note("fetch failed")));
+        for error in ["Connection error.", "Connection error"] {
+            assert_eq!(
+                gave_up(error),
+                "Connection error. Trek kept trying and gave up; send a message to try again."
+            );
+        }
         assert_eq!(probe_hosts(&AgentId::ClaudeCode)[0], "api.anthropic.com");
     }
 }

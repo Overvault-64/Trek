@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncWriteExt, BufReader};
 use trek_core::permission_rules::{PermissionRule, RuleKind};
+use trek_core::store::interrupted;
 use trek_core::{Effort, TokenUsage, UsageCost, detect};
+use trek_i18n::{Said, said};
 
 fn tool_title(name: &str, input: &Value) -> (String, String) {
     let s = |k: &str| input[k].as_str().unwrap_or_default().to_string();
@@ -356,7 +358,7 @@ fn rules_hook_answer(
     cwd: &Path,
     may_allow: bool,
     asks_all: bool,
-) -> (Value, Option<String>) {
+) -> (Value, Option<Said>) {
     let input = &v["request"]["input"];
     let tool = input["tool_name"].as_str().unwrap_or_default();
     let id = v["request_id"].as_str().unwrap_or_default();
@@ -444,7 +446,7 @@ fn rules_prompt_answer(
     list: &[PermissionRule],
     cwd: &Path,
     may_allow: bool,
-) -> Option<(Value, Option<String>)> {
+) -> Option<(Value, Option<Said>)> {
     let r = &v["request"];
     if v["type"] != "control_request" || r["subtype"] != "can_use_tool" {
         return None;
@@ -893,15 +895,15 @@ const NO_SERVERS: &str = r#"{"mcpServers":{}}"#;
 /// `mcpServers` for `--mcp-config`, with a per-server `timeout` (ms) where a server's calls may
 /// run long: it lifts both Claude Code's limit on one call and its idle limit (half an hour).
 /// Along with a notice for each server that can't be handed to Claude Code (left out).
-fn claude_mcp_servers(servers: &[crate::McpServer]) -> (Value, Vec<String>) {
+fn claude_mcp_servers(servers: &[crate::McpServer]) -> (Value, Vec<Said>) {
     claude_mcp_servers_with(servers, mcp_servers_json(servers, BatchHandOff::CmdWrapper))
 }
 
 /// `claude_mcp_servers` on top of the servers' JSON as handed over (see `mcp_servers_json_with`).
 fn claude_mcp_servers_with(
     servers: &[crate::McpServer],
-    (mut out, left_out): (Value, Vec<String>),
-) -> (Value, Vec<String>) {
+    (mut out, left_out): (Value, Vec<Said>),
+) -> (Value, Vec<Said>) {
     for s in servers {
         if let (Some(secs), Some(entry)) = (s.tool_timeout_secs, out.get_mut(&s.name)) {
             entry["timeout"] = json!(secs * 1000);
@@ -1004,7 +1006,11 @@ impl Cli {
             cmd.arg("--mcp-config").arg(NO_SERVERS);
         }
         if let Some(problem) = detect::batch_args_problem(bin, cmd.as_std().get_args()) {
-            anyhow::bail!("Claude Code can't start: {problem}");
+            anyhow::bail!(said!(
+                "error-cant-start",
+                agent = "Claude Code",
+                why = problem
+            ));
         }
         cmd.current_dir(&config.cwd)
             .env("PATH", detect::login_path())
@@ -1031,7 +1037,8 @@ impl Cli {
             cmd.env(COMPACT_WINDOW_VAR, window);
         }
         crate::sign_in_as_account(&mut cmd);
-        let mut child = crate::spawn_group(&mut cmd).context("failed to start claude")?;
+        let mut child =
+            crate::spawn_group(&mut cmd).map_err(|e| crate::start_failed("claude", e))?;
         let stdin = child.stdin.take().unwrap();
         let stdout = crate::ProtocolLines::new(BufReader::new(child.stdout.take().unwrap()));
         let stderr = StderrTail::capture(child.stderr.take().unwrap(), "claude");
@@ -2041,7 +2048,7 @@ impl Turns {
                 let text = result_error(v);
                 let limit = match self.rejected.clone() {
                     Some((resets_at, scope)) => Some(crate::Limit {
-                        message: text.clone(),
+                        message: text.to_string(),
                         resets_at: resets_at.or_else(|| {
                             crate::limits::reset_from_text(&text, trek_core::store::now_ms())
                         }),
@@ -2296,12 +2303,11 @@ impl Turns {
         );
         self.unread.clear();
         self.in_turn = false;
-        let message = format!(
-            "Claude Code didn't take up {}. Send it again.",
-            missed.join(", ")
-        );
         Some(vec![
-            AgentEvent::Notice(message),
+            AgentEvent::Notice(said!(
+                "notice-claude-not-taken",
+                messages = missed.join(", ")
+            )),
             AgentEvent::TurnComplete { error: None },
         ])
     }
@@ -2313,11 +2319,11 @@ pub async fn run(
     events: async_channel::Sender<AgentEvent>,
 ) -> Result<()> {
     let bin = detect::which("claude")
-        .with_context(|| crate::not_installed("Claude Code", "claude-code"))?;
+        .ok_or_else(|| anyhow::anyhow!(crate::not_installed("Claude Code", "claude-code")))?;
     let (mut config, mut recap) = check_resume_point(config).await;
     if recap.is_some() {
         let _ = events
-            .send(AgentEvent::Notice("Claude Code couldn't take its session back to that point, so it continues in a new session with a recap of this conversation.".into()))
+            .send(AgentEvent::Notice(said!("notice-claude-not-cut-back")))
             .await;
     }
     // Lives as long as the session; removed on drop.
@@ -2409,7 +2415,7 @@ pub async fn run(
                             turns.unread.clear();
                             turns.taken.clear();
                             turns.in_turn = false;
-                            if events.send(AgentEvent::TurnComplete { error: Some("Interrupted".into()) }).await.is_err() {
+                            if events.send(AgentEvent::TurnComplete { error: Some(interrupted()) }).await.is_err() {
                                 return Ok(());
                             }
                         }
@@ -2515,7 +2521,7 @@ pub async fn run(
                     context_requests.clear();
                     recap = config.recap.take();
                     let notice = match recap {
-                        Some(_) => AgentEvent::Notice("Claude Code couldn't reopen this conversation, so it continues in a new session with a recap of it.".into()),
+                        Some(_) => AgentEvent::Notice(said!("notice-lost-session-recap", agent = "Claude Code")),
                         None => crate::lost_session("Claude Code"),
                     };
                     let _ = events.send(notice).await;
@@ -2570,16 +2576,16 @@ pub async fn run(
                         // Its tool result and `background_tasks_changed` say the rest.
                     } else if stop_requests.remove(id) {
                         if r["subtype"] == "error" {
-                            let msg = r["error"].as_str().unwrap_or("it didn't say why");
-                            if events.send(AgentEvent::Notice(format!("Claude Code couldn't stop the background task: {msg}"))).await.is_err() {
+                            let why = r["error"].as_str().map_or_else(|| said!("error-claude-no-reason"), Said::from);
+                            if events.send(AgentEvent::Notice(said!("notice-claude-task-not-stopped", why = why))).await.is_err() {
                                 return Ok(());
                             }
                         }
                     } else if r["subtype"] == "error" {
                         // A setting Claude wouldn't change: the turn (if any) goes on.
-                        let msg = r["error"].as_str().unwrap_or("Claude Code rejected the change.").to_string();
-                        tracing::warn!("claude control request {id} failed: {msg}");
-                        if events.send(AgentEvent::Notice(format!("Claude Code didn't apply the change: {msg}"))).await.is_err() {
+                        let why = r["error"].as_str().map_or_else(|| said!("error-claude-rejected"), Said::from);
+                        tracing::warn!("claude control request {id} failed: {why}");
+                        if events.send(AgentEvent::Notice(said!("notice-claude-change-refused", why = why))).await.is_err() {
                             return Ok(());
                         }
                     }
@@ -2651,7 +2657,7 @@ async fn write_line(stdin: &mut tokio::process::ChildStdin, v: &Value) -> Result
 
 /// A user message for a prompt: image blocks first, then the text. Unreadable images are left
 /// out, and said why.
-fn user_message(text: &str, images: &[PathBuf]) -> (Value, Vec<String>) {
+fn user_message(text: &str, images: &[PathBuf]) -> (Value, Vec<Said>) {
     let mut content = Vec::new();
     let mut skipped = Vec::new();
     for path in images {
@@ -2660,7 +2666,7 @@ fn user_message(text: &str, images: &[PathBuf]) -> (Value, Vec<String>) {
                 "type": "image",
                 "source": { "type": "base64", "media_type": media_type, "data": data }
             })),
-            Err(e) => skipped.push(format!("Image left out: {e:#}")),
+            Err(e) => skipped.push(said!("notice-image-left-out", why = crate::error_said(&e))),
         }
     }
     content.push(json!({ "type": "text", "text": text }));
@@ -2674,13 +2680,13 @@ fn user_message(text: &str, images: &[PathBuf]) -> (Value, Vec<String>) {
 
 /// Why a turn failed: its result text, else the CLI's own errors (e.g. a session that can't be
 /// resumed).
-fn result_error(v: &Value) -> String {
+fn result_error(v: &Value) -> Said {
     // A stopped turn (Trek's interrupt) ends with an internal diagnostic as its only "error".
     if matches!(
         v["terminal_reason"].as_str(),
         Some("aborted_streaming" | "aborted_tools")
     ) {
-        return "Interrupted".to_string();
+        return interrupted();
     }
     let errors: Vec<&str> = v["errors"]
         .as_array()
@@ -2692,9 +2698,9 @@ fn result_error(v: &Value) -> String {
     v["result"]
         .as_str()
         .filter(|r| !r.trim().is_empty())
-        .map(String::from)
-        .or_else(|| (!errors.is_empty()).then(|| errors.join("\n")))
-        .unwrap_or_else(|| "The turn failed.".to_string())
+        .map(Said::from)
+        .or_else(|| (!errors.is_empty()).then(|| errors.join("\n").into()))
+        .unwrap_or_else(|| said!("error-turn-failed"))
 }
 
 /// The permission mode Claude reports in its `init` and `status` messages.

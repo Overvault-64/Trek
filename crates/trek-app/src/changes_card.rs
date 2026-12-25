@@ -15,6 +15,7 @@ use gpui_kit::*;
 use std::rc::Rc;
 use trek_core::changes::{Counted, FileChange, FileStatus, TurnChanges};
 use trek_core::file_kind::LineBreakdown;
+use trek_i18n::t;
 
 /// What the card's controls do.
 pub struct Actions {
@@ -248,7 +249,7 @@ fn file_row(ix: usize, i: usize, f: &FileChange, actions: &Actions, cx: &App) ->
             format!("{} · renamed from {from}\nShow the diff", f.path).into()
         }
         (_, true) => format!("{}\nShow the diff", f.path).into(),
-        (_, false) => format!("{}\n{}", f.path, crate::words::words().show_in_file_manager).into(),
+        (_, false) => format!("{}\n{}", f.path, t!("platform-show-in-file-manager")).into(),
     };
     let (view, reveal, file) = (actions.view_diff.clone(), actions.reveal.clone(), f.clone());
     h_flex()

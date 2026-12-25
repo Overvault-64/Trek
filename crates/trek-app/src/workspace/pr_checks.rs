@@ -23,6 +23,7 @@ use std::time::Duration;
 use trek_core::RunState;
 use trek_core::settings::FollowUp;
 use trek_core::store::{Item, Store, Thread, ToolStatus, now_ms};
+use trek_i18n::said;
 use trek_remote as tr;
 
 /// How many times a project that asked for it sends a PR's failures by itself.
@@ -1002,9 +1003,7 @@ impl Workspace {
                     // A transcript not read yet would drop the note; the row says it anyway.
                     if let Some(live) = self.live.get_mut(&id).filter(|l| l.loaded) {
                         live.items.push(Item::Notice {
-                            text: format!(
-                                "CI is still failing after {AUTO_TRIES} tries. Trek won't send it again by itself."
-                            ),
+                            text: said!("notice-ci-still-failing", tries = AUTO_TRIES),
                         });
                         live.revision += 1;
                         self.persist_items(&id, cx);

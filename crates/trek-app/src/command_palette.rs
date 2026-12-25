@@ -20,6 +20,10 @@ use std::path::PathBuf;
 use trek_core::settings::ThemeChoice;
 use trek_core::store::SearchHit;
 use trek_core::{AgentId, HandHolding};
+use trek_i18n::t;
+
+mod labels;
+use labels::{Name, PaletteCommand, best_score, level_key, name, range_key, tool_name, with_name};
 
 const WIDTH: f32 = 600.;
 /// Rows per group: recent threads (empty field, one per ⌘1–⌘9), title and message matches,
@@ -141,13 +145,13 @@ enum Group {
 }
 
 impl Group {
-    fn label(self, searching: bool) -> &'static str {
+    fn label(self, searching: bool) -> String {
         match self {
-            Group::Threads if searching => "Threads",
-            Group::Threads => "Recent threads",
-            Group::Files => "Files",
-            Group::Projects => "Projects",
-            Group::Commands => "Commands",
+            Group::Threads if searching => t!("palette-threads"),
+            Group::Threads => t!("palette-recent"),
+            Group::Files => t!("palette-files"),
+            Group::Projects => t!("palette-projects"),
+            Group::Commands => t!("palette-commands"),
         }
     }
 }
@@ -199,11 +203,6 @@ impl Entry {
 
     fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
-        self
-    }
-
-    fn checked(mut self, checked: bool) -> Self {
-        self.checked = checked;
         self
     }
 }
@@ -296,11 +295,8 @@ fn scroll_target(groups: &[Group], selected: usize, upward: bool) -> Option<usiz
 }
 
 /// Whether `query` names one of `commands`: it starts the label or one of its words.
-fn commands_named<T>(query: &str, commands: &[(T, String, String)]) -> bool {
-    query.chars().count() >= 2
-        && commands
-            .iter()
-            .any(|(_, label, keywords)| score(query, label, keywords).is_some_and(|s| s >= 800))
+fn commands_named(query: &str, best: Option<u32>) -> bool {
+    query.chars().count() >= 2 && best.is_some_and(|s| s >= 800)
 }
 
 /// How long ago `ms` was, as of `now` (both unix ms), for a switcher row: "now", "3m", "2h",
@@ -316,27 +312,27 @@ pub fn age(ms: i64, now: i64) -> String {
         _ => s / 86_400,
     };
     match s {
-        0..=59 => "now".into(),
-        60..=3_599 => format!("{}m", s / 60),
-        _ if days == 0 || s < 6 * 3_600 => format!("{}h", s / 3_600),
-        _ if days == 1 => "Yesterday".into(),
-        _ if days < 7 => format!("{days}d"),
-        _ => chrono::DateTime::from_timestamp_millis(ms)
-            .map(|d| d.with_timezone(&chrono::Local).format("%b %-d").to_string())
-            .unwrap_or_default(),
+        0..=59 => t!("time-now"),
+        60..=3_599 => t!("time-minutes", count = s / 60),
+        _ if days == 0 || s < 6 * 3_600 => t!("time-hours", count = s / 3_600),
+        _ if days == 1 => t!("time-yesterday"),
+        _ if days < 7 => t!("time-days", count = days),
+        _ => crate::time::short_date(ms, &chrono::Local)
+            .shown()
+            .into_owned(),
     }
 }
 
 /// The footer's keys and what they do; ⌘1–9 only while the recent threads are listed.
-fn footer_keys(jump: bool) -> Vec<(String, &'static str)> {
+fn footer_keys(jump: bool) -> Vec<(String, String)> {
     let mut out = vec![
-        ("↑↓".to_string(), "Navigate"),
-        (keys::localize("↵").into_owned(), "Open"),
+        ("↑↓".to_string(), t!("palette-navigate")),
+        (keys::localize("↵").into_owned(), t!("palette-open")),
     ];
     if jump {
-        out.push((keys::localize("⌘1–9").into_owned(), "Jump"));
+        out.push((keys::localize("⌘1–9").into_owned(), t!("palette-jump")));
     }
-    out.push(("Esc".to_string(), "Close"));
+    out.push(("Esc".to_string(), t!("palette-close")));
     out
 }
 
@@ -407,15 +403,16 @@ fn one_line(text: &str) -> String {
 
 /// Keep the candidates `query` matches, best first; equal scores keep their order.
 fn rank<T>(query: &str, candidates: Vec<(T, String, String)>) -> Vec<T> {
-    let mut scored: Vec<(u32, usize, T)> = candidates
+    let scored = candidates
         .into_iter()
-        .enumerate()
-        .filter_map(|(i, (item, label, keywords))| {
-            score(query, &label, &keywords).map(|s| (s, i, item))
-        })
+        .filter_map(|(item, label, keywords)| score(query, &label, &keywords).map(|s| (s, item)))
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, item)| item).collect()
+    by_score(scored)
+}
+
+fn by_score<T>(mut scored: Vec<(u32, T)>) -> Vec<T> {
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scored.into_iter().map(|(_, item)| item).collect()
 }
 
 pub struct CommandPalette {
@@ -463,9 +460,7 @@ impl CommandPalette {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search threads, projects and commands")
-        });
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("palette-search")));
         let subscriptions = vec![
             cx.subscribe_in(
                 &input,
@@ -536,7 +531,7 @@ impl CommandPalette {
             self.set_files_only(false, window, cx);
             self.beside_only = true;
             self.input.update(cx, |s, cx| {
-                s.set_placeholder("Pick a thread to open beside this one", window, cx)
+                s.set_placeholder(t!("palette-beside"), window, cx)
             });
             self.show(window, cx)
         }
@@ -556,9 +551,9 @@ impl CommandPalette {
         self.files_only = on;
         self.beside_only = false;
         let hint = if on {
-            "Go to file, or > for commands"
+            t!("palette-file-search")
         } else {
-            "Search threads, projects and commands"
+            t!("palette-search")
         };
         self.input
             .update(cx, |s, cx| s.set_placeholder(hint, window, cx));
@@ -728,9 +723,7 @@ impl CommandPalette {
         let mut out = Vec::new();
         // Typing a command's name ("theme", "terminal") puts the commands first: below a page of
         // threads that merely mention the word, the command would be out of sight.
-        let commands = self.commands(cx);
-        let named = commands_named(q, &commands);
-        let commands = rank(q, commands);
+        let (named, commands) = self.commands(q, cx);
         let n = commands.len();
         let commands: Vec<Entry> = commands
             .into_iter()
@@ -821,7 +814,7 @@ impl CommandPalette {
             let new = Entry::new(
                 Group::Projects,
                 glyph.clone(),
-                format!("New thread in {}", p.name),
+                t!("palette-project-new", project = &p.name),
                 Action::NewThreadIn(p.path.clone()),
             )
             .hint(folder.clone());
@@ -830,11 +823,12 @@ impl CommandPalette {
                 let settings = Entry::new(
                     Group::Projects,
                     glyph,
-                    format!("{} settings", p.name),
+                    t!("palette-project-settings", project = &p.name),
                     Action::ProjectSettings(p.id.clone()),
                 )
                 .hint(folder);
-                projects.push((settings, format!("{} settings", p.name), keywords));
+                let label = settings.label.to_string();
+                projects.push((settings, label, format!("{keywords} settings")));
             }
         }
         out.extend(
@@ -921,7 +915,9 @@ impl CommandPalette {
     fn file_entries(&self, cx: &App) -> Vec<Entry> {
         let q = self.query.trim();
         if let Some(rest) = q.strip_prefix('>') {
-            return rank(rest.trim(), self.commands(cx))
+            return self
+                .commands(rest.trim(), cx)
+                .1
                 .into_iter()
                 .take(COMMANDS * 2)
                 .collect();
@@ -968,23 +964,23 @@ impl CommandPalette {
             .collect()
     }
 
-    /// Every command, with its ranking label and keywords.
-    fn commands(&self, cx: &App) -> Vec<(Entry, String, String)> {
+    /// Whether commands lead the results, and each matching command once.
+    fn commands(&self, query: &str, cx: &App) -> (bool, Vec<Entry>) {
         let ws = self.workspace.read(cx);
-        let mut out: Vec<(Entry, String, String)> = vec![];
-        let mut add = |entry: Entry, keywords: &str| {
-            let label = entry.label.to_string();
-            out.push((entry, label, keywords.to_string()));
+        let mut out = vec![];
+        let mut add = |PaletteCommand { entry, english }: PaletteCommand, keywords: &str| {
+            if let Some(rank) = best_score(query, &entry.label, &english, keywords) {
+                out.push((rank, entry));
+            }
         };
         let icon = |i: Icon| Glyph::Icon(i);
-        let c = Group::Commands;
+
         // A thread is Agents mode's; the editor has New chat (below).
         if !ws.ide() {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::icons::Mark::NewThread)),
-                    "New thread",
+                    name("palette-new-thread"),
                     Action::NewThread,
                 )
                 .hint(keys::hint(Id::NewThread)),
@@ -994,50 +990,45 @@ impl CommandPalette {
         // Agents ⇄ Editor, and the editor's layout.
         if ws.ide() {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::MessageSquare)),
-                    "Switch to Agents",
+                    name("palette-switch-agents"),
                     Action::SwitchMode(crate::workspace::Mode::Agents),
                 )
                 .hint(keys::hint(Id::SwitchMode)),
                 "harness inbox chat threads mode layout",
             );
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::icons::Mark::NewThread)),
-                    "New chat",
+                    name("palette-new-chat"),
                     Action::Dispatch(IdeCommand::NewChat),
                 )
                 .hint(keys::hint(Id::NewThread)),
                 "agent ai side bar conversation",
             );
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(IconName::PanelLeft)),
-                    "Toggle primary side bar",
+                    name("palette-primary-bar"),
                     Action::Dispatch(IdeCommand::PrimaryBar),
                 )
                 .hint(keys::hint(Id::ToggleSidebar)),
                 "explorer files hide show layout",
             );
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(IconName::PanelRight)),
-                    "Toggle AI side bar",
+                    name("palette-ai-bar"),
                     Action::Dispatch(IdeCommand::AiBar),
                 )
                 .hint(keys::hint(Id::ToggleAiBar)),
                 "agent chat hide show layout",
             );
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(IconName::PanelBottom)),
-                    "Toggle panel",
+                    name("palette-panel"),
                     Action::Dispatch(IdeCommand::Panel),
                 )
                 .hint(keys::hint(Id::ToggleRightPanel)),
@@ -1045,10 +1036,9 @@ impl CommandPalette {
             );
         } else {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::CodeXml)),
-                    "Switch to Editor",
+                    name("palette-switch-editor"),
                     Action::SwitchMode(crate::workspace::Mode::Editor),
                 )
                 .hint(keys::hint(Id::SwitchMode)),
@@ -1059,20 +1049,18 @@ impl CommandPalette {
         if ws.ide() || matches!(ws.route, Route::Editor { .. }) {
             use crate::workspace::EditorCommand;
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(IconName::Close)),
-                    "Close file",
+                    name("palette-close-file"),
                     Action::Editor(EditorCommand::Close),
                 )
                 .hint(keys::hint(Id::CloseTab)),
                 "editor tab exit leave back",
             );
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::CodeXml)),
-                    "Format document",
+                    name("palette-format"),
                     Action::Editor(EditorCommand::Format),
                 )
                 .hint(keys::hint(Id::FormatDocument)),
@@ -1080,50 +1068,45 @@ impl CommandPalette {
             );
         }
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(IconName::FolderOpen)),
-                "Open folder…",
+                name("palette-folder"),
                 Action::OpenFolder,
             )
             .hint(keys::hint(Id::OpenFolder)),
             "project add repository",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::icons::Mark::Basecamp)),
-                "Basecamp",
+                name("menu-basecamp"),
                 Action::Basecamp,
             )
             .hint(keys::hint(Id::OpenBasecamp)),
             "recap today week all time summary inbox review usage tokens stats",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(IconName::CircleAlert)),
-                "Next thread that needs you",
+                name("palette-next"),
                 Action::Window(WindowCommand::NextNeedsYou),
             )
             .hint(keys::hint(Id::NextNeedsYou)),
             "jump go waiting approval question failed finished unread inbox attention",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::assets::Lucide::Undo2)),
-                "Back to where you last sent a prompt",
+                name("palette-previous"),
                 Action::Window(WindowCommand::BackToLastPrompt),
             )
             .hint(keys::hint(Id::BackToLastPrompt)),
             "jump go return previous thread message",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(Mark::Setup)),
-                "Go through setup again",
+                name("settings-general-setup-again"),
                 Action::Setup,
             ),
             "show onboarding welcome get set up tour intro permissions agents api keys local models phone first run",
@@ -1132,10 +1115,9 @@ impl CommandPalette {
         if ws.route == Route::Basecamp {
             let current = self.basecamp.read(cx).range();
             for range in trek_core::basecamp::Range::PRESETS {
-                let e = Entry::new(
-                    c,
+                let e = PaletteCommand::new(
                     icon(Icon::new(crate::icons::Mark::Basecamp)),
-                    format!("Basecamp: {}", range.label()),
+                    name(range_key(range)).map(|range| format!("Basecamp: {range}")),
                     Action::BasecampRange(range),
                 )
                 .checked(range == current);
@@ -1149,13 +1131,12 @@ impl CommandPalette {
         let behind = ws.background_use.read(cx);
         if !behind.sessions.is_empty() {
             let label = if behind.showing() {
-                "Hide background use"
+                name("palette-hide-background")
             } else {
-                "Show background use"
+                name("palette-show-background")
             };
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::AppWindow)),
                     label,
                     Action::BackgroundUse,
@@ -1164,39 +1145,35 @@ impl CommandPalette {
             );
         }
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::icons::Mark::Notes)),
-                "Notes",
+                name("palette-notes"),
                 Action::Notes,
             )
             .hint(keys::hint(Id::OpenNotes)),
             "jot write todo checklist scratch pad memo",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::icons::Mark::Study)),
-                "Study",
+                name("palette-study"),
                 Action::Study,
             )
             .hint(keys::hint(Id::OpenStudy)),
             "learn tutor teach practice quiz flashcards understand course lesson",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::icons::Mark::Bots)),
-                "Bots",
+                name("palette-bots"),
                 Action::Bots,
             ),
             "bot telegram mausbot manus openai grok xai agent assistant routine schedule",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::icons::Mark::NewThread)),
-                "New thread without a project",
+                name("palette-no-project"),
                 Action::NewChat,
             ),
             "chat scratch no project question",
@@ -1204,13 +1181,12 @@ impl CommandPalette {
 
         let glass = ws.settings.appearance.glass;
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::icons::Mark::Appearance)),
                 if glass {
-                    "Turn off liquid glass"
+                    name("palette-glass-off")
                 } else {
-                    "Turn on liquid glass"
+                    name("palette-glass-on")
                 },
                 Action::Glass(!glass),
             ),
@@ -1221,10 +1197,9 @@ impl CommandPalette {
         let thread = ws.focused_thread().and_then(|id| ws.thread(id)).cloned();
         if let Some(t) = thread.as_ref().filter(|t| t.settled_at.is_none()) {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(IconName::Check)),
-                    "Settle thread",
+                    name("palette-settle"),
                     Action::Settle(t.id.clone()),
                 )
                 .hint(keys::hint(Id::SettleThread)),
@@ -1233,51 +1208,50 @@ impl CommandPalette {
         }
         if let Some(t) = thread.as_ref() {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::GitFork)),
-                    "Fork thread",
+                    name("palette-fork"),
                     Action::Fork(t.id.clone()),
                 ),
                 "branch copy duplicate conversation",
             );
             let pinned = t.pinned_at.is_some();
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(if pinned {
                         crate::assets::Lucide::PinOff
                     } else {
                         crate::assets::Lucide::Pin
                     })),
-                    if pinned { "Unpin thread" } else { "Pin thread" },
+                    if pinned {
+                        name("palette-unpin")
+                    } else {
+                        name("palette-pin")
+                    },
                     Action::Pin(t.id.clone()),
                 ),
                 "favorite keep top",
             );
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::Pencil)),
-                    "Rename thread",
+                    name("palette-rename"),
                     Action::Rename(t.id.clone()),
                 ),
                 "title name",
             );
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::Clock)),
-                    "Snooze thread until tomorrow morning",
+                    name("palette-snooze"),
                     Action::Snooze(t.id.clone()),
                 ),
                 "later remind hide wake",
             );
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::CircleDashed)),
-                    "Mark thread unread",
+                    name("palette-unread"),
                     Action::MarkUnread(t.id.clone()),
                 ),
                 "inbox unseen",
@@ -1288,34 +1262,31 @@ impl CommandPalette {
             let current = ws.prefs_in(&ws.focused_scope()).hand_holding;
             let unlocked = ws.settings.permissions.full_access_unlocked;
             for level in HandHolding::ALL {
-                let mut e = Entry::new(
-                    c,
+                let mut e = PaletteCommand::new(
                     icon(crate::composer::hand_icon(level)),
-                    format!("Hand-holding: {}", level.label()),
+                    with_name("palette-autonomy", "level", name(level_key(level))),
                     Action::HandHolding(level),
                 )
                 .checked(level == current);
                 if level == HandHolding::FullAccess && !unlocked {
-                    e = e.hint("Off in Settings");
+                    e = e.hint(t!("palette-off"));
                 }
                 add(e, "permissions access mode approval supervise autonomy");
             }
         }
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(IconName::PanelLeft)),
-                "Toggle sidebar",
+                name("palette-sidebar"),
                 Action::ToggleSidebar,
             )
             .hint(keys::hint(Id::ToggleSidebar)),
             "hide show inbox",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(IconName::PanelRight)),
-                "Toggle tools panel",
+                name("palette-tools"),
                 Action::ToggleTools,
             )
             .hint(keys::hint(Id::ToggleRightPanel)),
@@ -1323,10 +1294,9 @@ impl CommandPalette {
         );
         for tool in PanelTool::offered() {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(crate::panels::tool_icon(tool)),
-                    format!("Open {}", tool.label()),
+                    with_name("palette-open-item", "item", tool_name(tool)),
                     Action::OpenTool(tool),
                 ),
                 "tools panel",
@@ -1336,22 +1306,31 @@ impl CommandPalette {
         for (choice, label, glyph) in [
             (
                 ThemeChoice::Night,
-                "Theme: Night".to_string(),
+                with_name("palette-theme", "theme", Name::plain("Night")),
                 Icon::new(crate::assets::Lucide::Moon),
             ),
             (
                 ThemeChoice::Paper,
-                "Theme: Paper".to_string(),
+                with_name("palette-theme", "theme", Name::plain("Paper")),
                 Icon::new(crate::assets::Lucide::Sun),
             ),
             (
                 ThemeChoice::System,
-                format!("Theme: {}", crate::words::words().match_system_theme),
+                with_name(
+                    "palette-theme",
+                    "theme",
+                    name(match trek_words::os() {
+                        trek_words::Os::Mac => "palette-system-mac",
+                        trek_words::Os::Linux => "palette-system",
+                        trek_words::Os::Windows => "palette-system-windows",
+                    }),
+                ),
                 Icon::new(crate::assets::Lucide::Monitor),
             ),
         ] {
             add(
-                Entry::new(c, icon(glyph), label, Action::Theme(choice)).checked(choice == theme),
+                PaletteCommand::new(icon(glyph), label, Action::Theme(choice))
+                    .checked(choice == theme),
                 "appearance dark light system mode colors",
             );
         }
@@ -1360,10 +1339,9 @@ impl CommandPalette {
         for t in crate::themes::list(cx) {
             let checked = t.id == shown;
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::Palette)),
-                    format!("Use {} theme", t.name),
+                    with_name("palette-use-theme", "name", Name::plain(t.name)),
                     Action::TrekTheme(t.id),
                 )
                 .checked(checked),
@@ -1383,10 +1361,9 @@ impl CommandPalette {
                     title,
                     key,
                 } => add(
-                    Entry::new(
-                        c,
+                    PaletteCommand::new(
                         icon(Icon::new(crate::icons::Mark::Plugins)),
-                        title,
+                        Name::plain(title),
                         Action::PluginCommand(plugin.clone(), command),
                     )
                     // Its keys as the user has them (Settings › Keyboard Shortcuts).
@@ -1399,10 +1376,9 @@ impl CommandPalette {
                     title,
                     icon: name,
                 } => add(
-                    Entry::new(
-                        c,
+                    PaletteCommand::new(
                         icon(Icon::empty().path(crate::plugins::icon_path(&name))),
-                        format!("Open {title}"),
+                        with_name("palette-open-item", "item", Name::plain(title)),
                         Action::PluginPage(plugin.clone(), page),
                     ),
                     &format!("page plugin mod {plugin}"),
@@ -1413,19 +1389,25 @@ impl CommandPalette {
                     title,
                     icon: name,
                 } => add(
-                    Entry::new(
-                        c,
+                    PaletteCommand::new(
                         icon(Icon::empty().path(crate::plugins::icon_path(&name))),
-                        format!("Open {title} beside the thread"),
+                        with_name("palette-plugin-panel", "title", Name::plain(title)),
                         Action::PluginPanel(plugin.clone(), panel),
                     ),
                     &format!("panel plugin mod tool {plugin}"),
                 ),
                 PaletteEntry::Switch { plugin, name, on } => add(
-                    Entry::new(
-                        c,
+                    PaletteCommand::new(
                         icon(Icon::new(crate::icons::Mark::Plugins)),
-                        format!("Turn {} {name}", if on { "off" } else { "on" }),
+                        with_name(
+                            if on {
+                                "palette-plugin-off"
+                            } else {
+                                "palette-plugin-on"
+                            },
+                            "name",
+                            Name::plain(name),
+                        ),
                         Action::PluginSwitch(plugin.clone(), !on),
                     ),
                     &format!("plugin mod widget enable disable {plugin}"),
@@ -1433,10 +1415,16 @@ impl CommandPalette {
             }
         }
         for page in crate::settings_view::pages(ws) {
-            let mut e = Entry::new(
-                c,
+            let mut e = PaletteCommand::new(
                 icon(crate::settings_view::page_icon(page)),
-                trek_i18n::t!("settings-palette-page", page = page.title()),
+                with_name(
+                    "settings-palette-page",
+                    "page",
+                    Name {
+                        display: page.title(),
+                        english: page.label().into(),
+                    },
+                ),
                 Action::Settings(page),
             );
             if page == SettingsPage::General {
@@ -1445,19 +1433,17 @@ impl CommandPalette {
             add(e, &settings_search(page));
         }
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(IconName::RefreshCw)),
-                "Check for updates",
+                name("palette-updates"),
                 Action::CheckForUpdates,
             ),
             "update version release upgrade",
         );
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::icons::Mark::Feedback)),
-                "Send feedback…",
+                name("palette-feedback"),
                 Action::SendFeedback,
             ),
             "feedback bug report issue problem idea suggestion help contact",
@@ -1468,10 +1454,9 @@ impl CommandPalette {
             .is_some_and(|t| ws.live.get(&t.id).is_some_and(|l| l.turn_started.is_some()));
         if thread.is_some() {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::SquareArrowOutUpRight)),
-                    "Open thread in new window",
+                    name("palette-window"),
                     Action::Window(WindowCommand::OpenInNewWindow),
                 )
                 .hint(keys::hint(Id::OpenInNewWindow)),
@@ -1479,20 +1464,18 @@ impl CommandPalette {
             );
             if ws.split_live().is_some() {
                 add(
-                    Entry::new(
-                        c,
+                    PaletteCommand::new(
                         icon(Icon::new(crate::assets::Lucide::Columns2)),
-                        "Focus the other pane",
+                        name("palette-focus-pane"),
                         Action::Window(WindowCommand::OpenBeside),
                     )
                     .hint(keys::hint(Id::OpenBeside)),
                     "split view side by side switch across",
                 );
                 add(
-                    Entry::new(
-                        c,
+                    PaletteCommand::new(
                         icon(Icon::new(IconName::Close)),
-                        "Close this pane",
+                        name("palette-close-pane"),
                         Action::Window(WindowCommand::ClosePane),
                     )
                     .hint(keys::hint(Id::CloseTab)),
@@ -1500,10 +1483,9 @@ impl CommandPalette {
                 );
             } else if !ws.ide() {
                 add(
-                    Entry::new(
-                        c,
+                    PaletteCommand::new(
                         icon(Icon::new(crate::assets::Lucide::Columns2)),
-                        "Open a thread beside this one",
+                        name("palette-split"),
                         Action::Window(WindowCommand::OpenBeside),
                     )
                     .hint(keys::hint(Id::OpenBeside)),
@@ -1511,31 +1493,30 @@ impl CommandPalette {
                 );
             }
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::Share)),
-                    "Share thread…",
+                    name("palette-share"),
                     Action::Window(WindowCommand::Share),
                 ),
                 "share link gist export html markdown send phone iphone machine",
             );
             for (label, command, id, glyph, words) in [
                 (
-                    "Copy thread link",
+                    name("palette-link"),
                     WindowCommand::CopyLink,
                     Id::CopyThreadLink,
                     Icon::new(crate::assets::Lucide::Link),
                     "copy url trek link",
                 ),
                 (
-                    "Copy thread as Markdown",
+                    name("palette-markdown"),
                     WindowCommand::CopyMarkdown,
                     Id::CopyThreadMarkdown,
                     Icon::new(IconName::Copy),
                     "copy transcript conversation markdown",
                 ),
                 (
-                    "Copy thread's working directory",
+                    name("palette-folder-path"),
                     WindowCommand::CopyFolder,
                     Id::CopyThreadFolder,
                     Icon::new(IconName::FolderOpen),
@@ -1543,17 +1524,17 @@ impl CommandPalette {
                 ),
             ] {
                 add(
-                    Entry::new(c, icon(glyph), label, Action::Window(command)).hint(keys::hint(id)),
+                    PaletteCommand::new(icon(glyph), label, Action::Window(command))
+                        .hint(keys::hint(id)),
                     words,
                 );
             }
         }
         if running {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::Square)),
-                    "Stop agent",
+                    name("palette-stop"),
                     Action::Window(WindowCommand::StopAgent),
                 )
                 .hint(keys::hint(Id::Interrupt)),
@@ -1563,10 +1544,9 @@ impl CommandPalette {
         if ws.ide() || matches!(ws.route, Route::Thread(_) | Route::Draft { .. }) {
             let plan = ws.prefs_in(&ws.focused_scope()).plan;
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(crate::assets::Lucide::Map)),
-                    "Plan mode",
+                    name("palette-plan"),
                     Action::Window(WindowCommand::TogglePlan),
                 )
                 .hint(keys::hint(Id::TogglePlan))
@@ -1575,10 +1555,9 @@ impl CommandPalette {
             );
         }
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::assets::Lucide::Minus)),
-                "Minimize window",
+                name("palette-minimize"),
                 Action::Window(WindowCommand::Minimize),
             )
             .hint(keys::hint(Id::Minimize)),
@@ -1588,31 +1567,32 @@ impl CommandPalette {
         for (glyph, label, command, id, words) in [
             (
                 crate::assets::Lucide::ZoomIn,
-                "Zoom in",
+                name("palette-zoom-in"),
                 WindowCommand::ZoomIn,
                 Id::ZoomIn,
                 "larger bigger text size font scale",
             ),
             (
                 crate::assets::Lucide::Minus,
-                "Zoom out",
+                name("palette-zoom-out"),
                 WindowCommand::ZoomOut,
                 Id::ZoomOut,
                 "smaller text size font scale",
             ),
             (
                 crate::assets::Lucide::Type,
-                "Actual size",
+                name("palette-zoom-reset"),
                 WindowCommand::ResetZoom,
                 Id::ResetZoom,
                 "zoom reset 100 default text size font scale",
             ),
         ] {
             add(
-                Entry::new(
-                    c,
+                PaletteCommand::new(
                     icon(Icon::new(glyph)),
-                    format!("{label} ({})", trek_core::settings::zoom_percent(zoom)),
+                    label.map(|label| {
+                        format!("{label} ({})", trek_core::settings::zoom_percent(zoom))
+                    }),
                     Action::Window(command),
                 )
                 .hint(keys::hint(id)),
@@ -1620,16 +1600,16 @@ impl CommandPalette {
             );
         }
         add(
-            Entry::new(
-                c,
+            PaletteCommand::new(
                 icon(Icon::new(crate::assets::Lucide::Power)),
-                crate::words::words().quit_app,
+                name("menu-quit"),
                 Action::Window(WindowCommand::Quit),
             )
             .hint(keys::hint(Id::Quit)),
             "quit exit close app",
         );
-        out
+        let named = commands_named(query, out.iter().map(|(score, _)| *score).max());
+        (named, by_score(out))
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1734,7 +1714,7 @@ impl CommandPalette {
                 let id = ws.focused_thread().map(str::to_string);
                 if let Err(message) = ws.set_hand_holding(id.as_deref(), level, cx) {
                     cx.emit(WorkspaceEvent::Toast {
-                        message,
+                        message: message.shown().into_owned(),
                         undo: None,
                     });
                 }
@@ -2015,9 +1995,9 @@ impl Render for CommandPalette {
                     .text_size(px(text::BODY))
                     .text_color(theme.muted_foreground)
                     .child(if pending {
-                        "Searching…"
+                        t!("palette-searching")
                     } else {
-                        "No matches"
+                        t!("palette-empty")
                     }),
             );
         }
@@ -2263,16 +2243,21 @@ mod tests {
 
     #[test]
     fn a_commands_name_puts_the_commands_first() {
-        let offered: Vec<((), String, String)> = COMMANDS
-            .iter()
-            .map(|(l, k)| ((), l.to_string(), k.to_string()))
-            .collect();
-        assert!(commands_named("theme", &offered));
-        assert!(commands_named("term", &offered), "a word of the label");
-        assert!(!commands_named("parser", &offered));
+        let named = |query| {
+            commands_named(
+                query,
+                COMMANDS
+                    .iter()
+                    .filter_map(|(label, words)| score(query, label, words))
+                    .max(),
+            )
+        };
+        assert!(named("theme"));
+        assert!(named("term"), "a word of the label");
+        assert!(!named("parser"));
         // Only in keywords, or a letter: threads keep the top.
-        assert!(!commands_named("dark", &offered));
-        assert!(!commands_named("t", &offered));
+        assert!(!named("dark"));
+        assert!(!named("t"));
     }
 
     #[test]
@@ -2360,10 +2345,10 @@ mod tests {
         assert_eq!(
             on_a_mac(true),
             [
-                ("↑↓".to_string(), "Navigate"),
-                ("↵".to_string(), "Open"),
-                ("⌘1–9".to_string(), "Jump"),
-                ("Esc".to_string(), "Close")
+                ("↑↓".to_string(), "Navigate".to_string()),
+                ("↵".to_string(), "Open".to_string()),
+                ("⌘1–9".to_string(), "Jump".to_string()),
+                ("Esc".to_string(), "Close".to_string())
             ]
         );
         assert!(!on_a_mac(false).iter().any(|(k, _)| k == "⌘1–9"));

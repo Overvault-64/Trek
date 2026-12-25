@@ -2945,11 +2945,10 @@ fn item_bytes(item: &trek_core::store::Item) -> usize {
         Item::User { text, images, .. } => {
             text.len() + images.iter().map(String::len).sum::<usize>()
         }
-        Item::Assistant { text }
-        | Item::Reasoning { text }
-        | Item::Notice { text }
-        | Item::Error { text }
-        | Item::Limit { text, .. } => text.len(),
+        Item::Assistant { text } | Item::Reasoning { text } | Item::Limit { text, .. } => {
+            text.len()
+        }
+        Item::Notice { text } | Item::Error { text } => text.len(),
         Item::Tool {
             id,
             title,

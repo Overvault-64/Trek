@@ -25,6 +25,7 @@ use trek_core::orchestrate::{
 use trek_core::queue::Queued;
 use trek_core::store::{Item, Thread, ToolStatus, now_ms};
 use trek_core::{AgentId, Effort, HandHolding, RunState};
+use trek_i18n::{Said, said};
 
 /// What Trek keeps about a sub-agent it started this run.
 pub struct Delegation {
@@ -1568,7 +1569,7 @@ impl Workspace {
                 live.streaming = None;
                 live.reasoning = None;
                 live.items.push(Item::Notice {
-                    text: "Stopped".into(),
+                    text: said!("notice-stopped"),
                 });
             }
             live.lose_background();
@@ -2061,20 +2062,17 @@ impl Workspace {
         if still_parked(&live.items.to_vec()) {
             return;
         }
-        let why = if capped {
-            format!(
-                "News of its threads has woken {agent} {} times since your last message. ",
-                trek_core::lineage::MAX_PER_REQUEST
-            )
+        let notice = threads_notice(&agent);
+        let text = if capped {
+            let times = trek_core::lineage::MAX_PER_REQUEST;
+            said!("notice-threads-woke", agent = &agent, count = times).and(" ", notice)
         } else {
-            String::new()
+            notice
         };
         // What the agent says next starts below it.
         live.streaming = None;
         live.reasoning = None;
-        live.items.push(Item::Notice {
-            text: format!("{why}{}", threads_notice(&agent)),
-        });
+        live.items.push(Item::Notice { text });
         live.revision += 1;
         self.persist_items(id, cx);
     }
@@ -2357,32 +2355,23 @@ impl Workspace {
 }
 
 /// The same as `parked_notice`, of threads the agent started rather than sub-agents.
-fn threads_notice(agent: &str) -> String {
-    format!("News of threads it started is kept for this thread: {agent} hears it {PARKED_UNTIL}")
+fn threads_notice(agent: &str) -> Said {
+    said!("notice-parked-threads", agent = agent)
 }
 
-/// How a parked notice ends.
+/// How the English of a parked notice ends, whichever Trek wrote it.
 const PARKED_UNTIL: &str = "once your next message here is answered.";
 
 /// Said in a thread whose turn a quit cut off while it waited on `n` sub-agents' reports: its
 /// agent hears them after the user's next message there.
 /// `servers` are answers to calls that waited for the user (`server_asks`).
-fn parked_notice((n, servers): (usize, usize), agent: &str) -> String {
+fn parked_notice((n, servers): (usize, usize), agent: &str) -> Said {
     match n {
-        0 => format!(
-            "What came of a call that waited for you is kept for this thread: {agent} hears it \
-             {PARKED_UNTIL}"
-        ),
-        _ if servers > 0 => format!(
-            "{} reports are kept for this thread: {agent} hears them {PARKED_UNTIL}",
-            n + servers
-        ),
-        1 => {
-            format!("A sub-agent's report is kept for this thread: {agent} hears it {PARKED_UNTIL}")
+        0 => said!("notice-parked-call", agent = agent),
+        _ if servers > 0 => {
+            said!("notice-parked-reports", count = n + servers, agent = agent)
         }
-        _ => format!(
-            "{n} sub-agents' reports are kept for this thread: {agent} hears them {PARKED_UNTIL}"
-        ),
+        _ => said!("notice-parked-sub-agents", count = n, agent = agent),
     }
 }
 
@@ -2565,6 +2554,10 @@ mod tests {
             },
             notice.clone()
         ]));
+        for n in [(1, 0), (2, 1), (0, 1)] {
+            let text = parked_notice(n, "Codex");
+            assert!(still_parked(&[user("go"), Item::Notice { text }]), "{n:?}");
+        }
         assert!(
             !still_parked(&[user("go"), notice.clone(), user("carry on")]),
             "picked up"

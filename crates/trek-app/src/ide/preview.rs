@@ -20,6 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use trek_i18n::t;
 
 /// How much of a file's start decides whether it's text.
 pub const SNIFF: usize = 8 * 1024;
@@ -524,7 +525,7 @@ impl PreviewView {
             .small()
             .ghost()
             .icon(IconName::FolderOpen)
-            .label(crate::words::words().reveal_in_file_manager)
+            .label(t!("platform-reveal-in-file-manager"))
             .on_click(move |_, _, cx| cx.reveal_path(&path))
     }
 

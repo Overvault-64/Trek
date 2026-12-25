@@ -5,3 +5,4 @@
 -this-computer = このコンピュータ
 -the-computer = コンピュータ
 -tray-icon = トレイアイコン
+-credential-store = キーリング

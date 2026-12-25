@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
@@ -133,6 +134,17 @@ class Stopped(unittest.TestCase):
                    "`/x/target/debug/deps/trek_core-1a2b` (signal: 11, SIGSEGV: invalid memory reference)\n")
         for output in (crashed, 'error: test failed, to rerun pass `-p trek-core --lib`\n', 'error[E0308]: mismatched types\n'):
             self.assertIsNone(dev.never_ran(101, output), output)
+
+
+
+class SharedFolder(unittest.TestCase):
+    def test_a_relative_one_is_the_checkouts(self):
+        root = Path(tempfile.gettempdir()).resolve() / 'checkout'
+        env = {'TREK_SHARED_TARGET': 'cache', 'PATH': os.environ['PATH'], 'HOME': os.environ.get('HOME', '')}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(dev.platform, 'system', return_value='Darwin'):
+            self.assertEqual(dev.Driver(root).cargo_target_dir(), root / 'cache')
+            os.environ['TREK_SHARED_TARGET'] = str(root / 'elsewhere')
+            self.assertEqual(dev.Driver(root).cargo_target_dir(), root / 'elsewhere')
 
 
 if __name__ == '__main__':

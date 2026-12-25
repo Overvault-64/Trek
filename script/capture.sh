@@ -109,7 +109,7 @@ run_mac() {
   fi
   local work; work=$(mktemp -d /tmp/trek-capture-mac-XXXXXX)
   trap 'shot_stop; (( KEEP )) || rm -rf "$work"' EXIT
-  local bin; bin=$(shot_build)
+  local bin; bin=$(shot_build "$work")
   say "launching (isolated, mock agent, ${SIZE}pt)"
   shot_launch "$work" "$bin"
   say "running $file"

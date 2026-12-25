@@ -15,6 +15,7 @@ use gpui_kit::component::{Icon, IconName, StyledExt as _};
 use std::cell::Cell;
 use trek_core::HandHolding;
 use trek_core::settings::{AppIcon, ThemeChoice};
+use trek_i18n::t;
 
 /// The intro's length: the hiker walks up to the signpost while it puts itself up, then the
 /// words come.
@@ -519,7 +520,7 @@ impl Onboarding {
         // Windows starts opaque, with glass to turn on in Settings, so there's no glass to choose.
         if !cfg!(windows) {
             window_rows.extend([
-                row(None, "Liquid glass", crate::words::words().glass_note, switch("ob-glass", glass, |s, v| s.appearance.glass = v), cx).into_any_element(),
+                row(None, "Liquid glass", t!("platform-glass-note"), switch("ob-glass", glass, |s, v| s.appearance.glass = v), cx).into_any_element(),
                 row(None, "Frost", "Clear lets more of your desktop through; frosted keeps more of the theme's colour.", frost, cx).into_any_element(),
             ]);
         }
@@ -1303,7 +1304,7 @@ impl Onboarding {
                 if models > 0 {
                     format!("Free, private, and offline. {models} models found on {this}: pick them in the composer like any other.")
                 } else {
-                    format!("Free, private, and offline. Trek finds {} on {this} on their usual ports; there's nothing to set up.", crate::words::words().local_servers)
+                    format!("Free, private, and offline. Trek finds {} on {this} on their usual ports; there's nothing to set up.", t!("platform-local-servers"))
                 },
                 cx,
             ))

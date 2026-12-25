@@ -28,7 +28,8 @@ const arg = (name, fallback) => {
 const windows = process.platform === 'win32';
 const targetDir = process.env.CARGO_TARGET_DIR || (windows ? 'target'
   : execFileSync('sh', [join(repo, 'script/lib/target-dir.sh')], { encoding: 'utf8' }).trim());
-const trekBin = arg('trek', join(resolve(repo, targetDir), 'debug', windows ? 'trek.exe' : 'trek'));
+// The build script/lib/shot.sh and trek-dev make.
+const trekBin = arg('trek', join(resolve(repo, targetDir), 'shots', 'debug', windows ? 'trek.exe' : 'trek'));
 const browserBin =
   arg('browser') ||
   [

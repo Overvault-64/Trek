@@ -654,6 +654,14 @@ fn a_yes_to_more_is_called_what_it_is() {
     assert_eq!(v["session_label"], label);
 }
 
+/// A notice's message goes beside its English text, which an app that doesn't know it shows.
+#[test]
+fn a_notice_carries_its_message() {
+    let line = r#"{"id":"n","seq":1,"at":null,"kind":"notice","text":"Interrupted","said":{"key":"notice-interrupted"}}"#;
+    let item = item_round_trip(line);
+    assert!(matches!(item.body, ItemBody::Notice { text, .. } if text == "Interrupted"));
+}
+
 #[test]
 fn items_tolerate_missing_optional_fields() {
     let item: Item = serde_json::from_str(r#"{"id":"a","seq":1,"kind":"tool","call_id":"c","tool":"read","title":"Read","status":"done","future_field":1}"#).unwrap();

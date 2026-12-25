@@ -62,7 +62,7 @@ fn end_turn(trek: &Trek, cx: &mut TestAppContext, id: &str, error: Option<&str>)
     let events = vec![
         AgentEvent::TextDelta("Done.".into()),
         AgentEvent::TurnComplete {
-            error: error.map(String::from),
+            error: error.map(Into::into),
         },
     ];
     trek.update(cx, |ws, cx| ws.apply_events(id, events, cx));

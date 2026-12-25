@@ -948,7 +948,7 @@ impl Workspace {
             "title": t.title,
             "status": state.key(),
             "model": self.model_label(t),
-            (if ended { "ended" } else { "since" }): trek_time::relative(t.updated_at),
+            (if ended { "ended" } else { "since" }): trek_time::since(t.updated_at).said().as_str(),
         })
     }
 
