@@ -2658,10 +2658,9 @@ impl Composer {
     }
 
     /// Ask for the mic and speech recognition (on Windows and Linux that loads the speech model and
-    /// opens the mic, so the mic spins until it listens; the first time, the model downloads, and
-    /// the voice row shows how far it's got, on Linux once the row's own question is answered with
-    /// yes); once allowed, open the take. A take given up while it
-    /// started (another draft, the composer closed) is abandoned instead, so whatever was opened
+    /// opens the mic, so the mic spins until it listens; the first time, the voice row asks to
+    /// download the model, and shows how far it's got); once allowed, open the take. A take given up
+    /// while it started (another draft, the composer closed) is abandoned instead, so whatever was opened
     /// for it lets go of the mic.
     fn ask_to_dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(model) = dictate::offer() {

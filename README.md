@@ -294,7 +294,7 @@ Or download it yourself:
 
 - A tray icon and taskbar badge instead of the menu bar icon and Dock badge.
 - No menu bar: every command is in the palette (Ctrl+K), Settings or a context menu. Shortcuts use Ctrl where the Mac uses ⌘.
-- Dictation runs on the PC with an on-device speech model (141 MB, downloaded the first time you click the mic); what you say never leaves the PC. Where it can't run, the mic points to Win+H. Snapshots go through Snipping Tool.
+- Dictation runs on the PC with an on-device speech model (141 MB): the first click of the mic asks before downloading it, and what you say never leaves the PC. Where it can't run, the mic points to Win+H. Snapshots go through Snipping Tool.
 - Closing the window keeps Trek in the tray, agents still working: its tray icon (behind the ^ arrow if Windows tucked it away) brings the window back, and its menu quits. Settings › General turns that off; then closing quits, asking first while agents are working.
 - The iPhone tool works through Apple Devices (from the Microsoft Store): the phone's apps, files and AssistiveTouch, for you and agents. On a PC, taps and screen stills come through CoreDevice once the phone's developer disk image, copied from a Mac's Xcode, is mounted. The live screen stream needs Trek on a Mac.
 - No iOS Simulator tool.

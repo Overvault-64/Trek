@@ -133,7 +133,7 @@ settings-general-usage-up-to-three-full = Up to 3 at a time — uncheck one firs
 settings-general-dictation = Dictation
 settings-general-dictation-downloading-note = Speech turns into text on { -this-computer } with { $model }. Its speech model is downloading: { $progress }.
 settings-general-dictation-on-disk-note = Speech turns into text on { -this-computer } with { $model }, so what you say stays on it. Its speech model takes { $size }; removed, it downloads again the next time you click the mic.
-settings-general-dictation-not-downloaded-note = Speech turns into text on { -this-computer } with { $model }, so what you say stays on it. Its speech model ({ $size }) downloads the first time you click the mic.
+settings-general-dictation-not-downloaded-note = Speech turns into text on { -this-computer } with { $model }, so what you say stays on it. The first click of the mic asks before it downloads the speech model ({ $size }).
 settings-general-dictation-downloading = Downloading
 settings-general-dictation-not-downloaded = Not downloaded
 

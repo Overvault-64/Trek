@@ -133,7 +133,7 @@ settings-general-usage-up-to-three-full = Bis zu 3 auf einmal – erst einen abw
 settings-general-dictation = Diktat
 settings-general-dictation-downloading-note = Sprache wird auf { -this-computer(case: "dat") } mit { $model } zu Text. Das Sprachmodell wird geladen: { $progress }.
 settings-general-dictation-on-disk-note = Sprache wird auf { -this-computer(case: "dat") } mit { $model } zu Text, also bleibt, was Sie sagen, auf dem Gerät. Das Sprachmodell belegt { $size }; entfernt, wird es beim nächsten Klick auf das Mikrofon neu geladen.
-settings-general-dictation-not-downloaded-note = Sprache wird auf { -this-computer(case: "dat") } mit { $model } zu Text, also bleibt, was Sie sagen, auf dem Gerät. Das Sprachmodell ({ $size }) wird beim ersten Klick auf das Mikrofon geladen.
+settings-general-dictation-not-downloaded-note = Sprache wird auf { -this-computer(case: "dat") } mit { $model } zu Text, also bleibt, was Sie sagen, auf dem Gerät. Der erste Klick auf das Mikrofon fragt, bevor das Sprachmodell ({ $size }) geladen wird.
 settings-general-dictation-downloading = Wird geladen
 settings-general-dictation-not-downloaded = Nicht geladen
 

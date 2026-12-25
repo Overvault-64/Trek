@@ -133,7 +133,7 @@ settings-general-usage-up-to-three-full = 一度に3つまで — 先に1つ外�
 settings-general-dictation = 音声入力
 settings-general-dictation-downloading-note = { -this-computer }上の{ $model }で音声をテキストにします。音声モデルをダウンロード中です：{ $progress }。
 settings-general-dictation-on-disk-note = { -this-computer }上の{ $model }で音声をテキストにするので、話した内容は外に出ません。音声モデルは{ $size }を使います。削除しても、次にマイクをクリックしたときに再びダウンロードされます。
-settings-general-dictation-not-downloaded-note = { -this-computer }上の{ $model }で音声をテキストにするので、話した内容は外に出ません。音声モデル（{ $size }）は、最初にマイクをクリックしたときにダウンロードされます。
+settings-general-dictation-not-downloaded-note = { -this-computer }上の{ $model }で音声をテキストにするので、話した内容は外に出ません。音声モデル（{ $size }）は、最初にマイクをクリックしたときに確認したうえでダウンロードされます。
 settings-general-dictation-downloading = ダウンロード中
 settings-general-dictation-not-downloaded = 未ダウンロード
 
