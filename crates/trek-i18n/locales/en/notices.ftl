@@ -114,6 +114,7 @@ notice-codex-ran = Codex ran `{ $command }` inside its sandbox without asking, s
 notice-codex-ran-stopped = Codex ran `{ $command }` inside its sandbox without asking, so { $rule } couldn't stop it. Trek stopped the turn.
 notice-rule-yours = your rule ({ $rule })
 notice-codex-sandbox-setup = Codex's Windows sandbox needs its one-time setup, so its commands fail before they start. Run codex once in a terminal and accept the sandbox setup it asks for (Set up in Terminal does it in Trek's), or set this thread's access to Full access.
+notice-codex-set-up = Set up in Terminal
 
 ## OpenCode's two versions on one history
 

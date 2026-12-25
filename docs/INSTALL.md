@@ -58,7 +58,8 @@ curl -fsSL https://trekdesktop.com/install.sh | sh -s -- --dry-run
 | `--force` | | Reinstall even when that version is installed |
 
 To uninstall: drag Trek to the Bin (macOS); `rm ~/.local/bin/trek ~/.local/bin/trek.version
-~/.local/share/applications/dev.trek.Trek.desktop` (the AppImage); `sudo apt remove trek` (the `.deb`).
+~/.local/share/applications/dev.trek.Trek.desktop
+~/.local/share/icons/hicolor/256x256/apps/dev.trek.Trek.png` (the AppImage); `sudo apt remove trek` (the `.deb`).
 
 ## Homebrew (macOS)
 
