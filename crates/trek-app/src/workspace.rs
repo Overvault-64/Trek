@@ -8128,9 +8128,7 @@ impl Workspace {
                     } => diff = Some((additions, deletions)),
                     AgentEvent::Context { used, window } => {
                         // Kept for after a restart, when only the store has it.
-                        if live.context != Some((used, window))
-                            && let Err(e) = self.store.set_context(id, used, window)
-                        {
+                        if let Err(e) = self.store.set_context(id, used, window) {
                             tracing::warn!("save context: {e}");
                         }
                         live.context = Some((used, window));
