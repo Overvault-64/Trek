@@ -42,6 +42,7 @@ use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use trek_i18n::t;
 
 /// Whether this macOS has WebKit's extensions (15.4 and later).
 pub fn supported() -> bool {
@@ -428,7 +429,7 @@ fn load(entry: registry::Installed) {
     let Ok(folder) = folder.canonicalize() else {
         with(|s| {
             s.failed
-                .insert(entry.id.clone(), "Its folder is gone.".to_string())
+                .insert(entry.id.clone(), t!("browser-extension-folder-gone"))
         });
         changed();
         return;
@@ -453,7 +454,7 @@ fn load(entry: registry::Installed) {
             None => {
                 let why = unsafe { error.as_ref() }
                     .map(|e| e.localizedDescription().to_string())
-                    .unwrap_or_else(|| "WebKit couldn't read it.".to_string());
+                    .unwrap_or_else(|| t!("browser-extension-unreadable"));
                 with(|s| s.failed.insert(entry.id.clone(), why));
                 changed();
             }
@@ -1327,11 +1328,15 @@ pub fn list() -> Vec<Extension> {
                     }
                 }
             }
-            if let Some(w) = updates::load(&dir).waiting.iter().find(|w| w.id == entry.id) {
-                problems.push(format!(
-                    "Version {} is out, and asks for more: {}. Install it again from the store to allow that.",
-                    w.version,
-                    w.asks.join(", ")
+            if let Some(w) = updates::load(&dir)
+                .waiting
+                .iter()
+                .find(|w| w.id == entry.id)
+            {
+                problems.push(t!(
+                    "browser-extension-update-waits",
+                    version = &w.version,
+                    asks = w.asks.join(", ")
                 ));
             }
             // The extension can read other extensions' pages only with `scripting`, which it may
@@ -1406,7 +1411,7 @@ pub fn add(folder: &std::path::Path, id: &str, allow_scripting: bool) -> Result<
 }
 
 pub fn unsupported() -> String {
-    "Extensions need macOS 15.4 or later.".to_string()
+    t!("browser-extensions-need-macos")
 }
 
 /// Let extension `id` read other extensions, or take that back (`allow`): set `script_ok` and load
@@ -1451,7 +1456,7 @@ pub fn change(id: &str, enable: Option<bool>) -> Result<(), String> {
     }
     let dir = extensions_dir();
     let Some(entry) = registry::load(&dir).into_iter().find(|e| e.id == id) else {
-        return Err("That extension is gone.".to_string());
+        return Err(t!("browser-extension-gone"));
     };
     match enable {
         Some(on) => {
