@@ -81,8 +81,9 @@ pub fn toggle(thread: &str, ix: usize, markdown: &str, window: &mut Window, cx: 
     }
     let handle = window.window_handle();
     let markdown = markdown.to_string();
-    let started =
-        cx.background_spawn(async move { speaker().speak(turn, &markdown, &Voice::default()) });
+    let started = cx
+        .background_executor()
+        .spawn(async move { speaker().speak(turn, &markdown, &Voice::default()) });
     let watch = cx.spawn(async move |cx| {
         let mut started = started.await.err().map(|e| Reading::Failed(e.to_string()));
         loop {
