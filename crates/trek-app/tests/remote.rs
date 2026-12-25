@@ -646,7 +646,7 @@ fn a_pick_on_a_phone_is_what_was_last_selected() {
     run(async |cx| {
         let trek = common::open_with(cx, |s| s.general.last_selected = true);
         let id = trek.quiet_thread(cx);
-        let defaults = |cx: &TestAppContext| {
+        let defaults = |cx: &gpui_kit::TestAppContext| {
             trek.read(cx, |ws, _| {
                 let g = &ws.settings.general;
                 (
