@@ -983,9 +983,9 @@ row: "queued":[{"text":"then write the docs"},{"text":"","images":1},{"text":"le
 ```
 
 What was sent *into* a running turn rides in the row's `steers` until its agent has read it, and
-only then is in the transcript; one its turn ended on unread goes in the transcript there. Sent from
-a phone, or in a side chat, the editor's chat or a bot's, it's in the transcript at once, and in
-`steers` from two seconds after. `says` is what to show, in words ("Waiting for gh run watch 4711 to
+only then is in the transcript; one its turn ended on unread goes in the transcript there. Sent in a
+side chat, the editor's chat or a bot's, or by a peer whose `send` doesn't say `shows_steers: true`
+(a phone, or an older Trek), it's in the transcript at once, and in `steers` from two seconds after. `says` is what to show, in words ("Waiting for gh run watch 4711 to
 finish", "Read at its next step"); an older Trek also sends one just read, with `read: true`. With
 `send_now`, `queue_action` `read_now` (by `text`; `index` says nothing) stops the step it waits
 behind if that can't be left running, so that it's read now; `conflict` if it's been read already. A computer on an older Trek sends none.

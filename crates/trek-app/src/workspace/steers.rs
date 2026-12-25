@@ -16,8 +16,10 @@
 //!   stops that step, and the turn goes on with the message (`Command::ReadNow`).
 //! - Once the agent has read it (`AgentEvent::Read`) it leaves the row for the transcript, where
 //!   the agent took it.
-//! - Its turn over (ended, stopped, failed, or Trek quitting) while it's unread, it goes in the
-//!   transcript there: the agent may have it all the same.
+//! - Its turn over (ended, stopped, failed, at a usage limit, its agent changed, or Trek quitting)
+//!   while it's unread, it goes in the transcript there, ahead of what the turn ended on: the
+//!   agent may have it all the same. Should Trek crash first, the next launch puts it there
+//!   (`trek_core::queue::list_unread`).
 //!
 //! An agent can begin a turn by itself just as the user writes (a sub-agent of its own reports
 //! back), so that Trek sends the message to begin one. The agent says that it waits
@@ -42,7 +44,9 @@ use std::time::{Duration, Instant};
 use trek_agents::{Command, STEER_GRACE};
 use trek_core::limit::{Queued, Unheard};
 use trek_core::orchestrate as orch;
+use trek_core::queue::Row;
 use trek_core::store::{Item, ResumePoint, ToolStatus, now_ms};
+use trek_core::transcript::new_id;
 use trek_remote as tr;
 
 /// How often a step that couldn't make way yet is asked again: Claude Code can't move a command
@@ -63,9 +67,9 @@ pub struct Steer {
     sent: Instant,
     /// The turn it was sent into (`LiveThread::turn_started`): it's read there or not at all.
     turn: Option<Instant>,
-    /// Where a rewind to it takes the session back to, as it was sent: the session's point where
-    /// it's read takes the place of the one it held then.
-    resume: Option<ResumePoint>,
+    /// The transcript row it gets. A rewind to it takes the session back to the point where it's
+    /// read, in place of the one it held as it was sent.
+    row: Row,
     /// The agent has said that it waits.
     told: bool,
     /// It's in the transcript already: it was sent to begin a turn, its turn went, or it was
@@ -88,13 +92,23 @@ impl Steer {
             sent_as: sent.text.trim().to_string(),
             sent: now,
             turn: None,
-            resume: None,
+            row: Row {
+                id: new_id(),
+                at: now_ms(),
+                after: None,
+                resume: None,
+            },
             told: false,
             listed: false,
             shown: false,
             behind: None,
             now: None,
         }
+    }
+
+    /// The row it has yet to get. `None`: it's in the transcript.
+    pub(super) fn row_to_come(&self) -> Option<Box<Row>> {
+        (!self.listed).then(|| Box::new(self.row.clone()))
     }
 }
 
@@ -144,7 +158,7 @@ impl LiveThread {
         if steer.listed {
             return;
         }
-        let resume = steer.resume.clone().map(|p| ResumePoint {
+        let resume = steer.row.resume.clone().map(|p| ResumePoint {
             after: self.mark.clone().or(p.after),
             ..p
         });
@@ -157,7 +171,7 @@ impl LiveThread {
             resume,
             aside: false,
         };
-        self.items.insert(ix, message);
+        self.items.insert_as(steer.row.id.clone(), ix, message);
         self.revision += 1;
     }
 
@@ -313,8 +327,7 @@ impl LiveThread {
         let any = !gone.is_empty();
         for steer in gone {
             // Ahead of what the turn ended on, which is told by being the last (`recover`).
-            let said = |i: &Item| !matches!(i, Item::Error { .. } | Item::Notice { .. });
-            let ix = self.items.iter().rposition(said).map_or(0, |ix| ix + 1);
+            let ix = self.items.before_end(steer.row.after.as_deref());
             self.land(&steer, ix);
             self.steers_out.push(Steer {
                 told: false,
@@ -422,13 +435,21 @@ impl Workspace {
         }
         let message = Queued::new(text, images.to_vec());
         let listed = self.no_row_for(id, from_phone);
+        // (A failure said already may be all its turn ends with: that stays last.)
+        let failed = |i: &Item| matches!(i, Item::Error { .. } | Item::Limit { .. });
+        let last = live.items.iter().rposition(|i| !failed(i));
+        let steer = Steer::new(&message, &message, cx.background_executor().now());
         Some(Steer {
             turn: live.turn_started,
-            resume,
+            row: Row {
+                after: last.and_then(|ix| live.items.id_at(ix)).map(str::to_string),
+                resume,
+                ..steer.row
+            },
             listed,
             shown: !listed,
             behind,
-            ..Steer::new(&message, &message, cx.background_executor().now())
+            ..steer
         })
     }
 
@@ -681,7 +702,7 @@ mod tests {
     fn a_message_read_goes_in_the_transcript_at_the_point_it_was_read() {
         let mut live = LiveThread::default();
         let mut waiting = steer("use the staging key", 0, None);
-        waiting.resume = Some(ResumePoint {
+        waiting.row.resume = Some(ResumePoint {
             session: "s".into(),
             after: Some("sent".into()),
         });

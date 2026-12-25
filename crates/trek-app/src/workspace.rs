@@ -5518,6 +5518,13 @@ impl Workspace {
                 // go with it, as does a turn it was running. What it spent stays the thread's.
                 let mut cut = false;
                 if switched {
+                    // What waited to be read goes in the chat, which the new agent is handed.
+                    if live.land_steers() {
+                        cut = true;
+                        if let Some(ipc) = &self.ipc {
+                            ipc.user_wrote(&id, false);
+                        }
+                    }
                     live.billing = None;
                     // What the old agent hadn't read is stopped with it, as by Stop.
                     live.forget_sent();
@@ -6741,6 +6748,7 @@ impl Workspace {
             images,
             from,
             mixed,
+            row: _,
         } = message;
         // The user's own typing, not a message Trek or another agent is sending (`send_typed`).
         let typed = std::mem::take(&mut self.typed_reply);
@@ -6810,6 +6818,7 @@ impl Workspace {
                 images,
                 from,
                 mixed,
+                row: None,
             };
             self.queue_push(&id, held, cx);
             return;
@@ -6895,6 +6904,7 @@ impl Workspace {
             images,
             from,
             mixed,
+            row: None,
         };
         let message = match running {
             false => match self.send_while_paused(&id, message, cx) {
@@ -6955,7 +6965,12 @@ impl Workspace {
         let steer = (running && users)
             .then(|| self.steer(&id, &text, &images, resume.clone(), from_phone, cx))
             .flatten();
-        let waits = steer.as_ref().is_some_and(|s| !s.listed);
+        let row = steer.as_ref().and_then(|s| s.row_to_come());
+        let waits = row.is_some();
+        // Kept with the message: a crash before it's read would leave it out of the transcript.
+        if let Some(q) = said.last_mut() {
+            q.row = row;
+        }
         let live = self.live.entry(id.clone()).or_default();
         live.drop_after_turn();
         // What was sent into the turn before and wasn't read goes ahead of this one.
@@ -6994,8 +7009,11 @@ impl Workspace {
                 aside: true,
             });
         }
-        live.streaming = None;
-        live.reasoning = None;
+        // With no row under it, what the agent is in the middle of saying goes on where it is.
+        if !running || ix.is_some() || waited.is_some() {
+            live.streaming = None;
+            live.reasoning = None;
+        }
         // A turn starting: the message it starts from (a review of its changes may open there).
         let started = (!running)
             .then(|| ix.and_then(|ix| live.items.id_at(ix)).map(str::to_string))
@@ -7731,6 +7749,8 @@ impl Workspace {
         });
         // Something a message of the user's may have waited for.
         let mut steers_moved = false;
+        // One was read, and is in the transcript now.
+        let mut steer_landed = false;
         let mut steer_waits = false;
         // What the pause would send again, to tell which messages the agent has are of those.
         let mut in_pause: Vec<Unheard> = vec![];
@@ -7818,7 +7838,9 @@ impl Workspace {
                         continue;
                     }
                     AgentEvent::Read(text) => {
-                        appended &= !live.steer_read(&text);
+                        let landed = live.steer_read(&text);
+                        steer_landed |= landed;
+                        appended &= !landed;
                         steers_moved = true;
                         continue;
                     }
@@ -8510,6 +8532,10 @@ impl Workspace {
         }
         if steers_moved {
             self.steers_moved(id, cx);
+        }
+        // Saved at once: from here on it's no longer kept as waiting (`keep_waiting`).
+        if steer_landed {
+            self.persist_items(id, cx);
         }
         // What the turn ended on, as it said it: kept with its stop. A turn that failed for a
         // reason that passes (the network, a crash, the output limit) is taken up again
@@ -11227,6 +11253,12 @@ impl Workspace {
             live.forget_sent();
             live.permissions.clear();
             live.picks.clear();
+            if live.land_steers() {
+                cut = true;
+                if let Some(ipc) = &self.ipc {
+                    ipc.user_wrote(id, false);
+                }
+            }
             if live.turn_started.take().is_some() {
                 live.close_turn(false);
                 live.streaming = None;

@@ -159,6 +159,121 @@ fn a_waiting_message_s_row_goes_when_its_agent_is_changed() {
     });
 }
 
+/// The agent is changed with a message waiting, and the user writes again at once: the new agent
+/// is handed what was said, that message with it, and the chat has it ahead of the stop.
+#[test]
+fn a_message_that_waited_is_in_what_the_next_agent_is_handed() {
+    run(async |cx| {
+        let trek = open(cx);
+        let work = trek.update(cx, |ws, cx| ws.add_account(&common::mock(), cx));
+        let work = work.expect("an account");
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        let text = "use the staging key instead";
+        trek.send(cx, text);
+        let scope = trek_app::workspace::Scope::Main;
+        trek.update(cx, |ws, cx| {
+            assert!(said_at(ws, &id, text).is_none(), "it waits");
+            let prefs = trek_app::workspace::Prefs {
+                account: Some(work.clone()),
+                ..ws.prefs_in(&scope)
+            };
+            ws.set_prefs_in(&scope, prefs, cx);
+            let said = said_at(ws, &id, text).expect("in the chat");
+            assert!(
+                matches!(&ws.live[&id].items[said + 1], Item::Notice { text }
+                    if *text == trek_core::store::INTERRUPTED),
+                "{:?}",
+                ws.live[&id].items[said + 1]
+            );
+            ws.send_to(&id, "Then deploy.".into(), vec![], cx);
+        });
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let took = took(&trek, cx, &id);
+        let handed = took.join("\n");
+        assert_eq!(handed.matches(text).count(), 1, "{took:?}");
+        assert!(handed.find(text) < handed.find("Then deploy."), "{took:?}");
+    });
+}
+
+/// A thread archived with a message waiting keeps it in its chat.
+#[test]
+fn a_waiting_message_stays_in_the_chat_of_an_archived_thread() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        let text = "use the staging key instead";
+        trek.send(cx, text);
+        trek.update(cx, |ws, cx| {
+            ws.archive(&id, cx);
+            let kept = ws.store.items(&id).unwrap();
+            let said = (kept.iter())
+                .filter(|i| matches!(i, Item::User { text: t, .. } if t == text))
+                .count();
+            assert_eq!(said, 1, "{kept:?}");
+            let ipc = ws.ipc.as_ref().expect("Trek's own tools");
+            assert!(!ipc.user_has_written(&id), "a wait would still end for it");
+        });
+    });
+}
+
+/// Sent in the middle of a sentence, a message with a row adds nothing to the chat: the sentence
+/// goes on where it is, and isn't there again in full once it's done.
+#[test]
+fn a_message_that_waits_doesnt_cut_a_sentence_in_two() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        let say = |cx: &mut TestAppContext, ev: AgentEvent| {
+            trek.update(cx, |ws, cx| ws.apply_events(&id, vec![ev], cx))
+        };
+        say(cx, AgentEvent::TextDelta("The tests ".into()));
+        trek.send(cx, "use the staging key instead");
+        say(cx, AgentEvent::TextDelta("pass now.".into()));
+        say(cx, AgentEvent::TextDone("The tests pass now.".into()));
+        let said: Vec<String> = (trek.items(cx, &id).into_iter())
+            .filter_map(|i| match i {
+                Item::Assistant { text } if text.contains("tests") => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["The tests pass now."]);
+    });
+}
+
+/// However the turn ends, a message it never read goes ahead of what it ended on, which stays the
+/// chat's last word on it.
+#[test]
+fn an_unread_message_goes_ahead_of_what_its_turn_ended_on() {
+    run(async |cx| {
+        let trek = open(cx);
+        let limit = "You've hit your session limit · resets 7:40pm (America/New_York)";
+        for (result, error) in [
+            ("All done.", false),
+            ("API Error: 400 bad request", true),
+            (limit, true),
+        ] {
+            let text = "What is 2+3?";
+            let mut claude = at_a_step(&trek, cx, &[text]);
+            let mut lines = vec![];
+            if !error {
+                lines = vec![ran("toolu_1"), answers(result)];
+            }
+            lines.push(json!({"type":"result","subtype":"success","is_error":error,"result":result,"session_id":"s"}));
+            claude.says_at_once(&trek, cx, &lines);
+            let items = trek.items(cx, &claude.id);
+            let at = trek.read(cx, |ws, _| said_at(ws, &claude.id, text));
+            let after = &items[at.expect("in the chat") + 1..];
+            assert!(
+                !after.is_empty()
+                    && (after.iter()).all(|i| {
+                        trek_core::rewind::ends_turn(i) || matches!(i, Item::Notice { .. })
+                    }),
+                "{result}: {items:?}"
+            );
+        }
+    });
+}
+
 /// Its turn gone and another begun before Trek has looked again: the message isn't shown in the
 /// new one, and that one isn't asked to make way for it.
 #[test]
@@ -377,6 +492,7 @@ fn a_message_from_a_view_with_no_row_is_in_the_transcript_at_once() {
                         images: vec![],
                         consult: None,
                         files: vec![],
+                        shows_steers: false,
                     };
                     ws.remote_request(tr::HostRequest::Send { req, reply }, cx);
                 }
@@ -408,6 +524,75 @@ fn a_message_from_a_view_with_no_row_is_in_the_transcript_at_once() {
                 .count();
             assert_eq!(times, 1, "{from}");
         }
+    });
+}
+
+/// A failure is said before the message goes, and the agent's process ends on it: that's still what
+/// the turn ended on, which recovery goes by.
+#[test]
+fn a_message_sent_after_a_failure_goes_ahead_of_it() {
+    run(async |cx| {
+        let trek = open(cx);
+        let mut claude = at_a_step(&trek, cx, &[]);
+        let why = AgentEvent::Error("Claude Code exited unexpectedly".into());
+        claude.tell(&trek, cx, vec![why]);
+        let text = "What is 2+3?";
+        claude.hears(&trek, cx, text);
+        claude.tell(&trek, cx, vec![AgentEvent::Exited]);
+        let id = claude.id.clone();
+        let items = trek.items(cx, &id);
+        let at = trek.read(cx, |ws, _| said_at(ws, &id, text)).expect("said");
+        assert!(
+            matches!(&items[at + 1], Item::Notice { text } if text.contains("exited unexpectedly")),
+            "the note that it was started again: {items:?}"
+        );
+    });
+}
+
+/// Read, a message is saved with the chat at once: it's no longer kept as one that waits.
+#[test]
+fn a_message_just_read_is_saved_in_the_chat() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        let text = "use the staging key instead";
+        trek.send(cx, text);
+        trek.update(cx, |ws, cx| {
+            ws.apply_events(&id, vec![AgentEvent::Read(text.into())], cx);
+            let kept = ws.store.items(&id).unwrap();
+            assert!(
+                (kept.iter()).any(|i| matches!(i, Item::User { text: t, .. } if t == text)),
+                "{kept:?}"
+            );
+        });
+        assert_eq!(kept(&trek, cx, &id), [""; 0]);
+    });
+}
+
+/// Another computer draws the row: a message from there is in one place, as one written here.
+#[test]
+fn a_message_from_a_view_that_shows_the_row_is_only_there() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = waiting_on(&trek, cx, "mock:wait 600s stuck").await;
+        let text = "use the staging key instead";
+        trek.update(cx, |ws, cx| {
+            let (reply, _) = tokio::sync::oneshot::channel();
+            let req = tr::SendRequest {
+                thread_id: id.clone(),
+                text: text.into(),
+                mode: Some(tr::SendMode::Steer),
+                images: vec![],
+                consult: None,
+                files: vec![],
+                shows_steers: true,
+            };
+            ws.remote_request(tr::HostRequest::Send { req, reply }, cx);
+        });
+        trek.read(cx, |ws, _| {
+            assert!(said_at(ws, &id, text).is_none());
+            assert_eq!(ws.steers(&id).len(), 1);
+        });
     });
 }
 
@@ -1480,10 +1665,24 @@ fn what_waits_as_trek_closes_goes_with_the_resume_once() {
             let texts = ["What is 2+3?", "And 2+4?"];
             let id = at_a_step(&trek, cx, &texts).id;
             assert_eq!(kept(&trek, cx, &id), texts, "as they're sent");
+            let shown = |trek: &Trek, cx: &TestAppContext| {
+                let asked: Vec<String> = (asked(trek, cx, &id).into_iter())
+                    .map(|(text, _)| text)
+                    .collect();
+                assert_eq!(asked, ["Look at the checks.", texts[0], texts[1]], "{case}");
+                let last = trek.items(cx, &id).pop();
+                assert!(
+                    last.as_ref().is_some_and(trek_core::rewind::ends_turn),
+                    "{case}: {last:?}"
+                );
+            };
             let again = reopened(cx, trek, &db, crash);
+            show(&again, cx, &id);
+            shown(&again, cx);
             pass(cx, Duration::from_secs(600));
             let again = reopened(cx, again, &db, crash);
             show(&again, cx, &id);
+            shown(&again, cx);
             pass(cx, Duration::from_secs(600));
             again.read(cx, |ws, _| {
                 assert!(ws.interrupted_offer(&id).is_some() && !ws.turn_running(&id));
@@ -1505,6 +1704,11 @@ fn what_waits_as_trek_closes_goes_with_the_resume_once() {
                 sent[0].find(text)
             };
             assert_eq!(sent.len(), 1, "{case}: {sent:?}");
+            let rows = asked(&again, cx, &id);
+            for text in texts {
+                let rows = rows.iter().filter(|(t, _)| t == text).count();
+                assert_eq!(rows, 1, "{case}: in the chat once");
+            }
             assert!(at("may not have reached you") < at(texts[0]), "{sent:?}");
             assert!(at(texts[0]) < at(texts[1]) && at(texts[1]) < at(&last));
             assert_eq!(kept(&again, cx, &id), [""; 0], "{case}");
@@ -1934,6 +2138,15 @@ fn what_waited_is_stopped_with_a_sub_agent() {
         pass(cx, Duration::from_secs(6));
         assert!(trek.read(cx, |ws, _| !ws.turn_running(&child)));
         assert_eq!(kept(&trek, cx, &child), [""; 0]);
+        assert_eq!(
+            trek.read(cx, |ws, _| said_at(ws, &child, text)),
+            Some(trek.items(cx, &child).len() - 2),
+            "in its chat, ahead of the stop"
+        );
+        trek.read(cx, |ws, _| {
+            let ipc = ws.ipc.as_ref().expect("Trek's own tools");
+            assert!(!ipc.user_has_written(&child), "a wait would still end");
+        });
         trek.update(cx, |ws, cx| {
             ws.send_to(&child, "Thanks.".into(), vec![], cx);
         });

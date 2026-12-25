@@ -1656,7 +1656,8 @@ impl Workspace {
         self.commit_switch_in(&scope, &req.text, cx);
         // Typed on the phone as on the Mac: waiting on an approval or a plan, the words decline
         // it and go now, rather than wait behind the very card they answer.
-        self.from_phone = true;
+        // Another computer has a row for what waits, as this one has; not every phone does.
+        self.from_phone = !req.shows_steers;
         self.send_typed_to(&req.thread_id, text, images, follow, cx);
         self.from_phone = false;
         Ok(None)

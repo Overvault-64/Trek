@@ -350,6 +350,7 @@ fn send(id: &str, text: &str) -> impl FnOnce(tr::Reply<Option<tr::Open>>) -> tr:
         images: vec![],
         consult: None,
         files: vec![],
+        shows_steers: false,
     };
     move |reply| tr::HostRequest::Send { req, reply }
 }
@@ -451,6 +452,7 @@ fn a_phone_reads_sends_and_answers() {
                 images: vec![],
                 consult: None,
                 files: vec![],
+                shows_steers: false,
             },
             reply,
         })
@@ -749,6 +751,7 @@ fn a_phone_pins_settles_renames_and_sends_photos() {
                 images: vec![image],
                 consult: None,
                 files: vec![],
+                shows_steers: false,
             },
             reply,
         })
@@ -780,6 +783,7 @@ fn a_phone_pins_settles_renames_and_sends_photos() {
                     images: vec![image],
                     consult: None,
                     files: vec![],
+                    shows_steers: false,
                 },
                 reply,
             })
@@ -811,6 +815,7 @@ fn a_phone_pins_settles_renames_and_sends_photos() {
                 images: vec![junk],
                 consult: None,
                 files: vec![],
+                shows_steers: false,
             },
             reply,
         });
@@ -846,6 +851,7 @@ fn a_photo_that_cannot_be_kept_leaves_the_macs_follow_up_setting_alone() {
                 images: vec![junk],
                 consult: None,
                 files: vec![],
+                shows_steers: false,
             },
             reply,
         });
@@ -4227,6 +4233,7 @@ fn a_message_s_images_go_to_the_phone_scaled_down() {
                 images: vec![upload],
                 consult: None,
                 files: vec![],
+                shows_steers: false,
             },
             reply,
         })
@@ -5810,6 +5817,7 @@ fn a_message_goes_with_consultants_as_the_composer_sends_it() {
                     judge: None,
                 }),
                 files: vec![],
+                shows_steers: false,
             };
             move |reply| tr::HostRequest::Send { req, reply }
         };
@@ -5926,6 +5934,7 @@ fn send_with_files(
         images: vec![],
         consult: None,
         files,
+        shows_steers: false,
     };
     move |reply| tr::HostRequest::Send { req, reply }
 }
@@ -7126,6 +7135,7 @@ fn a_phone_holds_a_switch_for_the_next_message_and_previews_it() {
                 images: vec![],
                 consult: None,
                 files: vec![],
+                shows_steers: false,
             },
             reply,
         })
