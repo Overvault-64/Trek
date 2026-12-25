@@ -139,6 +139,17 @@ impl Workspace {
         }
     }
 
+    /// `pick_prefs_in` from a view where a pick applies at once, whatever switch waits (the
+    /// editor's composer, a phone that has no bar for one).
+    pub fn pick_prefs_now_in(&mut self, scope: &Scope, prefs: Prefs, cx: &mut Context<Self>) {
+        let before = self.prefs_in(scope);
+        self.set_prefs_in(scope, prefs, cx);
+        if self.machine_in(scope).is_none() {
+            let after = self.prefs_in(scope);
+            self.note_picked(&before, &after, cx);
+        }
+    }
+
     /// By the user's hand, `before` became `after`: with "Last selected" on, what changed is what
     /// new threads start with. Only that: a thread's other choices may be its project's own. What
     /// belongs together stays so: a model brings its agent, and an account counts only while its
@@ -199,7 +210,7 @@ impl Workspace {
         self.draft_prefs.model = g.default_model.clone();
         self.draft_prefs.effort = g.default_effort;
         self.draft_prefs.account =
-            self.account_on(&self.draft_prefs.agent, g.default_account.clone());
+            self.account_to_start_on(&self.draft_prefs.agent, g.default_account.clone());
     }
 
     /// "Stay on": the pick goes, and nothing has changed.

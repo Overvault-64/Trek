@@ -697,7 +697,35 @@ fn a_pick_on_a_phone_is_what_was_last_selected() {
         };
         ask(&trek, cx, set(moved)).unwrap();
         let (agent, model, _) = defaults(cx);
-        assert_eq!((agent, model.as_deref()), (relay, Some("relay-swift")));
+        assert_eq!(
+            (agent, model.as_deref()),
+            (relay.clone(), Some("relay-swift"))
+        );
+
+        // A phone that knows of no switch waiting picks for the thread as it is.
+        let said = trek.send(cx, "hello");
+        trek.wait_done(cx, &said, RunState::Idle).await;
+        let other = match trek.read(cx, |ws, _| ws.thread(&said).unwrap().agent.key()) {
+            a if a == relay => common::mock().key(),
+            _ => relay,
+        };
+        let waiting = tr::PrefsRequest {
+            thread_id: said.clone(),
+            agent: Some(other),
+            hold: true,
+            ..Default::default()
+        };
+        ask(&trek, cx, set(waiting)).unwrap();
+        assert!(trek.read(cx, |ws, _| ws.pending_switch(&said).is_some()));
+        let (.., before) = defaults(cx);
+        assert_ne!(before, Effort::High);
+        let high = tr::PrefsRequest {
+            thread_id: said,
+            effort: Some("high".into()),
+            ..Default::default()
+        };
+        ask(&trek, cx, set(high)).unwrap();
+        assert_eq!(defaults(cx).2, Effort::High);
     });
 }
 

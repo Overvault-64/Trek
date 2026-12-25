@@ -241,7 +241,14 @@ fn an_unsent_thread_keeps_the_account_picked_for_it() {
         reports(&trek, cx, &work, AgentStatus::default());
         draft_in(&trek, cx, None);
         assert_eq!(draft_in(&trek, cx, Some(project.clone())), (relay(), None));
-        // Signed in again, it's back.
+        // One that couldn't be asked isn't known to be signed out.
+        let failed = AgentStatus {
+            error: Some("No network".into()),
+            ..Default::default()
+        };
+        reports(&trek, cx, &work, failed);
+        draft_in(&trek, cx, None);
+        assert_eq!(draft_in(&trek, cx, Some(project.clone())), there);
         reports(&trek, cx, &work, signed_in(1., None));
         draft_in(&trek, cx, None);
         assert_eq!(draft_in(&trek, cx, Some(project.clone())), there);
@@ -257,6 +264,72 @@ fn an_unsent_thread_keeps_the_account_picked_for_it() {
         draft_in(&trek, cx, None);
         trek.update(cx, |ws, cx| ws.remove_account(&work, cx));
         assert_eq!(draft_in(&trek, cx, Some(project)), (relay(), None));
+    });
+}
+
+/// What's picked in one place is what new threads start with, but not one with picks of its own,
+/// nor one on another agent: a model and an account are their agent's.
+#[test]
+fn a_pick_elsewhere_leaves_an_unsent_threads_own() {
+    use trek_core::Effort;
+    run(async |cx| {
+        let trek = open_with(cx, |s| s.general.last_selected = true);
+        let work = add(&trek, cx, &mock(), "Work");
+        let home = add(&trek, cx, &mock(), "Home");
+        let elsewhere = Scope::Thread(trek.quiet_thread(cx));
+        let project = trek.project.clone();
+        draft_in(&trek, cx, Some(project.clone()));
+        trek.update(cx, |ws, cx| {
+            let prefs = Prefs {
+                account: Some(work.clone()),
+                effort: Effort::High,
+                ..ws.prefs()
+            };
+            ws.set_prefs(prefs, cx);
+            ws.ide_chat.draft_prefs.agent = relay();
+            ws.ide_chat.draft_prefs.model = Some("relay-swift".into());
+        });
+        trek.update(cx, |ws, cx| {
+            let prefs = Prefs {
+                model: Some("mock-deep".into()),
+                account: Some(home.clone()),
+                effort: Effort::Low,
+                ..ws.prefs_in(&elsewhere)
+            };
+            ws.pick_prefs_in(&elsewhere, prefs, cx);
+        });
+        trek.read(cx, |ws, _| {
+            let g = &ws.settings.general;
+            assert_eq!(g.default_account.as_ref(), Some(&home));
+            assert_eq!(g.default_model.as_deref(), Some("mock-deep"));
+            let p = ws.prefs();
+            assert_eq!(p.account.as_ref(), Some(&work), "on screen, as picked");
+            assert_ne!(p.model.as_deref(), Some("mock-deep"));
+            assert_eq!(p.effort, Effort::High);
+            let p = ws.prefs_in(&Scope::Ide);
+            assert_eq!(
+                (p.agent, p.model.as_deref()),
+                (relay(), Some("relay-swift"))
+            );
+        });
+
+        // A new thread elsewhere starts on the last one, while it's signed in.
+        assert_eq!(draft_in(&trek, cx, None), (mock(), Some(home.clone())));
+        reports(&trek, cx, &home, AgentStatus::default());
+        assert_eq!(draft_in(&trek, cx, None), (mock(), None));
+        reports(&trek, cx, &home, signed_in(1., None));
+        assert_eq!(draft_in(&trek, cx, None), (mock(), Some(home.clone())));
+
+        // In the editor's composer a pick applies at once, and counts all the same.
+        trek.update(cx, |ws, cx| {
+            let prefs = Prefs {
+                effort: Effort::Medium,
+                ..ws.prefs_in(&Scope::Ide)
+            };
+            ws.pick_prefs_now_in(&Scope::Ide, prefs, cx);
+        });
+        let effort = trek.read(cx, |ws, _| ws.settings.general.default_effort);
+        assert_eq!(effort, Effort::Medium);
     });
 }
 

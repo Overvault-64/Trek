@@ -4073,7 +4073,8 @@ impl Workspace {
 
     /// Copy the default agent, account, model, effort and hand-holding from settings into the draft
     /// composer, so the next new thread starts with them. Only fields that changed in settings
-    /// since the last apply are copied; the draft's other picks (plan, fast) are kept.
+    /// since the last apply are copied; the draft's other picks (plan, fast) are kept, and so is
+    /// what was picked for the unsent thread on screen: the change may be a pick in another window.
     /// `save_settings` calls this on its own when the defaults change.
     pub fn apply_default_prefs(&mut self, cx: &mut Context<Self>) {
         let defaults = default_prefs_key(&self.settings);
@@ -4081,27 +4082,35 @@ impl Workspace {
             std::mem::replace(&mut self.applied_defaults, defaults.clone());
         let (agent, model, effort, hand, account) = defaults;
         let agent_id = AgentId::from_key(&agent);
+        let picks = match &self.route {
+            Route::Draft { project: Some(p) } => self.draft_picks.get(p).cloned(),
+            _ => None,
+        }
+        .unwrap_or_default();
+        let none = DraftPicks::default();
         // The editor's new chats start from the same defaults as the harness's drafts.
-        for p in [
-            &mut self.draft_prefs,
-            &mut self.ide_chat.draft_prefs,
-            &mut self.side_chat.draft_prefs,
+        for (p, picks) in [
+            (&mut self.draft_prefs, &picks),
+            (&mut self.ide_chat.draft_prefs, &none),
+            (&mut self.side_chat.draft_prefs, &none),
         ] {
-            if agent != old_agent && p.agent != agent_id {
+            let agent_picked = picks.agent.is_some();
+            if agent != old_agent && p.agent != agent_id && !agent_picked {
                 p.agent = agent_id.clone();
                 p.model = model.clone();
                 p.account = account.clone();
             }
-            if model != old_model {
+            // A model and an account are their agent's: a draft on another keeps its own.
+            if model != old_model && p.agent == agent_id && !agent_picked {
                 p.model = model.clone();
             }
-            if account != old_account && p.agent == agent_id {
+            if account != old_account && p.agent == agent_id && !agent_picked {
                 p.account = account.clone();
             }
-            if effort != old_effort {
+            if effort != old_effort && picks.effort.is_none() {
                 p.effort = effort;
             }
-            if hand != old_hand {
+            if hand != old_hand && picks.hand_holding.is_none() {
                 p.hand_holding = hand;
             }
         }
@@ -4896,9 +4905,7 @@ impl Workspace {
         let agent = (picks.agent)
             .filter(|(a, ..)| agent_there(a))
             .map(|(a, model, account)| {
-                let account = self
-                    .account_on(&a, account)
-                    .filter(|id| !self.account_signed_out(id));
+                let account = self.account_to_start_on(&a, account);
                 (a, model, account)
             });
         let unlocked = self.settings.permissions.full_access_unlocked;
@@ -4960,12 +4967,12 @@ impl Workspace {
         {
             p.hand_holding = HandHolding::Auto;
         }
-        let account = match g.last_selected {
-            true => g.default_account.clone(),
-            false => p.account.take(),
+        // (The project's own agent may not be the one the account is of.)
+        let p = &self.draft_prefs;
+        self.draft_prefs.account = match g.last_selected {
+            true => self.account_to_start_on(&p.agent, g.default_account.clone()),
+            false => self.account_on(&p.agent, p.account.clone()),
         };
-        // The project's own agent may not be the one the account is of.
-        self.draft_prefs.account = self.account_on(&self.draft_prefs.agent, account);
     }
 
     /// Run one of a project's actions in a terminal tab in `dir`: the project's folder (wherever

@@ -249,7 +249,7 @@ pub fn update_prefs<H: PickerHost>(host: &H, cx: &mut App, f: impl FnOnce(&mut P
         if holds {
             ws.pick_prefs_in(&scope, p, cx);
         } else {
-            ws.set_prefs_in(&scope, p, cx);
+            ws.pick_prefs_now_in(&scope, p, cx);
         }
     });
 }

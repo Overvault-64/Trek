@@ -502,7 +502,12 @@ pub fn cut_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stat
             }
             let text = text.clone();
             gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
-                div().id("whole-text").test_support().child(text.clone())
+                // (A tooltip is as wide as what's in it, and a command can be very long.)
+                div()
+                    .id("whole-text")
+                    .test_support()
+                    .max_w(px(480.))
+                    .child(text.clone())
             })
             .build(window, cx)
         })

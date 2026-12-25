@@ -201,6 +201,18 @@ fn a_cut_name_shows_whole_in_a_tooltip() {
             cx.notify();
         });
         assert!(hover(&trek, cx), "it's cut");
+        // However long, it's all in the window: on as many lines as it takes.
+        for title in ["npm run dev -- ".repeat(60), "x".repeat(900)] {
+            trek.update(cx, |ws, cx| {
+                let live = ws.live.get_mut(&id).expect("live");
+                live.background[0].task.title = title;
+                cx.notify();
+            });
+            assert!(hover(&trek, cx));
+            let tip = trek.bounds(cx, "whole-text").expect("the tooltip").size;
+            assert!(tip.width <= gpui_kit::px(480.), "{tip:?}");
+            assert!(tip.height > gpui_kit::px(60.), "{tip:?}");
+        }
     });
 }
 

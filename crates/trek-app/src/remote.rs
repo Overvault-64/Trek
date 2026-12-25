@@ -1390,13 +1390,7 @@ impl Workspace {
                 let _ = reply.send(Ok(()));
             }
             tr::HostRequest::SetPrefs { req, reply } => {
-                // A pick for one of this computer's threads, wherever the user made it.
-                let scope = crate::workspace::Scope::Thread(req.thread_id.clone());
-                let before = self.chosen_prefs_in(&scope);
-                let done = self.remote_set_prefs(req, cx);
-                let after = self.chosen_prefs_in(&scope);
-                self.note_picked(&before, &after, cx);
-                let _ = reply.send(done);
+                let _ = reply.send(self.remote_set_prefs(req, cx));
             }
             tr::HostRequest::ThreadAction {
                 req:
@@ -1725,11 +1719,12 @@ impl Workspace {
         }
         // Held, as the Mac's composer holds a pick of another agent: it moves with the next
         // message (with nothing said yet, it moves now). Unheld, as phones always moved it: now.
+        // Either way it's the user's pick, for one of this computer's threads.
         if req.hold {
-            self.choose_prefs_in(&scope, prefs, cx);
+            self.pick_prefs_in(&scope, prefs, cx);
             self.threads_gen += 1;
         } else {
-            self.set_prefs_in(&scope, prefs, cx);
+            self.pick_prefs_now_in(&scope, prefs, cx);
         }
         Ok(())
     }

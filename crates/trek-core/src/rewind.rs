@@ -100,7 +100,7 @@ pub fn answer_start(items: &[Item], asked: impl Fn(&Item) -> bool) -> usize {
     let said = (items[..last].iter())
         .rposition(|i| !user(i))
         .map_or(0, |ix| ix + 1);
-    let over = last < items.len();
+    let over = items[last..].iter().any(ends_turn);
     let worked = said.checked_sub(1).is_some_and(|ix| {
         matches!(
             items[ix],
@@ -443,6 +443,10 @@ mod tests {
         // Its own turn failed before it said anything, or is still on.
         assert_eq!(from(&[user("a"), said("1"), end(), user("b"), error()]), 4);
         assert_eq!(from(&[user("a"), said("1"), end(), user("b")]), 4);
+        // Trek's word on something else ends nothing: the turn goes on, and answers the message.
+        let notice = Item::Notice { text: "x".into() };
+        assert_eq!(from(&[user("a"), said("1"), user("b"), notice.clone()]), 3);
+        assert_eq!(from(&[user("a"), said("1"), user("b"), notice, end()]), 1);
     }
 
     #[test]
