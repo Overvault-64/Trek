@@ -127,8 +127,9 @@ jobs:
   #
   # Every platform's jobs have to have passed, Linux's (those with "Linux" in their names) asked for
   # by name: one of those failed, cancelled or skipped, and there is no release. A run that isn't
-  # enforced (a dry run, skip_ci_check) goes on; `linux` says no when all it found missing was
-  # Linux's jobs, and the Linux build then says why and makes nothing.
+  # enforced (a dry run, skip_ci_check) goes on and builds every platform, but for one case: CI
+  # passed and had skipped a Linux job, so `linux` says no and the Linux build makes nothing. (One
+  # that failed fails CI result with it, and tells the gate nothing of its own.)
   ci-passed:
     name: CI passed on this commit
     runs-on: ubuntu-latest

@@ -8,6 +8,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import sys
 import tarfile
 import tempfile
@@ -107,6 +108,13 @@ class Opened(unittest.TestCase):
     def test_a_program_that_cant_be_started(self):
         with self.assertRaises(OSError):
             op.opened([os.path.join(self.tmp, 'nothing')], V, tempfile.mkdtemp(dir=self.tmp))
+
+
+class Settings(unittest.TestCase):
+    def test_the_first_run_page_is_over_as_trek_counts_it(self):
+        with open(os.path.join(ROOT, 'crates', 'trek-core', 'src', 'settings.rs'), encoding='utf-8') as f:
+            now = re.search(r'pub const ONBOARDING_VERSION: u32 = (\d+);', f.read()).group(1)
+        self.assertIn(f'[onboarding]\ncompleted = true\nversion = {now}\n', op.SETTINGS)
 
 
 class Packages(unittest.TestCase):

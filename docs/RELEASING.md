@@ -774,14 +774,18 @@ part in it:
 - **CI.** The gate (`ci-passed`) wants a CI run of the commit's code ("The CI gate") that passed on
   every platform, and asks for the jobs with "Linux" in their names by that name: one that failed, was
   cancelled or was skipped, and nothing is built. The nightly and the beta gate ask the same. A run that
-  isn't enforced (a dry run, `skip_ci_check`) goes on; if all the gate found missing was Linux's jobs, the
-  `linux` ones stop at their first step.
+  isn't enforced (a dry run, `skip_ci_check`) goes on and builds every platform; only when CI passed but
+  had skipped a Linux job do the `linux` ones stop at their first step.
 - **The packages open.** Each `linux` job opens what it built before handing it on: the `.deb` installed
   with apt, the AppImage and the tarball, on a virtual screen (`script/linux/open-packages.py`; tests:
   `python3 script/tests/open-packages.py`). A package passes when Trek itself logs that its main window's
   first frame is painted and which version it is (`TREK_PERF=1`), and stays up without a panic. A check
   that can't run fails. It doesn't look at the picture, and says nothing about a system other than the runner's (Ubuntu 22.04, X11), or
   about a library the package forgot to ask for, since the runner has those the build needed.
+- **On clean systems.** `linux-packages.yml` finds such a library: on a pull request that changes what makes
+  or opens the packages, it builds them for x86_64 (unsigned, published nowhere) and opens them on Ubuntu
+  22.04, Ubuntu 24.04 and Debian 12 systems that have only what the `.deb` asks apt for. It is no part of a
+  release, and doesn't try Fedora or Arch, whose users have the AppImage and the tarball.
 - **The beta.** A beta without both Linux builds in its feed isn't promoted to stable (`published` in
   "The beta gate").
 - **The limit.** The Mac publishes as soon as its own build is done, so a Linux build that fails after that leaves the release out without Linux (as a Windows one leaves it without Windows) until the failed jobs are run again.
