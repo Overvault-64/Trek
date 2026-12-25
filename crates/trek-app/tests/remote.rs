@@ -1189,6 +1189,7 @@ fn a_phone_changes_only_the_settings_it_may() {
         let set = |change: tr::SettingsChange| {
             move |reply| tr::HostRequest::SetSettings { change, reply }
         };
+        trek.update(cx, |ws, _| ws.settings.general.last_selected = true);
         let s = ask(
             &trek,
             cx,
@@ -1220,6 +1221,10 @@ fn a_phone_changes_only_the_settings_it_may() {
             Some(format!("ntfy://ntfy.sh/{}", s.push.topic))
         );
         let mac = trek.read(cx, |ws, _| ws.settings.clone());
+        assert!(
+            !mac.general.last_selected,
+            "a default set there no longer follows the composer"
+        );
         assert_eq!(
             (
                 mac.general.default_effort,

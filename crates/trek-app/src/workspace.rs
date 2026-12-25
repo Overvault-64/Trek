@@ -2815,9 +2815,9 @@ pub struct Workspace {
     /// Where a file opened on its own (Agents mode, from the Explorer) goes back to when it's
     /// closed: the screen it was opened from.
     editor_back: Option<Route>,
-    /// Composer defaults as last copied into `draft_prefs` (agent, model, effort, hand-holding),
+    /// Composer defaults as last copied into `draft_prefs` (`default_prefs_key`),
     /// so `save_settings` can tell when the user changed them.
-    applied_defaults: (String, Option<String>, Effort, HandHolding),
+    applied_defaults: DefaultPrefs,
     /// Windows: whether the scheduled task that updates Trek while it's closed was last set up
     /// (`Some(true)`) or taken away, as Settings › Updates had it; `None` before it was.
     #[cfg(windows)]
@@ -3212,7 +3212,7 @@ impl Workspace {
             plan: false,
             fast: false,
             worktree: false,
-            account: None,
+            account: settings.general.default_account.clone(),
         };
         let store_for_loads = store.clone();
         let mut this = Self {
@@ -4063,16 +4063,15 @@ impl Workspace {
         .detach();
     }
 
-    /// Copy the default agent, model, effort and hand-holding from settings into the draft
+    /// Copy the default agent, account, model, effort and hand-holding from settings into the draft
     /// composer, so the next new thread starts with them. Only fields that changed in settings
     /// since the last apply are copied; the draft's other picks (plan, fast) are kept.
     /// `save_settings` calls this on its own when the defaults change.
     pub fn apply_default_prefs(&mut self, cx: &mut Context<Self>) {
-        let (agent, model, effort, hand) = default_prefs_key(&self.settings);
-        let (old_agent, old_model, old_effort, old_hand) = std::mem::replace(
-            &mut self.applied_defaults,
-            (agent.clone(), model.clone(), effort, hand),
-        );
+        let defaults = default_prefs_key(&self.settings);
+        let (old_agent, old_model, old_effort, old_hand, old_account) =
+            std::mem::replace(&mut self.applied_defaults, defaults.clone());
+        let (agent, model, effort, hand, account) = defaults;
         let agent_id = AgentId::from_key(&agent);
         // The editor's new chats start from the same defaults as the harness's drafts.
         for p in [
@@ -4083,9 +4082,13 @@ impl Workspace {
             if agent != old_agent && p.agent != agent_id {
                 p.agent = agent_id.clone();
                 p.model = model.clone();
+                p.account = account.clone();
             }
             if model != old_model {
                 p.model = model.clone();
+            }
+            if account != old_account && p.agent == agent_id {
+                p.account = account.clone();
             }
             if effort != old_effort {
                 p.effort = effort;
@@ -4584,6 +4587,9 @@ impl Workspace {
                 self.refresh_verification(&p.clone(), cx);
             }
         }
+        if route == (Route::Draft { project: None }) && self.route != route {
+            self.apply_last_selected();
+        }
         if route == Route::Settings(SettingsPage::Project) && self.route != route {
             // Shown as last recorded until the look through every project is back.
             self.refresh_all_verification(cx);
@@ -4937,6 +4943,11 @@ impl Workspace {
             && !self.settings.permissions.full_access_unlocked
         {
             p.hand_holding = HandHolding::Auto;
+        }
+        if g.last_selected {
+            // The project's own agent may not be the one the account is of.
+            let account = g.default_account.clone();
+            self.draft_prefs.account = self.account_on(&self.draft_prefs.agent, account);
         }
     }
 
@@ -14011,14 +14022,18 @@ fn hold_data_folder() -> bool {
     }
 }
 
+/// The default agent, model, effort, hand-holding and account.
+type DefaultPrefs = (String, Option<String>, Effort, HandHolding, Option<String>);
+
 /// The settings that seed a new thread's composer.
-fn default_prefs_key(s: &Settings) -> (String, Option<String>, Effort, HandHolding) {
+fn default_prefs_key(s: &Settings) -> DefaultPrefs {
     let g = &s.general;
     (
         g.default_agent.clone(),
         g.default_model.clone(),
         g.default_effort,
         g.hand_holding,
+        g.default_account.clone(),
     )
 }
 
