@@ -212,6 +212,7 @@ fn a_thread_on_another_agent_isnt_gone_on_with_while_the_bots_own_isnt_ready() {
         trek.update(cx, |ws, _| {
             let b = (ws.bots.bots.iter_mut()).find(|b| b.id == id).unwrap();
             b.trek.as_mut().unwrap().agent = Some(AgentId::ClaudeCode.key());
+            ws.settings.disabled_agents = vec![AgentId::ClaudeCode.key()];
         });
         assert!(
             trek.read(cx, |ws, _| ws.bot_cant_take(&id, false))
