@@ -55,7 +55,17 @@ const REHEARSED_FREE: &[&str] = &["Asking OpenCode which models are free…"];
 /// The isolated app and the tests never run a real installer or sign in to anything: they walk
 /// the stages, and the mock is the agent that's ready at the end.
 fn rehearsing() -> bool {
-    trek_core::paths::isolated() || cfg!(any(test, feature = "test-support"))
+    cfg!(any(test, feature = "test-support")) || (trek_core::paths::isolated() && !real_setup())
+}
+
+/// An isolated run that sets an agent up for real (`TREK_REAL_SETUP=1` with `--real-agents`), to
+/// see an install through on a clean computer. Only with a home of its own inside the run's data
+/// folder: an installer writes to the home folder, and the user's stays out of reach.
+fn real_setup() -> bool {
+    cfg!(feature = "shots")
+        && trek_core::paths::real_agents()
+        && std::env::var_os("TREK_REAL_SETUP").is_some_and(|v| v == "1")
+        && trek_core::paths::home().starts_with(trek_core::paths::data_dir())
 }
 
 /// What OpenCode last said it offers for nothing, for the models offered in place of one that
@@ -303,7 +313,7 @@ impl Workspace {
                     url: None,
                 });
                 // The isolated app's agent is made up: nothing may run on it.
-                self.connected(trek_core::paths::isolated(), cx);
+                self.connected(rehearsing(), cx);
                 return;
             }
         }
