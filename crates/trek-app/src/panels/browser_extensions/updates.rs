@@ -9,7 +9,7 @@
 //! lists, which arrive only with its updates, grew stale while sites changed their ads.
 
 use super::manifest::{self, Manifest};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trek_i18n::{Said, said, t};
@@ -32,7 +32,25 @@ pub struct State {
 pub struct Waiting {
     pub id: String,
     pub version: String,
+    #[serde(deserialize_with = "asks")]
     pub asks: Vec<Said>,
+}
+
+/// What an update asks, saved as plain English by earlier builds.
+fn asks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Said>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Ask {
+        Said(Said),
+        Text(String),
+    }
+    let asks = Vec::<Ask>::deserialize(d)?
+        .into_iter()
+        .map(|ask| match ask {
+            Ask::Said(said) => said,
+            Ask::Text(text) => text.into(),
+        });
+    Ok(asks.collect())
 }
 
 fn file(dir: &Path) -> PathBuf {
@@ -484,6 +502,16 @@ mod tests {
                 said!("browser-extension-manifest-changes", keys = "background"),
             ]
         );
+    }
+
+    #[test]
+    fn a_waiting_update_saved_as_plain_text_is_still_read() {
+        let read: State = serde_json::from_str(
+            r#"{"checked":7,"waiting":[{"id":"a","version":"2","asks":["Read your history"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(read.checked, 7);
+        assert_eq!(read.waiting[0].asks, [Said::from("Read your history")]);
     }
 
     #[test]
