@@ -149,8 +149,11 @@ fn the_kinds_have_the_room_of_the_list_of_bots_and_go_back_to_it() {
         press(&trek, cx, "shift-tab");
         press(&trek, cx, "down");
         assert!(read_out(&trek, cx).contains("Release scout, preview"));
+        // Space presses a button, and does nothing on the list.
+        press(&trek, cx, "space");
+        assert!(!trek.visible(cx, "hire-go"));
         press(&trek, cx, "tab");
-        press(&trek, cx, "enter");
+        press(&trek, cx, "space");
         assert!(trek.visible(cx, "hire-go"));
         click(&trek, cx, "hire-roles-all");
         press(&trek, cx, "escape");

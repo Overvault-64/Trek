@@ -2397,8 +2397,10 @@ impl BotsView {
             Some(b) => (b.platform == Platform::Muse, true),
             None => (false, self.shown_group(cx).is_some()),
         };
-        // In a narrow window the list of bots has the page, and no message box is drawn.
-        let listed = self.narrow() && self.fold.list;
+        // In a narrow window the list of bots has the page, and no message box is drawn. A bot
+        // opened from elsewhere takes the list's place in the next frame.
+        let opening = self.workspace.read(cx).bots.picks != self.picks;
+        let listed = self.narrow() && self.fold.list && !opening;
         if self.picking_kind() {
             self.kinds.focus.focus(window, cx);
         } else if listed

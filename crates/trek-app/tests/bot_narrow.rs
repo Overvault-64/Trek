@@ -350,6 +350,15 @@ fn with_room_the_list_and_the_page_are_side_by_side() {
         list(&trek, cx);
         trek.update(cx, |ws, cx| ws.open_bot(&wren, cx));
         opened(&trek, cx, "bot-chat");
+        // And its message box has the keys.
+        trek.type_text(cx, "mock:say Hello.");
+        trek.press(cx, "enter");
+        settle(&trek, cx);
+        let sent = trek.read(cx, |ws, _| {
+            let made = ws.bot(&wren).and_then(|b| b.trek.clone());
+            made.is_some_and(|t| !t.threads.is_empty())
+        });
+        assert!(sent, "typed in its chat");
     });
 }
 

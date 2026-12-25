@@ -145,14 +145,17 @@ impl BotsView {
     }
 
     fn kinds_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // A button in here that has the keys presses itself.
-        if event.keystroke.modifiers.modified() || !self.kinds.focus.is_focused(window) {
+        // A button in here that has the keys presses itself. The list's rows have none to press:
+        // a screen reader can put the keys on one.
+        let alone = self.preview_alone();
+        let ours = self.kinds.focus.is_focused(window)
+            || (!alone && self.kinds.focus.contains_focused(window, cx));
+        if event.keystroke.modifiers.modified() || !ours {
             return;
         }
         let Some(kind) = self.hiring.as_ref().map(|h| h.kind) else {
             return;
         };
-        let alone = self.preview_alone();
         match event.keystroke.key.as_str() {
             "enter" if self.narrow() && !alone => self.show_preview(true, cx),
             "enter" => self.make_kind(window, cx),
@@ -426,6 +429,11 @@ impl BotsView {
             // The list is the one Tab stop; the arrow keys go between its rows.
             .focusable()
             .tab_stop(false)
+            // Any press leaves the keys on the list, also one that isn't a click.
+            .on_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.kinds.focus.focus(window, cx);
+                window.prevent_default();
+            }))
             .role(Role::ListBoxOption)
             .aria_label(match starter {
                 true => format!("{}: {}. Good first bot", r.title, r.short),
@@ -434,7 +442,9 @@ impl BotsView {
             .aria_selected(on)
             .aria_position_in_set(place)
             .aria_size_of_set(all)
-            .when(on, |el| el.aria_active_descendant())
+            .when(on && self.kinds.focus.is_focused(window), |el| {
+                el.aria_active_descendant()
+            })
             .relative()
             .w_full()
             .flex_none()
@@ -574,6 +584,10 @@ impl BotsView {
                     .child(caption("You can change everything about it.", cx)),
             );
         v_flex()
+            // With the keys on it in a narrow window, it's what a screen reader is on.
+            .id("hire-preview-pane")
+            .role(Role::Group)
+            .aria_label(format!("{}, preview", r.title))
             .flex_1()
             .min_w_0()
             .h_full()
@@ -611,8 +625,6 @@ impl BotsView {
                 div()
                     .id("hire-preview")
                     .test_support()
-                    .role(Role::Group)
-                    .aria_label(format!("{}, preview", r.title))
                     .flex_1()
                     .min_h_0()
                     .w_full()
