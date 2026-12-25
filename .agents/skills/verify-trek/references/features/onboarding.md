@@ -30,7 +30,7 @@ First launch; **Settings → Get Set Up** (or the card under a new thread); **Se
 ./.agents/skills/verify-trek/scripts/trek-dev open settings:get-set-up         # the checklist
 ./.agents/skills/verify-trek/scripts/trek-dev control setup-demo no-agent      # the new-thread screen with no agent ready (also signed-out, signed-in, turned-off, others, installing, install-failed, sign-in, signing-in, failed, free, free-installing, free-choose, free-install-failed, free-failed, openrouter, openrouter-failed, off)
 ./.agents/skills/verify-trek/scripts/trek-dev control sign-in-demo claude-code # a thread whose turn failed on a lost login: its Sign in button (also codex)
-./.agents/skills/verify-trek/scripts/trek-dev control free-model-demo          # a thread whose turn failed on a free OpenCode model: another one, or other ways to start (also limit, and none: OpenCode with no model named and none to start on)
+./.agents/skills/verify-trek/scripts/trek-dev control free-model-demo          # a thread whose turn failed on a free OpenCode model: another one, or other ways to start (also limit, and none: OpenCode with no model named and none to start on; start the app with `XDG_CONFIG_HOME` at an empty folder if your own OpenCode config names a model, as that one is used then)
 ./.agents/skills/verify-trek/scripts/trek-dev control ask computer-use         # a permission card (dictation, banners, protected-folder; ask off)
 ./.agents/skills/verify-trek/scripts/trek-dev send "mock:computer-refused"     # a computer-use call refused: the card by itself (mock:protected for Full Disk Access)
 ./.agents/skills/verify-trek/scripts/trek-dev screenshot onboarding-agents
