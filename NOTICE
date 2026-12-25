@@ -45,8 +45,8 @@ Third-party materials bundled in this repository:
   theirs is included. The element outline with refs for agents (crates/trek-mcp/src/phone.rs,
   ios/TrekDriver/Driver/Elements.swift) follows the shape of terminal-phone (Govijr,
   github.com/govijr/terminal-phone), MIT.
-* Dictation on Windows (crates/trek-dictate/src/windows), and watch_video's transcripts there
-  (crates/trek-mcp), run whisper.cpp (The ggml authors, github.com/ggml-org/whisper.cpp), MIT,
+* Dictation on Windows and Linux (crates/trek-dictate/src/local), and watch_video's transcripts
+  there (crates/trek-mcp), run whisper.cpp (The ggml authors, github.com/ggml-org/whisper.cpp), MIT,
   compiled into Trek through the whisper-rs crates (Unlicense). vendor/whisper-rs-sys is a
   patched copy of whisper-rs-sys 0.15 with the whisper.cpp sources it carries, their GPU
   backends left out (vendor/whisper-rs-sys/whisper.cpp/LICENSE). The speech model dictation

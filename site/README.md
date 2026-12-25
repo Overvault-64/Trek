@@ -146,7 +146,7 @@ names a mock agent. Check that again whenever a picture is replaced. The example
 | File in `assets/img/` | What it is | How it is shown |
 |---|---|---|
 | `ask/*` | The app's real captures, Paper and Night, 2x with half-size `@1x` copies; where each came from is in `script/site/ask/README.md` | The home and compare pages |
-| `og.jpg` | The share image, 1200 by 630 px: the headline over the character field, one line ending in the ember dot, drawn from the page itself by `script/site/make_og.mjs` | In link previews |
+| `og.jpg` | The share image, 1200 by 630 px: the first screen’s headline over the top of Trek’s window, drawn from the page itself by `script/site/make_og.mjs` | In link previews |
 | `mark.svg`, the icons, `favicon.*`, `apple-touch-icon.png` | The shipping mark. `mark.svg` is the only copy of its shape; `script/site/make_icons.py` draws the icons from it | The bar, the footer, the browser and the web manifest |
 
 **Trek's window on the home page** is real captures, one per state, with places in it that answer

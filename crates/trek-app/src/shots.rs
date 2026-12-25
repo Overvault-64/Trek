@@ -3817,6 +3817,8 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
         // Voice input without a pointer: `dictate` runs the mic button's real path (permission
         // prompts included); `dictate-file <path>` skips the mic and transcribes the file;
         // `dictate-demo [text]` opens voice mode with neither (`text` as heard so far).
+        // `dictate has <word>…` checks a take's words are in the composer, whatever their capitals
+        // and stops, and empties it.
         let main = ws
             .read(cx)
             .main_window
@@ -3830,7 +3832,19 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 anyhow::bail!("{verb}: no Trek window");
             };
             let composer = trek.read(cx).composer.clone();
-            if verb == "dictate" {
+            if let Some(words) = arg.strip_prefix("has ").filter(|_| verb == "dictate") {
+                let text = composer.read(cx).text(cx);
+                let said = text.to_lowercase();
+                let missing: Vec<&str> = words
+                    .split_whitespace()
+                    .filter(|w| !said.contains(&w.to_lowercase()))
+                    .collect();
+                anyhow::ensure!(
+                    missing.is_empty(),
+                    "dictate has: no {missing:?} in what was heard: {text:?}"
+                );
+                composer.update(cx, |c, cx| c.set_text("", window, cx));
+            } else if verb == "dictate" {
                 composer.update(cx, |c, cx| c.dictate(window, cx));
             } else if verb == "dictate-demo" {
                 composer.update(cx, |c, cx| c.dictate_demo(arg, window, cx));

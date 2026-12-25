@@ -1,7 +1,8 @@
 //! Dictation on Windows, by one of two engines (`Engine`):
 //!
-//! - **On this PC** (`local`): Whisper over the microphone, as WASAPI records it, its speech
-//!   model downloaded the first time the mic is clicked. It's what a Trek without package
+//! - **On this PC** (`crate::local`, which Linux dictates with too): Whisper over the microphone,
+//!   as WASAPI records it (`capture`), its speech model downloaded (`http`) the first time the
+//!   mic is clicked. It's what a Trek without package
 //!   identity dictates with (Trek as unpacked, or installed by its setup): Windows' own
 //!   recognizer listens for such a process but never answers it (seen live on Windows 11: the
 //!   microphone's level moving for half a minute with no word back and no end to the session,
@@ -20,20 +21,15 @@
 //! model's download), so every way of failing to start is said before the waveform shows;
 //! `start` takes the open recording.
 //!
-//! What's decided from what Windows and Whisper say (`logic`, `hints`, `audio`, `transcript`,
-//! `model`'s decisions) is plain code every platform's tests run.
+//! What's decided from what Windows says (`logic`, `hints`) is plain code every platform's tests
+//! run, as `crate::local`'s decisions are.
 
-pub mod audio;
 #[cfg(windows)]
 pub mod capture;
 pub mod hints;
 #[cfg(windows)]
-pub mod local;
+pub mod http;
 pub mod logic;
-pub mod model;
-pub mod transcript;
-#[cfg(windows)]
-pub mod whisper;
 #[cfg(windows)]
 pub mod winrt;
 
@@ -43,7 +39,8 @@ pub use self::live::*;
 #[cfg(windows)]
 mod live {
     use super::logic::{MICROPHONE_PAGE, Problem, SPEECH_PAGE};
-    use super::{hints, local, winrt};
+    use super::{hints, winrt};
+    use crate::local::engine as local;
     use crate::names::Names;
     use crate::{Access, Heard, Progress};
     use async_channel::Sender;
@@ -161,10 +158,19 @@ mod live {
         Problem::CantRun.sentence()
     }
 
+    /// The model downloads as the mic is first clicked, its progress in the voice row and ✕ to
+    /// stop it.
+    pub(crate) const ASKS_FIRST: bool = false;
+
+    /// What the composer says of a problem here.
+    pub(crate) fn say(problem: &Problem) -> String {
+        problem.sentence()
+    }
+
     /// What a problem calls for beyond its sentence: one that lasts sets Windows' recognizer
     /// aside for the rest of the session, and a privacy switch that's off opens its page in
     /// Settings, the first time in a session it's in the way.
-    pub(super) fn settle(problem: &Problem) {
+    pub(crate) fn settle(problem: &Problem) {
         if problem.lasting()
             && let Ok(mut gone) = GONE.lock()
         {
@@ -256,6 +262,14 @@ mod live {
     /// The on-device engine's speech model, where it's the engine.
     pub fn model() -> Option<crate::Model> {
         (engine() == Engine::Local).then(local::model)
+    }
+
+    pub fn offer() -> Option<crate::Model> {
+        local::offer()
+    }
+
+    pub fn agree() {
+        local::agree()
     }
 
     pub fn remove_model() -> Result<(), String> {
@@ -371,4 +385,4 @@ mod live {
 }
 
 #[cfg(windows)]
-use self::live::settle;
+pub(crate) use self::live::{ASKS_FIRST, say, settle};

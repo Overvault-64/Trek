@@ -358,8 +358,9 @@ pub fn run() {
     logging::init();
     // Sentry, with the user's yes: after the log, so its panic hook goes first.
     trek_telemetry::crashes::start(&trek_core::paths::data_dir(), &logging::log_dir());
-    // Dictation keeps a speech model of its own on Windows: `dictation/` in the local data folder,
-    // which a roaming profile doesn't carry between PCs (it downloads again wherever it's needed).
+    // Dictation keeps a speech model of its own on Windows and Linux: `dictation/` in the local data
+    // folder, which on Windows a roaming profile doesn't carry between PCs (it downloads again
+    // wherever it's needed).
     dictate::keep_data_in(trek_core::paths::local_data_dir);
 
     // On Windows, one Trek per data folder: a second launch hands its links and paths to the
