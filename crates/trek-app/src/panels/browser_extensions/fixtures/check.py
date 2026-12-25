@@ -368,8 +368,7 @@ def optional_and_row(scratch):
     check("an optional scripting permission is withheld too", row.get("scripting_withheld") is True, row)
     check("and there is no chrome.scripting to start", has_scripting() == "undefined", row)
 
-    # The ordinary permission request isn't the way to it: whatever WebKit reports, the permission
-    # stays withheld natively, so the extension gets no chrome.scripting from asking.
+    # The ordinary permission request isn't the way to it: the row is (below).
     ext(f"chrome.runtime.sendMessage({json.dumps('ask')})", OID)
     for _ in range(20):
         try:
@@ -380,6 +379,9 @@ def optional_and_row(scratch):
             break
         time.sleep(0.5)
     check("asking the ordinary way leaves no chrome.scripting", has_scripting() == "undefined", got)
+    # Nor in a page of its own opened since.
+    fresh = ext("Promise.resolve(typeof chrome.scripting)", OID)
+    check("nor in a page opened after", fresh.get("ok") == "undefined", fresh)
     # And a reload doesn't turn it on either: the row is the only way (below).
     control("ext-off", OID)
     time.sleep(2)
@@ -398,8 +400,43 @@ def optional_and_row(scratch):
     row = opt_row()
     check("the row takes it back again", has_scripting() == "undefined" and row.get("scripting_withheld") is True, row)
     check("and no longer offers the way back", not row.get("scripting_revocable"), row)
+    the_last_answer_holds(folder, scratch)
     control("ext-remove", OID)
     time.sleep(2)
+
+
+def the_last_answer_holds(folder, scratch):
+    """Installed again, the Install card's answer is the one that holds, over the last install's and
+    from another folder too; a yes from before the card asked is asked for again."""
+    def state():
+        time.sleep(5)
+        row = opt_row()
+        return [has_scripting(), row.get("scripting_withheld"), row.get("scripting_revocable")]
+
+    yes, no = ["object", False, True], ["undefined", True, False]
+    elsewhere = os.path.join(scratch, "opt-elsewhere")
+    shutil.copytree(folder, elsewhere)
+    for name, again in (("installed again", folder), ("from another folder", elsewhere)):
+        control("ext-install", folder + " +scripting")
+        got = state()
+        control("ext-install", again)
+        got = [got, state()]
+        check(f"{name} with the switch off, an earlier yes is gone", got == [yes, no], got)
+
+    # As a Trek from before the card asked kept it: among what the ordinary question allowed.
+    control("ext-off", OID)
+    time.sleep(2)
+    path = os.path.join(DATA, "browser-extensions", "extensions.json")
+    with open(path) as f:
+        kept = json.load(f)
+    for e in kept:
+        if e["id"] == OID:
+            e["allowed"] = ["scripting"]
+    with open(path, "w") as f:
+        json.dump(kept, f)
+    control("ext-on", OID)
+    got = state()
+    check("a yes from before the card asked is asked for again", got == no, got)
 
 
 def main():

@@ -2527,8 +2527,7 @@ mod tests {
             ("manifest.json", r#"{"name":"x","manifest_version":3}"#),
             ("js/content.js", "1"),
             ("_metadata/verified_contents.json", "[]"),
-            // A mark only Trek writes, inside the package: it must not survive unpacking, or a
-            // hand-installed copy would pass for one from a store (`updates::from_a_store`).
+            // The store's mark is Trek's alone to write: a package's own goes as it's unpacked.
             (super::updates::STORE_MARK, ""),
         ]);
         unpack_crx(&crx3(&zip), &dest).unwrap();

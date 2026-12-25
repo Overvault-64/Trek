@@ -1,11 +1,10 @@
-// Added by Trek: a script an extension registers has to name sites, as in Chrome (WebKit takes
-// other addresses in `matches` too). It goes before anything of the
-// extension's own: in its worker with the shim, in its pages from Trek (webkit.rs, `guard`).
+// Added by Trek: a script an extension registers has to name sites, as in Chrome. It goes before
+// anything of the extension's own: in its worker with the shim, in its pages from Trek
+// (webkit.rs, `guard`).
 (() => {
   const api = globalThis.chrome && globalThis.chrome.scripting;
   if (!api) return;
-  // Kept from here on: what the extension makes of these later doesn't matter. Nor what it adds
-  // to `Object.prototype` and `Array.prototype`: only a list's own entries are read, by index.
+  // Kept from here on; of a list only its own entries are read, by index.
   const { apply, defineProperty, getOwnPropertyDescriptor, getPrototypeOf } = Reflect;
   const { parse, stringify } = JSON;
   const { isArray } = Array;
@@ -16,8 +15,7 @@
   const top = Object.prototype;
   // WebKit makes the object again once nothing holds it, without what's added here.
   try { defineProperty(globalThis, Symbol('trek'), { value: api, enumerable: false, writable: false, configurable: false }); } catch {}
-  // Whether `matches` (a list with nothing behind it that answers differently the next time) is
-  // of sites alone.
+  // Whether `matches` is a list of sites alone.
   const ofSites = (matches) => {
     if (!isArray(matches)) return false;
     for (let i = 0; i < matches.length; i++) {
@@ -26,9 +24,8 @@
     }
     return true;
   };
-  // Shuts what was looked at: WebKit reads it next, running what the extension added to
-  // `Object.prototype` as it does (a getter, `toJSON`), which finds nothing to change or answer.
-  // (With no prototype at all WebKit leaves a script out without a word.)
+  // Freezes what was looked at, so WebKit reads the same. (With no prototype at all WebKit leaves
+  // a script out without a word.)
   const nothing = { __proto__: null, value: undefined, enumerable: false, writable: false, configurable: false };
   const shut = (object, ...names) => {
     for (let i = 0; i < names.length; i++) defineProperty(object, names[i], nothing);

@@ -578,9 +578,8 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
 
 /// Whether extension `entry` may hold the `scripting` permission (see where it's granted). True
 /// when the user allowed it (`script_ok`, set on the Install card or the Extensions page's row),
-/// and for a starter from its store. A hand-installed copy is never a starter: it keeps its own
-/// folder (`folder.is_some()`), and a folder or file that only claims a starter's id carries no
-/// store mark, so neither a planted mark nor a matching id alone counts as one.
+/// and for a starter from its store. A copy installed by hand is never a starter: only Trek marks
+/// an extension as a store's, as it downloads it.
 pub(super) fn may_script(entry: &registry::Installed) -> bool {
     entry.script_ok
         || (entry.folder.is_none()
@@ -596,11 +595,9 @@ pub(super) fn may_script_id(id: &str) -> bool {
         .is_some_and(may_script)
 }
 
-/// Refuse extension `ctx` the other extensions' addresses, whatever sites it has: WebKit counts
-/// those among "all sites", in a tab and in a frame in a site's page alike, and would run its
-/// scripts there with the other extension's own APIs. Its own pages are its own regardless.
-/// `others` are denied by name as well: what an extension may do on "all sites" (inserted
-/// styles, scripts it registers) goes before a refusal of all extensions, not of one.
+/// Refuse extension `ctx` the other extensions' addresses, whatever sites it has: "all sites" is
+/// sites, in a tab and in a frame in a site's page alike. Its own pages are its own regardless.
+/// `others` are denied by name as well as all together.
 fn keep_apart<'a>(ctx: &WKWebExtensionContext, others: impl Iterator<Item = &'a str>) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;

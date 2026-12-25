@@ -778,8 +778,8 @@ mod tests {
         assert!(!text.contains(ADDED_KEY) && text.contains("cookies"));
     }
 
-    /// A script goes on sites: `matches` with an extension's address is refused, whatever the
-    /// extension does to what the check runs on, and what's looked at is what WebKit gets.
+    /// A script goes on sites: `matches` with an extension's address is refused, and what's looked
+    /// at is what WebKit gets.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_script_an_extension_registers_runs_on_sites_only() {
@@ -812,7 +812,6 @@ mod tests {
                 const matches = { toJSON: () => (asked++ ? ['chrome-extension://*/*'] : ['https://b.example/*']) };
                 got.push(await said('registerContentScripts', matches));
                 JSON.stringify = stringify;
-                // Whatever it adds to every list and object, too.
                 const bad = ['chrome-extension://*/*'];
                 let reads = 0;
                 Object.defineProperty(Array.prototype, 'toJSON', { configurable: true, value() { return reads++ % 2 ? [] : Array.from(this); } });
@@ -823,7 +822,6 @@ mod tests {
                 delete Object.prototype.matches;
                 got.push(await Promise.resolve(chrome.scripting.registerContentScripts({ length: 0, 0: { id: 'a', matches: bad } })).catch((e) => e.name));
                 got.push(await said('registerContentScripts', { length: 1, 0: bad[0] }));
-                // Nor can what WebKit runs as it reads the script change it by then.
                 Object.defineProperty(Object.prototype, 'toJSON', { configurable: true, value() { return this.id ? { ...this, matches: bad } : this; } });
                 const late = [{ id: 'a', matches: ['https://d.example/*'] }];
                 Object.defineProperty(late[0], 'toJSON', { value: undefined });
