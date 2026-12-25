@@ -457,17 +457,27 @@ pub trait Tip: StatefulInteractiveElement + Sized {
 impl<E: StatefulInteractiveElement> Tip for E {}
 
 /// One line of `text`, cut short with an ellipsis where it doesn't fit, and only then with its
-/// whole text in a tooltip.
+/// whole text in a tooltip. Text of several lines (a script Codex runs) is drawn on the one, and
+/// is in the tooltip as written.
 pub fn cut_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     let text: SharedString = text.into();
+    // A line is all `shape_line` measures.
+    let line: SharedString = match text.contains(['\n', '\r']) {
+        true => (text.split(['\n', '\r']).map(str::trim))
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .into(),
+        false => text.clone(),
+    };
     let cut = std::rc::Rc::new(std::cell::Cell::new(false));
-    let (measured, seen) = (text.clone(), cut.clone());
+    let (measured, seen) = (line.clone(), cut.clone());
     div()
         .id(id)
         .relative()
         .min_w_0()
         .truncate()
-        .child(text.clone())
+        .child(line)
         // Over the text, as wide as it's given: what the text would take, set in its own style.
         .child(
             canvas(

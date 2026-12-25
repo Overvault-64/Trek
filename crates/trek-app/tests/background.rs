@@ -204,6 +204,34 @@ fn a_cut_name_shows_whole_in_a_tooltip() {
     });
 }
 
+/// Codex names what it runs by the command itself, which may be a script of several lines: the row
+/// is one line, as tall as any other, and its tooltip has the script as written.
+#[test]
+fn a_name_of_several_lines_is_drawn_on_one() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "mock:server");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        let row = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.bounds(cx, ("bg-name", 0usize))
+                .expect("the row")
+                .size
+                .height
+        };
+        let one_line = row(&trek, cx);
+        for title in ["cat <<'EOF'\none\r\ntwo\rEOF", "\n\n"] {
+            trek.update(cx, |ws, cx| {
+                let live = ws.live.get_mut(&id).expect("live");
+                live.background[0].task.title = title.into();
+                cx.notify();
+            });
+            trek.render(cx);
+            assert_eq!(row(&trek, cx), one_line, "{title:?}");
+        }
+    });
+}
+
 #[test]
 fn background_work_that_ends_quietly_changes_nothing() {
     run(async |cx| {
