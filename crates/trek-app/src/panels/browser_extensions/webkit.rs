@@ -396,7 +396,7 @@ fn load(entry: registry::Installed) {
             if let Err(e) = compat::copy(&folder, &copy) {
                 with(|s| {
                     s.loading.remove(&entry.id);
-                    let why = format!("Its folder can't be read ({e}).");
+                    let why = said!("browser-extension-folder-unreadable", error = e.to_string());
                     s.failed.insert(entry.id.clone(), why);
                 });
                 changed();
@@ -473,7 +473,7 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
     let manifest = channel::to_json(&manifest);
     if let Err(why) = match manifest.is_object() {
         true => compat::fits(&manifest),
-        false => Err("WebKit couldn't read its manifest.".to_string()),
+        false => Err(said!("browser-extension-manifest-unreadable")),
     } {
         with(|s| s.failed.insert(entry.id.clone(), why));
         changed();
@@ -1434,7 +1434,7 @@ fn set_scripting(id: &str, allow: bool) -> Result<(), String> {
         }
     });
     let Some(entry) = registry::load(&dir).into_iter().find(|e| e.id == id) else {
-        return Err("That extension is gone.".to_string());
+        return Err(t!("browser-extension-gone"));
     };
     unload(id);
     with(|s| s.failed.remove(id));
@@ -1645,8 +1645,8 @@ fn clear_removed() {
                 let waiting = s.reloads.len();
                 s.reloads.retain(|e| e.id != ext);
                 if s.reloads.len() != waiting {
-                    let why = "What was stored before it was removed couldn't be cleared. Turn it off and on to try again.";
-                    s.failed.insert(ext.clone(), why.to_string());
+                    s.failed
+                        .insert(ext.clone(), said!("browser-extension-not-cleared"));
                 }
             });
             changed();

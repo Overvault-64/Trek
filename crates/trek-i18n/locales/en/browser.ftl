@@ -353,6 +353,14 @@ browser-extension-manifest-changes = its manifest changes: { $keys }
 browser-extension-update-waits = Version { $version } is out, and asks for more: { $asks }. Install it again from the store to allow that.
 browser-extension-folder-gone = Its folder is gone.
 browser-extension-unreadable = WebKit couldn't read it.
+browser-extension-translated-part = Its manifest has a translated text for “{ $part }”: only what's shown can be one.
+browser-extension-background-outside = Its background script is outside its own folder.
+browser-extension-background-unreadable = Its background can't be read ({ $error }).
+browser-extension-background-odd = Its background doesn't start as Trek has it start. Remove it and install it again.
+browser-extension-asks-other-pages = It asks to run inside other extensions' pages.
+browser-extension-folder-unreadable = Its folder can't be read ({ $error }).
+browser-extension-manifest-unreadable = WebKit couldn't read its manifest.
+browser-extension-not-cleared = What was stored before it was removed couldn't be cleared. Turn it off and on to try again.
 browser-extensions-need-macos = Extensions need macOS 15.4 or later.
 browser-extension-sign-in = { $name }: sign in
 
@@ -387,6 +395,7 @@ browser-extensions-old-webview2 = This WebView2 can't run extensions: update the
 browser-extensions-not-listed = WebView2 listed nothing.
 browser-extension-not-added = WebView2 added nothing.
 browser-extension-gone = That extension is gone.
+browser-extension-from-store = { $name } is installed from an extension store. Remove it first to install it from here.
 browser-extensions-no-view = Open a page in the Browser first.
 browser-extensions-none-here = This Browser runs no extensions.
 browser-extensions-summary = Chrome Web Store extensions in the Browser: find, install and manage them on its { settings-extensions } page (also in the Browser's ⋯ menu).
@@ -414,6 +423,12 @@ browser-extension-installed = Installed
 browser-extension-install-ask = Install { $name }?
 browser-extension-asks-nothing = It asks for no permissions.
 browser-extension-will = It will be able to:
+browser-extension-apart = It can't read your other extensions. That's off so it can't see your password manager and the like; it still works on websites. Some of its features may need it.
+browser-extension-let-read = Let it read other extensions
+browser-extension-reads-others = It can read your other extensions, which you allowed. Stop it if you'd rather it couldn't see your password manager and the like.
+browser-extension-stop-reading = Stop it reading other extensions
+browser-extension-let-read-ask = Let it read your other extensions
+browser-extension-let-read-note = It could read what you do on other extensions' pages, your password manager among them. Leave this off unless you trust it; it still works on websites.
 browser-extension-ads-note = { -os.kind ->
     [windows] That reach is what lets it hide ads inside pages, not only stop them loading. It blocks in its recommended mode (Optimal) on every site from the next page you open.
    *[other] That reach is what lets it hide ads inside pages, not only stop them loading. It blocks in its recommended mode (Optimal) on every site from the next page you open; its button beside the address changes the mode for a site.

@@ -207,7 +207,7 @@ pub fn unpack_crx(bytes: &[u8], dest: &Path) -> Result<(), String> {
     // Before the user is asked about it, or it goes in place of an earlier version.
     if let Err(e) = compat::allowed(&staging).and_then(|()| compat::forget_added(&staging)) {
         let _ = std::fs::remove_dir_all(&staging);
-        return Err(e);
+        return Err(e.shown().into_owned());
     }
     let _ = std::fs::remove_dir_all(dest);
     std::fs::rename(&staging, dest).map_err(|e| e.to_string())
@@ -530,11 +530,11 @@ mod backend {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     pub fn permit_scripting(_: Option<&wry::WebView>, _: String) -> Reply<()> {
-        now(Err("This Browser runs no extensions.".into()))
+        now(Err(t!("browser-extensions-none-here")))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     pub fn forbid_scripting(_: Option<&wry::WebView>, _: String) -> Reply<()> {
-        now(Err("This Browser runs no extensions.".into()))
+        now(Err(t!("browser-extensions-none-here")))
     }
 }
 
@@ -1136,9 +1136,9 @@ fn settle(folder: &Path, m: &manifest::Manifest) -> Result<(PathBuf, String), St
     // stored: only a store, whose packages are checked for who signed them, puts one in place
     // of a store's.
     if updates::from_a_store(&dest) && !(incoming && updates::from_a_store(folder)) {
-        return Err(format!(
-            "{} is installed from an extension store. Remove it first to install it from here.",
-            manifest::read(&dest).map(|m| m.name).unwrap_or(id)
+        return Err(t!(
+            "browser-extension-from-store",
+            name = manifest::read(&dest).map(|m| m.name).unwrap_or(id)
         ));
     }
     if incoming {
@@ -1520,13 +1520,17 @@ impl ExtensionsPage {
     /// Let extension `id` read other extensions (grant it `scripting`) and load it again.
     fn allow_scripting(&mut self, id: String, cx: &mut Context<Self>) {
         let reply = backend::permit_scripting(self.raw(cx), id);
-        self.run("Saving…", reply, cx, |this, (), cx| this.refresh(cx));
+        self.run(said!("connections-saving"), reply, cx, |this, (), cx| {
+            this.refresh(cx)
+        });
     }
 
     /// Take back extension `id`'s leave to read other extensions and load it again.
     fn forbid_scripting(&mut self, id: String, cx: &mut Context<Self>) {
         let reply = backend::forbid_scripting(self.raw(cx), id);
-        self.run("Saving…", reply, cx, |this, (), cx| this.refresh(cx));
+        self.run(said!("connections-saving"), reply, cx, |this, (), cx| {
+            this.refresh(cx)
+        });
     }
 
     /// Turn extension `id` on or off (`Some`), or remove it (`None`).
@@ -1752,38 +1756,30 @@ impl ExtensionsPage {
                             }))
                         })
                         .when(ext.scripting_withheld, |el| {
-                            el.child(div().pt(px(4.)).child(
-                                "It can't read your other extensions. That's off so it \
-                                         can't see your password manager and the like; it still \
-                                         works on websites. Some of its features may need it.",
-                            ))
-                            .child(
-                                Button::new(("browser-extension-allow-scripting", ix))
-                                    .small()
-                                    .ghost()
-                                    .label("Let it read other extensions")
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.allow_scripting(allow_id.clone(), cx)
-                                    })),
-                            )
+                            el.child(div().pt(px(4.)).child(t!("browser-extension-apart")))
+                                .child(
+                                    Button::new(("browser-extension-allow-scripting", ix))
+                                        .small()
+                                        .ghost()
+                                        .label(t!("browser-extension-let-read"))
+                                        .disabled(busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.allow_scripting(allow_id.clone(), cx)
+                                        })),
+                                )
                         })
                         .when(ext.scripting_revocable, |el| {
-                            el.child(div().pt(px(4.)).child(
-                                "It can read your other extensions, which you allowed. \
-                                         Stop it if you'd rather it couldn't see your password \
-                                         manager and the like.",
-                            ))
-                            .child(
-                                Button::new(("browser-extension-forbid-scripting", ix))
-                                    .small()
-                                    .ghost()
-                                    .label("Stop it reading other extensions")
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.forbid_scripting(revoke_id.clone(), cx)
-                                    })),
-                            )
+                            el.child(div().pt(px(4.)).child(t!("browser-extension-reads-others")))
+                                .child(
+                                    Button::new(("browser-extension-forbid-scripting", ix))
+                                        .small()
+                                        .ghost()
+                                        .label(t!("browser-extension-stop-reading"))
+                                        .disabled(busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.forbid_scripting(revoke_id.clone(), cx)
+                                        })),
+                                )
                         }),
                 )
             })
@@ -1956,17 +1952,13 @@ impl ExtensionsPage {
                                 .child(
                                     div()
                                         .text_size(to_rems(text::META))
-                                        .child("Let it read your other extensions"),
+                                        .child(t!("browser-extension-let-read-ask")),
                                 )
                                 .child(
                                     div()
                                         .text_size(to_rems(text::META))
                                         .text_color(crate::palette::caution(cx))
-                                        .child(
-                                            "It could read what you do on other extensions' \
-                                             pages, your password manager among them. Leave this \
-                                             off unless you trust it; it still works on websites.",
-                                        ),
+                                        .child(t!("browser-extension-let-read-note")),
                                 ),
                         ),
                 )
