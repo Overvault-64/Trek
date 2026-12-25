@@ -42,6 +42,7 @@ use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use trek_i18n::{Said, said, t};
 
 /// Whether this macOS has WebKit's extensions (15.4 and later).
 pub fn supported() -> bool {
@@ -57,7 +58,7 @@ struct State {
     /// Loaded extensions, by id.
     contexts: HashMap<String, Retained<WKWebExtensionContext>>,
     /// Why an extension didn't load, by id.
-    failed: HashMap<String, String>,
+    failed: HashMap<String, Said>,
     /// Each loaded extension's toolbar icon, from its manifest (read once, not as it draws).
     icons: HashMap<String, Option<PathBuf>>,
     /// Each loaded extension's place in the installed list (its toolbar button's).
@@ -383,7 +384,7 @@ fn load(entry: registry::Installed) {
     if let Err(why) = compat::allowed(&folder) {
         with(|s| {
             s.loading.remove(&entry.id);
-            s.failed.insert(entry.id.clone(), why);
+            s.failed.insert(entry.id.clone(), why.into());
         });
         changed();
         return;
@@ -396,7 +397,7 @@ fn load(entry: registry::Installed) {
                 with(|s| {
                     s.loading.remove(&entry.id);
                     let why = format!("Its folder can't be read ({e}).");
-                    s.failed.insert(entry.id.clone(), why);
+                    s.failed.insert(entry.id.clone(), why.into());
                 });
                 changed();
                 return;
@@ -404,7 +405,7 @@ fn load(entry: registry::Installed) {
             if let Err(why) = compat::forget_added(&copy) {
                 with(|s| {
                     s.loading.remove(&entry.id);
-                    s.failed.insert(entry.id.clone(), why);
+                    s.failed.insert(entry.id.clone(), why.into());
                 });
                 changed();
                 return;
@@ -419,7 +420,7 @@ fn load(entry: registry::Installed) {
         tracing::warn!("browser extensions: {}: no compat shim: {e}", entry.id);
         with(|s| {
             s.loading.remove(&entry.id);
-            s.failed.insert(entry.id.clone(), e);
+            s.failed.insert(entry.id.clone(), e.into());
         });
         changed();
         return;
@@ -428,7 +429,7 @@ fn load(entry: registry::Installed) {
     let Ok(folder) = folder.canonicalize() else {
         with(|s| {
             s.failed
-                .insert(entry.id.clone(), "Its folder is gone.".to_string())
+                .insert(entry.id.clone(), said!("browser-extension-folder-gone"))
         });
         changed();
         return;
@@ -452,8 +453,8 @@ fn load(entry: registry::Installed) {
             Some(ext) => attach(&entry, &ext),
             None => {
                 let why = unsafe { error.as_ref() }
-                    .map(|e| e.localizedDescription().to_string())
-                    .unwrap_or_else(|| "WebKit couldn't read it.".to_string());
+                    .map(|e| Said::from(e.localizedDescription().to_string()))
+                    .unwrap_or_else(|| said!("browser-extension-unreadable"));
                 with(|s| s.failed.insert(entry.id.clone(), why));
                 changed();
             }
@@ -474,7 +475,7 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
         true => compat::fits(&manifest),
         false => Err("WebKit couldn't read its manifest.".to_string()),
     } {
-        with(|s| s.failed.insert(entry.id.clone(), why));
+        with(|s| s.failed.insert(entry.id.clone(), why.into()));
         changed();
         return;
     }
@@ -568,8 +569,10 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
             s.contexts.insert(entry.id.clone(), ctx);
         }
         Err(e) => {
-            s.failed
-                .insert(entry.id.clone(), e.localizedDescription().to_string());
+            s.failed.insert(
+                entry.id.clone(),
+                e.localizedDescription().to_string().into(),
+            );
         }
     });
     check_started(entry);
@@ -1313,7 +1316,7 @@ pub fn list() -> Vec<Extension> {
             // It didn't load, or its background stopped (else an error is a page's or a
             // script's, and the rest of it runs).
             let mut broken = failed.is_some();
-            let mut problems: Vec<String> = failed.into_iter().collect();
+            let mut problems: Vec<Said> = failed.into_iter().collect();
             if let Some(ctx) = ctx {
                 // SAFETY: main thread, a live context.
                 for e in unsafe { ctx.errors() }.iter() {
@@ -1321,17 +1324,24 @@ pub fn list() -> Vec<Extension> {
                     if e.code() == 6 && e.domain().to_string().contains("WebExtensionContext") {
                         broken = true;
                     }
-                    let e = e.localizedDescription().to_string();
+                    let e = Said::from(e.localizedDescription().to_string());
                     if !problems.contains(&e) {
                         problems.push(e);
                     }
                 }
             }
-            if let Some(w) = updates::load(&dir).waiting.iter().find(|w| w.id == entry.id) {
-                problems.push(format!(
-                    "Version {} is out, and asks for more: {}. Install it again from the store to allow that.",
-                    w.version,
-                    w.asks.join(", ")
+            if let Some(w) = updates::load(&dir)
+                .waiting
+                .iter()
+                .find(|w| w.id == entry.id)
+            {
+                let asks = (w.asks.iter().cloned())
+                    .reduce(|all, more| all.and(", ", more))
+                    .unwrap_or_default();
+                problems.push(said!(
+                    "browser-extension-update-waits",
+                    version = &w.version,
+                    asks = asks
                 ));
             }
             // The extension can read other extensions' pages only with `scripting`, which it may
@@ -1406,7 +1416,7 @@ pub fn add(folder: &std::path::Path, id: &str, allow_scripting: bool) -> Result<
 }
 
 pub fn unsupported() -> String {
-    "Extensions need macOS 15.4 or later.".to_string()
+    t!("browser-extensions-need-macos")
 }
 
 /// Let extension `id` read other extensions, or take that back (`allow`): set `script_ok` and load
@@ -1451,7 +1461,7 @@ pub fn change(id: &str, enable: Option<bool>) -> Result<(), String> {
     }
     let dir = extensions_dir();
     let Some(entry) = registry::load(&dir).into_iter().find(|e| e.id == id) else {
-        return Err("That extension is gone.".to_string());
+        return Err(t!("browser-extension-gone"));
     };
     match enable {
         Some(on) => {
@@ -1636,7 +1646,7 @@ fn clear_removed() {
                 s.reloads.retain(|e| e.id != ext);
                 if s.reloads.len() != waiting {
                     let why = "What was stored before it was removed couldn't be cleared. Turn it off and on to try again.";
-                    s.failed.insert(ext.clone(), why.to_string());
+                    s.failed.insert(ext.clone(), why.into());
                 }
             });
             changed();
@@ -2119,7 +2129,7 @@ pub struct Prompt {
     pub extension: String,
     pub name: String,
     /// What it asks for, in words.
-    pub asks: Vec<String>,
+    pub asks: Vec<Said>,
 }
 
 /// WebKit's handler for a permission prompt: let go of unanswered (Trek exiting), it allows
@@ -2177,7 +2187,7 @@ fn ask(ctx: &WKWebExtensionContext, permissions: Vec<String>, hosts: Vec<String>
         })
     };
     if asks.is_empty() {
-        asks = permissions;
+        asks = permissions.into_iter().map(Said::from).collect();
     }
     with(|s| {
         let id = s.next_prompt;

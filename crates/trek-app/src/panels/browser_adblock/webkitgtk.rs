@@ -16,6 +16,7 @@ use std::ffi::CString;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use trek_i18n::t;
 use webkit2gtk::WebViewExt as _;
 use webkit2gtk::ffi;
 
@@ -78,7 +79,7 @@ unsafe fn answer(
         .then(|| unsafe { from_glib_full::<_, glib::Error>(error) }.to_string());
     NonNull::new(filter)
         .map(List)
-        .ok_or_else(|| error.unwrap_or_else(|| "WebKit couldn't compile the rules.".into()))
+        .ok_or_else(|| error.unwrap_or_else(|| t!("browser-adblock-not-compiled")))
 }
 
 unsafe extern "C" fn on_load(
@@ -270,7 +271,7 @@ pub fn load_in(
 ) -> async_channel::Receiver<Result<Loaded, String>> {
     let (tx, rx) = async_channel::bounded(1);
     let Some(store) = Store::get() else {
-        let _ = tx.try_send(Err("WebKit's rule store couldn't be opened.".into()));
+        let _ = tx.try_send(Err(t!("browser-adblock-no-store")));
         return rx;
     };
     if lists.is_empty() {
