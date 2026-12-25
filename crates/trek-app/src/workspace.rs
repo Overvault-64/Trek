@@ -12869,6 +12869,12 @@ impl Workspace {
         trek_core::update::blocker()
     }
 
+    /// This copy says when a new version is out, and the user downloads and installs it (Linux's
+    /// .deb and tarball: `Blocker::notify_only`).
+    pub fn updates_by_hand(&self) -> bool {
+        self.update_blocker().is_some_and(|b| b.notify_only())
+    }
+
     pub fn update_view(&self, cx: &App) -> UpdateView {
         let blocker = self.update_blocker();
         self.moving_view(crate::updater::wait::with_running(
@@ -13075,7 +13081,7 @@ impl Workspace {
     /// bundle sits staged, so installing is a rename.
     pub fn download_update(&mut self, cx: &mut Context<Self>) {
         // Linux's .deb and tarball only say what's out: nothing downloads there.
-        if self.update_blocker().is_some_and(|b| b.notify_only()) {
+        if self.updates_by_hand() {
             return;
         }
         let Some(crate::updater::DownloadJob {

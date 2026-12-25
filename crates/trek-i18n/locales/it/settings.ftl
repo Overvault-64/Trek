@@ -55,6 +55,7 @@ settings-blurb-passwords = Dove conservi password e chiavi. Gli agenti possono u
 settings-blurb-mobile = Segui i thread dal telefono, controlla il lavoro degli agenti, rispondi alle richieste e dai nuove istruzioni. Gli agenti continuano a lavorare su { -this-computer }.
 settings-blurb-import = Trek legge i thread salvati dagli altri agenti su { -this-computer } senza modificarli. Puoi consultarli e continuarli qui.
 settings-blurb-updates = Trek cerca aggiornamenti firmati, li prepara in background e li installa quando riavvii o chiudi l’app.
+settings-blurb-updates-by-hand = Trek ti avvisa quando esce una nuova versione. La scarichi e la installi tu.
 settings-blurb-privacy = Cosa condivide Trek con il suo sviluppatore se lo consenti e cosa non condivide mai.
 
 ## General

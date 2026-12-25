@@ -57,6 +57,7 @@ settings-blurb-passwords = Where your passwords and keys are kept. Agents use th
 settings-blurb-mobile = Keep your threads going from your phone: see what every agent is doing, answer approvals and questions, and steer or start work. The agents keep running on { -this-computer }.
 settings-blurb-import = Trek reads, and never changes, the threads other agents keep on { -this-computer }, so you can browse and continue them here.
 settings-blurb-updates = Trek checks for signed updates, gets them ready in the background, and installs them when you restart or quit.
+settings-blurb-updates-by-hand = Trek says when a new version is out. You download and install it yourself.
 settings-blurb-privacy = What Trek shares with its developer, if you let it, and what it never does.
 
 ## General

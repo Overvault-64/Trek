@@ -289,7 +289,7 @@ macos = "yes"
 windows = "yes"
 linux = "partial"
 live = ["update-demo ready", "wait 300", "count updater 1", "update-demo clear"]
-live_linux = ["update-demo ready", "wait 300", "count updater 1", "update-demo clear", "update-demo deb", "route settings:updates", "wait 500", "count updater 1", "count update-action 1", "shot live-deb-update", "update-demo clear"]
+live_linux = ["update-demo ready", "wait 300", "count updater 1", "update-demo clear", "update-demo deb", "wait 300", "count updater 1", "route settings:updates", "wait 500", "count update-action 1", "shot live-deb-update", "update-demo clear"]
 how = { macos = "The bundle swapped in one rename.", windows = "A staged folder swapped by trek-update.exe after quitting, with rollback, and guarded-folder (ransomware protection, Defender) handling.", linux = "The AppImage replaces itself, checked against the same minisign key. A .deb or tarball install checks the same feed and says when a new version is out, in Settings › Updates and the sidebar's notice, with a button to the release's page (built from the feed and the version, never a link from the manifest); it downloads nothing, and nothing else updates it (there's no apt repository)." }
 note = "Linux: only the AppImage updates itself; a .deb or tarball install is told of a new version and updated by hand."
 code = ["crates/trek-core/src/update.rs", "crates/trek-update/src/lib.rs", "crates/trek-updater/src/lib.rs"]

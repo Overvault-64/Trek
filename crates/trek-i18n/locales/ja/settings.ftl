@@ -57,6 +57,7 @@ settings-blurb-passwords = パスワードとキーの保管場所です。エ�
 settings-blurb-mobile = スマートフォンからスレッドを続けられます。各エージェントの作業を確認し、承認や質問に答え、作業を指示したり始めたりできます。エージェントは{ -this-computer }で動き続けます。
 settings-blurb-import = Trekは、ほかのエージェントが{ -this-computer }に保存しているスレッドを読み取るだけで、変更はしません。ここで閲覧して続きを進められます。
 settings-blurb-updates = Trekは署名済みのアップデートを確認してバックグラウンドで準備し、再起動または終了するときにインストールします。
+settings-blurb-updates-by-hand = 新しいバージョンが出るとTrekがお知らせします。ダウンロードとインストールはご自身で行ってください。
 settings-blurb-privacy = Trekが開発者と共有するもの（許可した場合のみ）と、決してしないこと。
 
 ## 一般
