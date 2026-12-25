@@ -254,12 +254,18 @@ fn an_unread_message_goes_ahead_of_what_its_turn_ended_on() {
         ] {
             let text = "What is 2+3?";
             let mut claude = at_a_step(&trek, cx, &[text]);
-            let mut lines = vec![];
-            if !error {
-                lines = vec![ran("toolu_1"), answers(result)];
+            match error {
+                true => {
+                    let failed = json!({"type":"result","subtype":"success","is_error":true,"result":result,"session_id":"s"});
+                    claude.says(&trek, cx, [failed]);
+                }
+                // (Claude Code goes on to what waits by itself. Not every agent does.)
+                false => {
+                    let answer = AgentEvent::TextDone(result.into());
+                    let done = AgentEvent::TurnComplete { error: None };
+                    claude.tell(&trek, cx, vec![answer, done]);
+                }
             }
-            lines.push(json!({"type":"result","subtype":"success","is_error":error,"result":result,"session_id":"s"}));
-            claude.says_at_once(&trek, cx, &lines);
             let items = trek.items(cx, &claude.id);
             let at = trek.read(cx, |ws, _| said_at(ws, &claude.id, text));
             let after = &items[at.expect("in the chat") + 1..];
