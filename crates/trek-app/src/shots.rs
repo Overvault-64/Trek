@@ -5911,7 +5911,8 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                         Stage::Choose(free_models(&[
                             "opencode/muse-ember-1.1-free",
                             "opencode/big-pickle",
-                            "opencode/nemotron-3.5-lightning-free",
+                            // One Trek doesn't know, of a family it knows.
+                            "opencode/deepseek-v5-free",
                         ])),
                         true,
                         "",

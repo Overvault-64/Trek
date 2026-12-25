@@ -2723,7 +2723,7 @@ impl Sidebar {
                         // an account not signed in ends at its own words.
                         .when(u.limits.is_empty(), |el| {
                             let said = match &u.today {
-                                Some((n, spend)) if spend.priced() => t!(
+                                Some((n, spend)) if spend.usd() > 0.0 => t!(
                                     "usage-today-cost",
                                     tokens = crate::cost::fmt_tokens(*n),
                                     cost = crate::cost::usd(spend.usd())
