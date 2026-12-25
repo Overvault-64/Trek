@@ -312,7 +312,7 @@ Each thread in Trek has its own agent and model. Give each one a worktree, and C
 
 - In the composer, click the chip that reads Local and choose New worktree. Beside it, Trek shows the branch the worktree will start from.
 
-- Type the task and send. Trek runs `git worktree add` on a new `trek/` branch named from your first words, copies your ignored `.env` files in and starts the agent in that folder.
+- Type the task and send. Trek runs `git worktree add` on a new `trek/` branch named from your first words, copies in `.env` and `.env.local` if git ignores them, and starts the agent in that folder.
 
 - Start another thread, pick Codex or any other agent, choose New worktree again and send. Each thread now edits its own folder on its own branch.
 
@@ -701,11 +701,11 @@ When two agents need to edit the same project, give each task a separate checkou
 
 With Local, the agent edits your open folder. Two local threads can change the same files. A Git worktree gives a thread its own folder and branch, so you can run a second approach without overwriting the first.
 
-- Start a new thread in a Git project. Before sending, click the Local chip below the message box.
+- Start a new thread in a Git project. Before sending, look at the chip below the message box. If it says Local, click it and choose New worktree. If it already says New worktree, leave it.
 
-- Choose New worktree. Describe the task and send it.
+- Describe the task and send it.
 
-- For a second approach, start another thread and choose New worktree again. Ask each agent to run the same test so you can compare the results.
+- For a second approach, start another thread in a new worktree. Ask each agent to run the same test so you can compare the results.
 
 ## Set project defaults
 
@@ -1015,7 +1015,7 @@ Updated: 2026-12-24
 
 # Run coding agents in parallel git worktrees
 
-Give each agent its own git worktree, so its half-done edits can’t reach the other’s tests. Trek ADE makes one for a thread when you choose, copies your .env files in and never deletes a worktree on its own. We make Trek. If each worktree also needs a setup script and its own ports, Emdash Classic and Pane do that on Mac, Windows and Linux, and Conductor on a Mac. For one maker’s agent, claude --worktree or codex --worktree is enough. The git commands to do it by hand come first below.
+Give each agent its own git worktree, so its half-done edits can’t reach the other’s tests. Trek ADE makes one for a thread when you choose, copies in .env and .env.local, and never deletes a worktree on its own. We make Trek. If each worktree also needs a setup script and its own ports, Emdash Classic and Pane do that on Mac, Windows and Linux, and Conductor on a Mac. For one maker’s agent, claude --worktree or codex --worktree is enough. The git commands to do it by hand come first below.
 
 ## Set up two coding agents in separate git worktrees
 
@@ -2358,6 +2358,8 @@ curl -fsSL https://trekdesktop.com/install.sh | sh -s -- --deb
 - Open your project and pick a Claude Code model for the new thread. If you have no agent yet, Trek offers to install Claude Code and sign you in.
 
 - If both agents will edit files, click the Local chip under the message box and choose New worktree before you send. The thread then works on a branch of its own.
+
+- If Codex isn’t installed yet, open Settings › Agents & Subscriptions, click Install next to it and sign in.
 
 - Press Ctrl+\ to open a second thread beside it, pick a Codex model and do the same there.
 
