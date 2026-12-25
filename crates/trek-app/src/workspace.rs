@@ -396,6 +396,19 @@ impl DraftPicks {
             self.worktree = Some(now.worktree);
         }
     }
+
+    /// A thread started with `sent`: what was picked since stays, for the next one.
+    pub(crate) fn started(&mut self, sent: &Self) {
+        fn drop_sent<T: PartialEq>(now: &mut Option<T>, sent: &Option<T>) {
+            if now == sent {
+                *now = None;
+            }
+        }
+        drop_sent(&mut self.agent, &sent.agent);
+        drop_sent(&mut self.effort, &sent.effort);
+        drop_sent(&mut self.hand_holding, &sent.hand_holding);
+        drop_sent(&mut self.worktree, &sent.worktree);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -998,6 +1011,8 @@ pub struct Background {
     pub output: Option<String>,
     /// Bumped each time `output` changes, so views can tell without comparing it.
     pub output_rev: u64,
+    /// Its output said where it's served, now or earlier: it's a server.
+    pub serves: bool,
     /// Asked to stop: it goes once the agent says it has.
     pub stopping: bool,
     /// It began in a turn of Muse's (`LiveThread::muse_turn`).
@@ -1546,6 +1561,7 @@ impl LiveThread {
                     started: Instant::now(),
                     output: None,
                     output_rev: 0,
+                    serves: false,
                     stopping: false,
                     muse: self.muse_turn == Some(true),
                 },
@@ -4270,7 +4286,7 @@ impl Workspace {
                     })
                 });
                 let command = command.filter(|c| !c.trim().is_empty());
-                let most = match lasts(&b.task.title, command, b.task.kind, b.output.as_deref()) {
+                let most = match lasts(&b.task.title, command, b.task.kind, b.serves) {
                     Lasts::UntilDone => AWAKE_FOR_A_JOB,
                     Lasts::Unknown => AWAKE_FOR_A_GUESS,
                     Lasts::ForGood => return None,
@@ -7623,8 +7639,9 @@ impl Workspace {
                         && let Some(b) = live.background.iter_mut().find(|b| b.task.id == task)
                     {
                         if b.output.as_ref() != Some(&output) {
-                            serves |= says_where_its_served(&output)
-                                && !b.output.as_deref().is_some_and(says_where_its_served);
+                            if !b.serves && says_where_its_served(&output) {
+                                (b.serves, serves) = (true, true);
+                            }
                             b.output = Some(output);
                             b.output_rev += 1;
                         }
@@ -14554,6 +14571,33 @@ pub fn settles_on_merge(t: &Thread, now: i64) -> bool {
 mod tests {
     use super::*;
     use trek_agents::Question;
+
+    #[test]
+    fn a_thread_that_started_takes_only_what_it_was_sent_with() {
+        let sent = DraftPicks {
+            effort: Some(Effort::High),
+            worktree: Some(true),
+            ..Default::default()
+        };
+        let mut now = sent.clone();
+        now.started(&sent);
+        assert_eq!(now, DraftPicks::default());
+        // Picked while it was on its way: that one is for the next thread, the rest isn't.
+        let mut now = DraftPicks {
+            worktree: Some(false),
+            hand_holding: Some(HandHolding::default()),
+            ..sent.clone()
+        };
+        now.started(&sent);
+        assert_eq!(
+            now,
+            DraftPicks {
+                worktree: Some(false),
+                hand_holding: Some(HandHolding::default()),
+                ..Default::default()
+            }
+        );
+    }
 
     #[test]
     fn a_failed_clone_says_why_in_a_line() {
