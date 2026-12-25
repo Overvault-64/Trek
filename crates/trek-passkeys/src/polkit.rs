@@ -17,14 +17,10 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use trek_i18n::{Said, said};
 
 /// Trek's own action, and the one every polkit has.
 const ACTIONS: [&str; 2] = ["dev.trek.Trek.confirm", "org.freedesktop.policykit.exec"];
-
-const NO_POLKIT: &str = "this computer has no polkit, which Trek asks for your password through. Most desktops come with it.";
-const NEVER_ASKS: &str =
-    "this computer is set up to say yes without asking, so Trek can't tell that it's you.";
-const NO_WINDOW: &str = "your desktop has nothing running that can ask for your password (a polkit agent, which most desktops start by themselves).";
 
 /// Where the system's own programs are: folders only an administrator writes to (the last is
 /// NixOS's). Never the user's `PATH`, which any program of theirs can put one of its own on.
@@ -51,9 +47,9 @@ pub fn asks_an_administrator() -> bool {
 }
 
 /// Why Trek can't ask, when it just tried and the desktop had nothing to ask with.
-pub fn found_nothing_to_ask_with() -> Option<String> {
+pub fn found_nothing_to_ask_with() -> Option<Said> {
     let lately = nothing_asks().is_some_and(|at| at.elapsed() < TRIED_AGAIN);
-    lately.then(|| NO_WINDOW.to_string())
+    lately.then(|| said!("passwords-no-agent"))
 }
 
 pub struct Polkit;
@@ -83,7 +79,7 @@ impl Authenticator for Polkit {
 /// Whether Trek can ask here at all: why not, in words that follow "Trek can't confirm it's you:".
 /// Nothing is put on the screen, so a desktop with nothing to ask with is found out only by asking
 /// (`found_nothing_to_ask_with`).
-pub fn can_ask() -> Result<(), String> {
+pub fn can_ask() -> Result<(), Said> {
     if let Some(why) = found_nothing_to_ask_with() {
         return Err(why);
     }
@@ -97,10 +93,12 @@ struct Tools {
 }
 
 impl Tools {
-    fn here() -> Result<Tools, String> {
+    fn here() -> Result<Tools, Said> {
         let find = |name: &str| {
             let mut paths = SYSTEM.iter().map(|dir| Path::new(dir).join(name));
-            paths.find(|p| p.is_file()).ok_or(NO_POLKIT.to_string())
+            paths
+                .find(|p| p.is_file())
+                .ok_or_else(|| said!("passwords-no-polkit"))
         };
         Ok(Tools {
             check: find("pkcheck")?,
@@ -109,12 +107,12 @@ impl Tools {
     }
 
     /// The first of `ACTIONS` this computer knows, if it asks the user about it.
-    fn asks(&self) -> Result<&'static str, String> {
+    fn asks(&self) -> Result<&'static str, Said> {
         let known = |id: &&str| run(&self.action, &["--action-id", id]) == Some(0);
         let action = ACTIONS
             .into_iter()
             .find(known)
-            .ok_or(NO_POLKIT.to_string())?;
+            .ok_or_else(|| said!("passwords-no-polkit"))?;
         ADMINS.store(action != ACTIONS[0], Ordering::Relaxed);
         would_ask(self.check(action, false)).map(|()| action)
     }
@@ -144,12 +142,12 @@ fn run(program: &Path, args: &[&str]) -> Option<i32> {
 
 /// What `pkcheck` says without asking anyone (its manual, "Return value"): 0 is yes already, 1 is
 /// never, 2 is that the user has to be asked.
-fn would_ask(code: Option<i32>) -> Result<(), String> {
+fn would_ask(code: Option<i32>) -> Result<(), Said> {
     match code {
         Some(2) => Ok(()),
-        Some(0) => Err(NEVER_ASKS.into()),
-        Some(1) => Err("this computer doesn't let Trek ask for your password.".into()),
-        _ => Err("polkit isn't answering.".into()),
+        Some(0) => Err(said!("passwords-never-asks")),
+        Some(1) => Err(said!("passwords-may-not-ask")),
+        _ => Err(said!("passwords-polkit-silent")),
     }
 }
 
@@ -159,8 +157,8 @@ fn answered(code: Option<i32>) -> Result<(), KeyError> {
     match code {
         Some(0) => Ok(()),
         Some(1 | 3) => Err(KeyError::Cancelled),
-        Some(2) => Err(KeyError::Failed(NO_WINDOW.into())),
-        _ => Err(KeyError::Failed("polkit isn't answering.".into())),
+        Some(2) => Err(KeyError::Failed(said!("passwords-no-agent"))),
+        _ => Err(KeyError::Failed(said!("passwords-polkit-silent"))),
     }
 }
 
@@ -174,7 +172,10 @@ mod tests {
         for no in [1, 3] {
             assert_eq!(answered(Some(no)), Err(KeyError::Cancelled));
         }
-        assert_eq!(answered(Some(2)), Err(KeyError::Failed(NO_WINDOW.into())));
+        assert_eq!(
+            answered(Some(2)),
+            Err(KeyError::Failed(said!("passwords-no-agent")))
+        );
         // An error of polkit's, and one a signal ended.
         for broken in [Some(127), None] {
             assert!(matches!(answered(broken), Err(KeyError::Failed(_))));
@@ -184,7 +185,7 @@ mod tests {
     #[test]
     fn a_computer_that_says_yes_unasked_confirms_nobody() {
         assert_eq!(would_ask(Some(2)), Ok(()));
-        assert_eq!(would_ask(Some(0)), Err(NEVER_ASKS.into()));
+        assert_eq!(would_ask(Some(0)), Err(said!("passwords-never-asks")));
         for no in [Some(1), Some(127), None] {
             assert!(would_ask(no).is_err());
         }
@@ -222,9 +223,12 @@ mod tests {
         }
         assert_eq!(
             tools(&dir, "someone.elses", 2, 0).asks(),
-            Err(NO_POLKIT.into())
+            Err(said!("passwords-no-polkit"))
         );
-        assert_eq!(tools(&dir, ACTIONS[0], 0, 0).asks(), Err(NEVER_ASKS.into()));
+        assert_eq!(
+            tools(&dir, ACTIONS[0], 0, 0).asks(),
+            Err(said!("passwords-never-asks"))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

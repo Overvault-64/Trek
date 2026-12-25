@@ -1350,7 +1350,7 @@ impl SettingsView {
         let blocker = blocker.read(cx);
         let (imported, busy, error) = (
             blocker.imported.clone(),
-            blocker.busy,
+            blocker.busy.clone(),
             blocker.error.clone(),
         );
         let theme = cx.theme().clone();
@@ -1374,8 +1374,8 @@ impl SettingsView {
         } else {
             "Block ads with your own copy of uBlock Origin: pick its folder, or a .zip or .crx of it."
         };
-        let extra = match (busy, &error) {
-            (Some(busy), _) => Some(status(busy.to_string(), false)),
+        let extra = match (&busy, &error) {
+            (Some(busy), _) => Some(status(busy.clone(), false)),
             (None, Some(e)) => Some(status(e.clone(), true)),
             (None, None) => None,
         };
@@ -1497,7 +1497,7 @@ impl SettingsView {
                         .id("passkeys-error")
                         .text_size(px(text::BODY))
                         .text_color(cx.theme().red)
-                        .child(why)
+                        .child(why.shown().into_owned())
                         .into_any_element(),
                 ];
             }

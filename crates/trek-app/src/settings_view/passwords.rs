@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use trek_core::settings::Settings;
-use trek_i18n::t;
+use trek_i18n::{Said, said, t};
 use trek_passkeys::vault::{Entry, Vault, VaultError};
 use zeroize::Zeroizing;
 
@@ -41,9 +41,6 @@ const SHOWN_FOR: Duration = Duration::from_secs(30);
 /// How long a copied password stays on the clipboard.
 #[cfg(target_os = "macos")]
 const COPIED_FOR: Duration = Duration::from_secs(60);
-/// What a Linux keyring does and doesn't keep safe: it doesn't tell one of the user's programs from
-/// another, as a Mac's Keychain does.
-pub(super) const KEYRING: &str = "Your computer's keyring keeps passwords and keys safe while it's locked; once it's unlocked, other programs you run can read what's in it.";
 /// The most rows the list draws; a search narrows the rest.
 const ROWS: usize = 200;
 
@@ -60,7 +57,7 @@ pub fn list_changed() {
 pub(super) struct Page {
     search: Entity<InputState>,
     /// The list as last read (off the main thread); `None` before the first read.
-    list: Option<Result<Vec<Entry>, String>>,
+    list: Option<Result<Vec<Entry>, Said>>,
     reading: Option<Task<()>>,
     /// A password on show: its entry, the password, and since when.
     shown: Option<(String, Zeroizing<String>, Instant)>,
@@ -68,7 +65,7 @@ pub(super) struct Page {
     /// An entry Touch ID is up for, and for what.
     verifying: Option<String>,
     /// Why this computer can't have them (`passwords::why_off`), as last asked.
-    off: Option<String>,
+    off: Option<Said>,
     /// What the last action said (an export's file, an error).
     said: Option<(String, bool)>,
     /// `CHANGED` when the list was read.
@@ -168,7 +165,7 @@ impl SettingsView {
             // The user came for the list, so the desktop may ask for the keyring's password.
             let read = waits(|| {
                 let off = crate::panels::browser::passwords_off_here();
-                (off, Vault::default().list().map_err(|e| e.to_string()))
+                (off, Vault::default().list().map_err(|e| e.said()))
             });
             let Ok((off, list)) = read.recv().await else {
                 return;
@@ -209,11 +206,11 @@ impl SettingsView {
             let found = match rx.recv().await {
                 Ok(Ok(())) => {
                     let read = cx.background_spawn(async move { read(&Vault::default()) });
-                    Some(read.await.map_err(|e| e.to_string()))
+                    Some(read.await.map_err(|e| e.said()))
                 }
                 // A Mac's prompt says itself what's wrong.
                 Ok(Err(trek_passkeys::KeyError::Failed(why))) if cfg!(target_os = "linux") => {
-                    Some(Err(format!("Trek can't confirm it's you: {why}")))
+                    Some(Err(said!("passwords-not-confirmed", why = why)))
                 }
                 _ => None,
             };
@@ -222,7 +219,7 @@ impl SettingsView {
                 match found {
                     Some(Ok(found)) => then(this, found, cx),
                     Some(Err(why)) => {
-                        this.passwords.said = Some((why, true));
+                        this.passwords.said = Some((why.shown().into_owned(), true));
                         // They may be off by what was just found out.
                         if cfg!(target_os = "linux") {
                             this.passwords_refresh(cx);
@@ -278,15 +275,7 @@ impl SettingsView {
         self.passwords_verified(&entry.id.clone(), reason, cx, read, move |this, pw, cx| {
             if let Some(pw) = pw {
                 copy_concealed(&pw, cx);
-                this.passwords.said = Some((
-                    if cfg!(target_os = "linux") {
-                        "Password copied. It leaves the clipboard in a minute, but a clipboard manager may keep it in its history."
-                    } else {
-                        "Password copied. It leaves the clipboard in a minute."
-                    }
-                    .into(),
-                    false,
-                ));
+                this.passwords.said = Some((t!("passwords-copied"), false));
             }
         });
     }
@@ -369,7 +358,7 @@ impl SettingsView {
                             e.saving = false;
                             this.passwords.editing = Some(e);
                         }
-                        this.passwords.said = Some((e.to_string(), true));
+                        this.passwords.said = Some((e.said().shown().into_owned(), true));
                     }
                 }
                 cx.notify();
@@ -456,14 +445,11 @@ impl SettingsView {
         }
         let off = self.passwords.off.clone();
         let on = !s.browser.passwords_off && off.is_none();
-        let (about, list) = match &self.passwords.list {
-            None => ("Reading…".to_string(), vec![]),
-            Some(list) if off.is_some() => (
-                off.clone().unwrap_or_default(),
-                list.clone().unwrap_or_default(),
-            ),
-            Some(Err(_)) => ("Trek couldn't read them.".to_string(), vec![]),
-            Some(Ok(list)) => (about_saved(on, list.len()), list.clone()),
+        let (about, list) = match (&self.passwords.list, &off) {
+            (None, _) => ("Reading…".to_string(), vec![]),
+            (Some(list), Some(why)) => (why.shown().into_owned(), list.clone().unwrap_or_default()),
+            (Some(Err(_)), None) => ("Trek couldn't read them.".to_string(), vec![]),
+            (Some(Ok(list)), None) => (about_saved(on, list.len()), list.clone()),
         };
         let failed = match &self.passwords.list {
             Some(Err(why)) if off.is_none() => Some(
@@ -472,7 +458,7 @@ impl SettingsView {
                     .pt(px(4.))
                     .text_size(px(text::BODY))
                     .text_color(theme.red)
-                    .child(why.clone())
+                    .child(why.shown().into_owned())
                     .into_any_element(),
             ),
             _ => None,
@@ -499,13 +485,15 @@ impl SettingsView {
                 cx,
             ),
         ];
+        // A Linux keyring doesn't tell one of the user's programs from another, as a Mac's Keychain
+        // does.
         if cfg!(target_os = "linux") && off.is_none() {
             out.push(
                 div()
                     .id("passwords-keyring")
                     .test_support()
                     .pt(px(10.))
-                    .child(Self::note(KEYRING, cx))
+                    .child(Self::note(&t!("passwords-keyring-note"), cx))
                     .into_any_element(),
             );
         }
@@ -741,26 +729,12 @@ impl SettingsView {
 
 /// What the switch's row says of the passwords kept, `n` of them.
 fn about_saved(on: bool, n: usize) -> String {
-    let kept = match n {
-        0 if on => return "None saved yet. Trek offers when you sign in to a site.".into(),
-        0 => return "None saved, and Trek won't offer to save one.".into(),
-        1 => "1 saved".to_string(),
-        n => format!("{n} saved"),
-    };
-    if on {
-        format!(
-            "{kept}. Trek fills one only on the site it belongs to, after {}. They stay on {}.",
-            if password_asks_an_administrator() {
-                "an administrator's password"
-            } else if cfg!(target_os = "linux") {
-                "you give your computer's password"
-            } else {
-                "Touch ID or your password"
-            },
-            crate::words::words().this_computer
-        )
-    } else {
-        format!("{kept}, and none filled while this is off.")
+    match (on, n) {
+        (true, 0) => t!("passwords-none-saved"),
+        (false, 0) => t!("passwords-none-saved-off"),
+        (false, n) => t!("passwords-saved-off", count = n),
+        (true, n) if password_asks_an_administrator() => t!("passwords-saved-admin", count = n),
+        (true, n) => t!("passwords-saved", count = n),
     }
 }
 

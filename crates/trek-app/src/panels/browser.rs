@@ -27,7 +27,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use trek_core::browser_tabs::{self, Kept, KeptTab};
-use trek_i18n::t;
+use trek_i18n::{Said, said, t};
 
 // Browser use: agents drive this tool's page (`trek-mcp browser`).
 mod agent;
@@ -1185,7 +1185,7 @@ struct Page {
     /// The address that failed to load, while the error page is showing.
     failed: Option<String>,
     /// The error page’s heading (its tab says it too), when it was given one.
-    failed_heading: Option<String>,
+    failed_heading: Option<asks::Heading>,
     title: String,
     favicon: Option<Arc<Image>>,
     favicon_url: Option<String>,
@@ -1257,14 +1257,20 @@ impl Page {
     /// Loading `url` failed: the error page takes over. Returns its address, for the view.
     /// `why`: its heading and what went wrong, when WebKit said (else it says the site can't be
     /// reached).
-    fn failed_to_load(&mut self, url: String, why: Option<(&str, &str)>) -> String {
+    fn failed_to_load(&mut self, url: String, why: Option<(asks::Heading, &str)>) -> String {
         let query = why
-            .map(|(h, why)| format!("?h={}&why={}", percent_encode(h), percent_encode(why)))
+            .map(|(h, why)| {
+                format!(
+                    "?h={}&why={}",
+                    percent_encode(&h.title()),
+                    percent_encode(why)
+                )
+            })
             .unwrap_or_default();
         let error_page = format!("{ERROR_URL}{query}#{}", percent_encode(&url));
         self.loading = false;
         self.failed = Some(url);
-        self.failed_heading = why.map(|(heading, _)| heading.to_string());
+        self.failed_heading = why.map(|(heading, _)| heading);
         self.nav_seq += 1;
         self.ready = true;
         error_page
@@ -1289,21 +1295,20 @@ impl Page {
         }
     }
 
-    fn label(&self) -> String {
+    /// What its tab says; an agent listing the tabs reads it in English.
+    fn label(&self) -> Said {
         if self.is_start() {
-            return "New Tab".into();
+            return said!("browser-tab-new");
         }
         if self.failed.is_some() {
-            // The error page’s heading, made short for a tab: “Can’t open page”.
-            return match &self.failed_heading {
-                Some(heading) => heading.replace(" this ", " "),
-                None => "Can’t reach page".into(),
-            };
+            return self.failed_heading.unwrap_or(asks::Heading::Reach).tab();
         }
         if !self.title.trim().is_empty() {
-            return self.title.trim().to_string();
+            return self.title.trim().into();
         }
-        host_of(&self.url).unwrap_or_else(|| self.url.clone())
+        host_of(&self.url)
+            .unwrap_or_else(|| self.url.clone())
+            .into()
     }
 }
 
@@ -1491,7 +1496,7 @@ pub(crate) use passwords::{asks_an_administrator as password_asks_an_administrat
 /// Why this computer can't have saved passwords, in plain words; `None` where it can. Not on the
 /// main thread.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) fn passwords_off_here() -> Option<String> {
+pub(crate) fn passwords_off_here() -> Option<trek_i18n::Said> {
     passwords::why_off()
 }
 
@@ -1848,7 +1853,7 @@ fn internal_page(path: &str, vars: &str) -> (&'static str, Cow<'static, [u8]>) {
             // changed doesn't keep the other theme's mark from the web view's cache (Night's
             // cream post is all but invisible on Paper's white).
             Cow::Owned(
-                START_HTML
+                start_page_words()
                     .replace("/*VARS*/", vars)
                     .replace(
                         "src=\"/mark.png\"",
@@ -1858,6 +1863,46 @@ fn internal_page(path: &str, vars: &str) -> (&'static str, Cow<'static, [u8]>) {
             ),
         ),
     }
+}
+
+/// The start page in the language Trek is in: each `[[name]]` in it, in its text or an
+/// attribute's, is a text of the catalog's.
+fn start_page_words() -> String {
+    let code = |text: &str| format!("<code>{text}</code>");
+    // The hint's addresses are set apart: their marks survive the escaping.
+    let hint = html_escaped(&t!("browser-start-port", port = "\u{1}", address = "\u{2}"))
+        .replace('\u{1}', &code("3000"))
+        .replace('\u{2}', &code("localhost:3000"));
+    let mut page = START_HTML
+        .replace("[[lang]]", trek_i18n::current().code)
+        .replace("[[hint]]", &hint);
+    for (mark, text) in [
+        ("[[title]]", t!("browser-tab-new")),
+        ("[[search]]", t!("browser-start-search")),
+        ("[[servers]]", t!("browser-start-servers")),
+        ("[[scan]]", t!("settings-scan-again")),
+        ("[[rescan]]", t!("browser-start-rescan")),
+        ("[[looking]]", t!("browser-start-looking")),
+        ("[[no-servers]]", t!("browser-start-no-servers")),
+        ("[[links]]", t!("browser-start-links")),
+        ("[[reach]]", t!("browser-error-reach")),
+        ("[[reach-tab]]", t!("browser-error-reach-tab")),
+        ("[[check]]", t!("browser-error-check")),
+        ("[[again]]", t!("connections-try-again")),
+        ("[[new-tab]]", t!("browser-new-tab")),
+    ] {
+        page = page.replace(mark, &html_escaped(&text));
+    }
+    page
+}
+
+/// `text` for a page's HTML, in its text or a quoted attribute.
+fn html_escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 /// Where an internal page with these variables asks for the mark: the same image (the path
@@ -2211,14 +2256,19 @@ fn capture_window_rect(
         .status()
         .map_err(|e| e.to_string())?;
     if !status.success() || !tmp.exists() {
-        return Err("Screen capture failed — check Screen Recording permission for Trek.".into());
+        return Err(t!("browser-capture-permission"));
     }
     let result = (|| {
         let file = std::fs::File::open(&tmp).map_err(|e| e.to_string())?;
         let mut decoder = png::Decoder::new(BufReader::new(file));
         decoder.set_transformations(png::Transformations::EXPAND);
         let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-        let mut buf = vec![0; reader.output_buffer_size().ok_or("image too large")?];
+        let mut buf = vec![
+            0;
+            reader
+                .output_buffer_size()
+                .ok_or(t!("browser-capture-too-large"))?
+        ];
         let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
         let scale = info.width as f32 / window_width.max(1.);
         let bpp = info.line_size / info.width as usize;
@@ -2227,7 +2277,7 @@ fn capture_window_rect(
         let w = ((f32::from(rect.size.width) * scale).round() as u32).min(info.width - x0);
         let h = ((f32::from(rect.size.height) * scale).round() as u32).min(info.height - y0);
         if w == 0 || h == 0 {
-            return Err("Nothing to capture.".to_string());
+            return Err(t!("browser-capture-nothing"));
         }
         let mut out = Vec::with_capacity((w * h) as usize * bpp);
         for row in y0..y0 + h {
@@ -2258,8 +2308,7 @@ impl BrowserPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let address =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search or enter address"));
+        let address = cx.new(|cx| InputState::new(window, cx));
         let (tx, rx) = async_channel::unbounded::<Msg>();
         let pump = cx.spawn_in(window, async move |this, cx| {
             while let Ok(msg) = rx.recv().await {
@@ -3825,7 +3874,7 @@ impl BrowserPanel {
         &mut self,
         id: u64,
         url: String,
-        why: Option<(&str, &str)>,
+        why: Option<(asks::Heading, &str)>,
         cx: &mut Context<Self>,
     ) {
         let site = self.site.is_some();
@@ -4048,7 +4097,7 @@ impl BrowserPanel {
                 #[cfg(target_os = "linux")]
                 let app = webkitgtk::app_for(&url);
                 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-                let app = Some(String::from("its app"));
+                let app = Some(t!("browser-ask-its-app"));
                 let kind = AskKind::OpenApp { url, app };
                 if !self.asks.iter().any(|a| a.tab == id && a.kind == kind) {
                     self.asks.push(Ask {
@@ -4133,7 +4182,8 @@ impl BrowserPanel {
                 let url = tab.page.address();
                 tracing::warn!("browser: the page's process ended ({})", for_log(&url));
                 if again || url.is_empty() {
-                    self.show_load_failure(id, url, Some(asks::CRASHED), cx);
+                    let why = t!("browser-error-process");
+                    self.show_load_failure(id, url, Some((asks::Heading::Crashed, &why)), cx);
                 } else {
                     let _ = tab.view.read(cx).raw().reload();
                 }
@@ -4153,7 +4203,7 @@ impl BrowserPanel {
                 if close {
                     self.close_tab(id, window, cx);
                 }
-                self.toast(format!("Downloading {name}…"), cx);
+                self.toast(t!("browser-downloading", name = name), cx);
             }
             Msg::Downloaded { url, path, ok } => {
                 let started = self
@@ -4547,10 +4597,7 @@ impl BrowserPanel {
                 self.picking = false;
                 if untrusted {
                     tracing::warn!("browser: a pick from the page's own world was ignored");
-                    self.toast(
-                        "Trek couldn't check what was picked on this page.".into(),
-                        cx,
-                    );
+                    self.toast(t!("browser-pick-unchecked"), cx);
                 } else {
                     // The address is the tab's, not anything the page says.
                     let url = self
@@ -4601,8 +4648,8 @@ impl BrowserPanel {
                         .await
                         .map(|()| dest)
                 }
-                Ok(Err(message)) => Err(format!("Couldn't capture the page: {message}")),
-                Err(_) => Err("The page closed before it was captured.".to_string()),
+                Ok(Err(message)) => Err(t!("browser-capture-failed", error = message)),
+                Err(_) => Err(t!("browser-capture-closed")),
             };
             let _ = this.update(cx, |this, cx| this.captured(id, result, cx));
         });
@@ -4611,11 +4658,7 @@ impl BrowserPanel {
         let timeout = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CAPTURE_TIMEOUT).await;
             let _ = this.update(cx, |this, cx| {
-                this.captured(
-                    id,
-                    Err("Couldn't capture the page: it didn't draw.".to_string()),
-                    cx,
-                )
+                this.captured(id, Err(t!("browser-capture-blank")), cx)
             });
         });
         self._tasks.retain(|t| !t.is_ready());
@@ -4744,6 +4787,21 @@ impl BrowserPanel {
     /// Show the Extensions page (Settings' link, the shots driver).
     pub fn open_extensions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_extensions_open(true, window, cx);
+    }
+
+    /// Open the Extensions page and show the Install card for `folder` (shots driver's
+    /// `ext-review`, to picture the card's warnings without the native folder picker).
+    #[cfg(feature = "shots")]
+    pub fn review_extension_for_driver(
+        &mut self,
+        folder: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_extensions(window, cx);
+        if let Some((page, _)) = &self.extensions {
+            page.update(cx, |p, cx| p.review_for_driver(folder, cx));
+        }
     }
 
     /// Show the Extensions page in the page's place (`browser_extensions`), or close it.
@@ -4997,10 +5055,10 @@ impl BrowserPanel {
             let answer = reply
                 .recv()
                 .await
-                .unwrap_or_else(|_| Err("WebView2 didn't answer.".to_string()));
+                .unwrap_or_else(|_| Err(t!("browser-webview2-silent")));
             let message = match answer {
-                Ok(ext) => format!("Installed {}: it blocks ads in every tab", ext.name),
-                Err(e) => format!("Couldn't install the ad blocker: {e}"),
+                Ok(ext) => t!("browser-adblock-installed", name = ext.name),
+                Err(e) => t!("browser-adblock-install-failed", error = e),
             };
             let _ = ws.update(cx, |_, cx| {
                 cx.emit(WorkspaceEvent::Toast {
@@ -5192,7 +5250,7 @@ impl BrowserPanel {
         let blocker = self.adblock.read(cx);
         let (imported, busy, error) = (
             blocker.imported.clone().filter(|i| !i.extension),
-            blocker.busy,
+            blocker.busy.clone(),
             blocker.error.clone(),
         );
         let settings = &self.workspace.read(cx).settings.browser;
@@ -5213,7 +5271,7 @@ impl BrowserPanel {
                 ui::menu_row("browser-blocker-toggle", false, cx)
                     .test_support()
                     .child(Icon::new(Lucide::Shield).small().text_color(muted))
-                    .child(div().flex_1().child("Block ads (uBlock Origin's lists)"))
+                    .child(div().flex_1().child(t!("browser-block-ads-lists")))
                     .children(check(trek_on))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_blocker(!trek_on, cx);
@@ -5231,7 +5289,7 @@ impl BrowserPanel {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .child(format!("Allow ads on {site}")),
+                                .child(t!("browser-allow-ads", site = &site)),
                         )
                         .children(check(allowing))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -5244,7 +5302,7 @@ impl BrowserPanel {
                         ui::menu_row("browser-blocker-pick", false, cx)
                             .test_support()
                             .child(Icon::new(Lucide::Crosshair).small().text_color(muted))
-                            .child(div().flex_1().child("Block an element…"))
+                            .child(div().flex_1().child(t!("browser-block-element")))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.set_menu_open(false, cx);
                                 this.pick_element(cx);
@@ -5258,7 +5316,7 @@ impl BrowserPanel {
                     h_flex()
                         .gap(px(6.))
                         .child(Spinner::new().xsmall())
-                        .child(*busy)
+                        .child(busy.clone())
                         .into_any_element(),
                 ),
                 (None, Some(e), _) if trek_on => Some(
@@ -5275,9 +5333,9 @@ impl BrowserPanel {
                 #[cfg(target_os = "linux")]
                 (None, _, _) if !trek_on && !agreed => Some(
                     div()
-                        .child(format!(
-                            "Downloads the lists first, about {} MB",
-                            browser_adblock::lists::FIRST_DOWNLOAD_MB
+                        .child(t!(
+                            "browser-blocker-first-download",
+                            size = browser_adblock::lists::FIRST_DOWNLOAD_MB
                         ))
                         .into_any_element(),
                 ),
@@ -5298,7 +5356,7 @@ impl BrowserPanel {
                 );
             }
         }
-        let import_row = |label: &'static str, cx: &mut Context<Self>| {
+        let import_row = |label: String, cx: &mut Context<Self>| {
             ui::menu_row("browser-adblock-import", false, cx)
                 .test_support()
                 .child(Icon::new(Lucide::Shield).small().text_color(muted))
@@ -5315,7 +5373,7 @@ impl BrowserPanel {
                 ui::menu_row("browser-block-ads", false, cx)
                     .test_support()
                     .child(Icon::new(Lucide::Shield).small().text_color(muted))
-                    .child(div().flex_1().child("Block ads on every site…"))
+                    .child(div().flex_1().child(t!("browser-block-ads-everywhere")))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.set_menu_open(false, cx);
                         this.set_extensions_open(true, window, cx);
@@ -5328,7 +5386,7 @@ impl BrowserPanel {
         }
         match &imported {
             None if cfg!(windows) || busy.is_none() => {
-                rows.push(import_row("Import uBlock Origin…", cx));
+                rows.push(import_row(t!("settings-adblock-import"), cx));
             }
             None => {}
             Some(imported) => {
@@ -5341,7 +5399,7 @@ impl BrowserPanel {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .child(format!("Block ads ({})", imported.name)),
+                                .child(t!("browser-block-ads-with", name = &imported.name)),
                         )
                         .children(check(on))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -5364,7 +5422,7 @@ impl BrowserPanel {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .child(format!("Allow ads on {site}")),
+                                    .child(t!("browser-allow-ads", site = &site)),
                             )
                             .children(check(allowing))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -5416,7 +5474,7 @@ impl BrowserPanel {
         let failed = self.active_tab().is_some_and(|t| t.page.failed.is_some());
         let row = |id: &'static str,
                    icon: Icon,
-                   label: &'static str,
+                   label: String,
                    enabled: bool,
                    cx: &mut Context<Self>,
                    f: fn(&mut Self, &mut Context<Self>)| {
@@ -5454,7 +5512,7 @@ impl BrowserPanel {
             .gap(px(10.))
             .text_size(to_rems(text::LABEL))
             .child(Icon::new(Lucide::ZoomIn).small().text_color(muted))
-            .child(div().flex_1().child("Zoom"))
+            .child(div().flex_1().child(t!("keys-zoom")))
             .child(zoom_button("browser-zoom-out", Lucide::Minus, false, cx))
             .child(
                 div()
@@ -5485,61 +5543,70 @@ impl BrowserPanel {
         use trek_core::settings::PageScheme;
         let scheme = self.page_scheme(cx);
         let forcing = self.workspace.read(cx).settings.browser.force_dark;
-        let segment =
-            |id: &'static str, s: PageScheme, label: &'static str, cx: &mut Context<Self>| {
-                let on = s == scheme;
-                h_flex()
-                    .id(id)
-                    .test_support()
-                    .h(px(24.))
-                    .px(px(8.))
-                    .gap(px(5.))
-                    .rounded(px(fluent::pick(fluent::THUMB_RADIUS, radius::CONTROL)))
-                    .text_size(to_rems(text::META))
-                    .cursor_pointer()
-                    .when(on, |el| {
-                        el.bg(theme.popover)
-                            .text_color(theme.foreground)
-                            .when(!fluent::WINDOWS, |el| el.shadow_xs())
-                    })
-                    .when(!on, |el| {
-                        el.text_color(muted)
-                            .hover(|st| st.text_color(theme.foreground))
-                    })
-                    .child(Icon::new(scheme_icon(s)).xsmall())
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.set_page_scheme(s, cx);
-                    }))
-            };
+        let segment = |id: &'static str, s: PageScheme, label: String, cx: &mut Context<Self>| {
+            let on = s == scheme;
+            h_flex()
+                .id(id)
+                .test_support()
+                .h(px(24.))
+                .px(px(8.))
+                .gap(px(5.))
+                .rounded(px(fluent::pick(fluent::THUMB_RADIUS, radius::CONTROL)))
+                .text_size(to_rems(text::META))
+                .cursor_pointer()
+                .when(on, |el| {
+                    el.bg(theme.popover)
+                        .text_color(theme.foreground)
+                        .when(!fluent::WINDOWS, |el| el.shadow_xs())
+                })
+                .when(!on, |el| {
+                    el.text_color(muted)
+                        .hover(|st| st.text_color(theme.foreground))
+                })
+                .child(Icon::new(scheme_icon(s)).xsmall())
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.set_page_scheme(s, cx);
+                }))
+        };
         let scheme_row = h_flex()
             .px(px(10.))
             .h(px(36.))
             .gap(px(10.))
             .text_size(to_rems(text::LABEL))
             .child(Icon::new(scheme_icon(scheme)).small().text_color(muted))
-            .child(div().flex_1().child("Pages"))
+            .child(div().flex_1().child(t!("browser-scheme")))
             .child(
                 h_flex()
                     .p(px(2.))
                     .gap(px(2.))
                     .rounded(px(fluent::control(radius::BUTTON)))
                     .bg(theme.foreground.opacity(0.06))
-                    .child(segment("browser-scheme-auto", PageScheme::Auto, "Auto", cx))
+                    .child(segment(
+                        "browser-scheme-auto",
+                        PageScheme::Auto,
+                        t!("browser-scheme-auto"),
+                        cx,
+                    ))
                     .child(segment(
                         "browser-scheme-light",
                         PageScheme::Light,
-                        "Light",
+                        t!("browser-scheme-light"),
                         cx,
                     ))
-                    .child(segment("browser-scheme-dark", PageScheme::Dark, "Dark", cx)),
+                    .child(segment(
+                        "browser-scheme-dark",
+                        PageScheme::Dark,
+                        t!("browser-scheme-dark"),
+                        cx,
+                    )),
             )
             .into_any_element();
         let force_row = ui::menu_row("browser-force-dark", false, cx)
             .test_support()
             .child(Icon::new(Lucide::Contrast).small().text_color(muted))
-            .child(div().flex_1().child("Darken pages with no dark theme"))
+            .child(div().flex_1().child(t!("browser-force-dark")))
             .when(forcing, |el| {
                 el.child(
                     Icon::new(IconName::Check)
@@ -5553,7 +5620,7 @@ impl BrowserPanel {
         let keep_row = ui::menu_row("browser-keep-tabs", false, cx)
             .test_support()
             .child(Icon::new(Lucide::RotateCcwClock).small().text_color(muted))
-            .child(div().flex_1().child("Keep tabs between launches"))
+            .child(div().flex_1().child(t!("settings-browser-keep-tabs")))
             .when(keeping, |el| {
                 el.child(
                     Icon::new(IconName::Check)
@@ -5569,9 +5636,9 @@ impl BrowserPanel {
             // WebKit's list takes in ad networks too; Edge's tracking prevention, trackers. Not
             // "ads": a site's own ads (YouTube's) aren't on it; that's the ad blocker's.
             let label = if cfg!(windows) {
-                "Block trackers"
+                t!("browser-block-trackers")
             } else {
-                "Block ad and tracker networks"
+                t!("browser-block-networks")
             };
             ui::menu_row("browser-block-trackers", false, cx)
                 .test_support()
@@ -5600,7 +5667,7 @@ impl BrowserPanel {
             .child(row(
                 "browser-copy-url",
                 Icon::new(Lucide::Copy),
-                "Copy URL",
+                t!("browser-copy-url"),
                 is_page,
                 cx,
                 |this, cx| {
@@ -5612,7 +5679,7 @@ impl BrowserPanel {
             .child(row(
                 "browser-hard-reload",
                 Icon::new(Lucide::RotateCw),
-                "Hard reload",
+                t!("browser-hard-reload"),
                 is_page,
                 cx,
                 |this, cx| {
@@ -5622,7 +5689,7 @@ impl BrowserPanel {
             .child(row(
                 "browser-external",
                 Icon::new(Lucide::ExternalLink),
-                "Open in default browser",
+                t!("browser-open-default"),
                 is_page || failed,
                 cx,
                 |this, cx| {
@@ -5639,7 +5706,7 @@ impl BrowserPanel {
                 el.child(row(
                     "browser-safari",
                     Icon::new(Lucide::Compass),
-                    "Open in Safari",
+                    t!("browser-open-safari"),
                     is_page || failed,
                     cx,
                     |this, _| {
@@ -5660,7 +5727,7 @@ impl BrowserPanel {
                 el.child(row(
                     "browser-passkeys",
                     Icon::new(crate::icons::Mark::Passwords),
-                    "Passwords…",
+                    t!("browser-passwords"),
                     true,
                     cx,
                     |this, cx| {
@@ -5682,7 +5749,7 @@ impl BrowserPanel {
                                 .small()
                                 .text_color(muted),
                         )
-                        .child(div().flex_1().child("Extensions…"))
+                        .child(div().flex_1().child(t!("settings-extensions-open")))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.set_menu_open(false, cx);
                             this.set_extensions_open(true, window, cx);
@@ -5692,7 +5759,7 @@ impl BrowserPanel {
             .child(row(
                 "browser-devtools",
                 Icon::new(Lucide::CodeXml),
-                "Developer tools",
+                t!("browser-devtools"),
                 true,
                 cx,
                 |this, cx| {
@@ -5708,7 +5775,11 @@ impl BrowserPanel {
                     .map(|(i, (id, name))| {
                         ui::menu_row(("browser-extension-devtools", i), false, cx)
                             .child(Icon::new(Lucide::CodeXml).small().text_color(muted))
-                            .child(div().flex_1().child(format!("{name} panels")))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(t!("browser-devtools-extension", name = name)),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_menu_open(false, cx);
                                 browser_extensions::open_devtools(&id);
@@ -5721,7 +5792,7 @@ impl BrowserPanel {
             .child(row(
                 "browser-clear-data",
                 Icon::new(Lucide::Eraser),
-                "Clear cookies and site data",
+                t!("browser-clear-data"),
                 true,
                 cx,
                 |this, cx| {
@@ -5730,7 +5801,7 @@ impl BrowserPanel {
                     });
                     this.workspace.update(cx, |_, cx| {
                         cx.emit(WorkspaceEvent::Toast {
-                            message: "Cleared browsing data".into(),
+                            message: t!("browser-data-cleared"),
                             undo: None,
                         })
                     });
@@ -5768,7 +5839,7 @@ impl BrowserPanel {
                 .text_color(muted)
                 .into_any_element()
         };
-        self.tab_chip(tab.id, icon, page.label(), cx)
+        self.tab_chip(tab.id, icon, page.label().shown().into_owned(), cx)
     }
 
     /// A tab kept from the last launch, not shown yet: its title (else its site), a globe until
@@ -5865,7 +5936,7 @@ impl BrowserPanel {
                             .test_support()
                             .flex_none()
                             .tooltip({
-                                let tip = format!("{}'s browser profile", bot.name);
+                                let tip = t!("browser-tab-bot", name = &bot.name);
                                 move |window, cx| {
                                     gpui_kit::component::tooltip::Tooltip::new(tip.clone())
                                         .build(window, cx)
@@ -5942,7 +6013,7 @@ impl BrowserPanel {
                 tool_button(
                     "browser-passkey-offer",
                     crate::icons::Mark::Passkeys,
-                    format!("Sign in to {site} with a passkey Trek keeps"),
+                    t!("browser-passkey-offer", site = site),
                 )
                 .selected(true)
                 .on_click(cx.listener(|this, _, _, cx| this.passkey_open_offer(cx)))
@@ -6004,7 +6075,7 @@ impl BrowserPanel {
                         .min_w_0()
                         .truncate()
                         .text_color(muted)
-                        .child("Search or enter address"),
+                        .child(t!("browser-address-hint")),
                 )
                 .into_any_element()
         } else {
@@ -6091,20 +6162,21 @@ impl BrowserPanel {
 /// What a download that ended says (to `path`, when known), and the toast's button: the file
 /// shown in Finder (or File Explorer) once it's there.
 pub fn downloaded(path: Option<PathBuf>, ok: bool) -> (String, Option<UndoAction>) {
-    let name = path
-        .as_deref()
-        .map(asks::file_name)
-        .unwrap_or_else(|| "the file".into());
     match path {
         Some(path) if ok => (
-            format!("Downloaded {name} to {}", folder_name(&path)),
+            t!(
+                "browser-downloaded",
+                name = asks::file_name(&path),
+                folder = folder_name(&path)
+            ),
             Some(UndoAction::RevealFile(path)),
         ),
-        _ if ok => (format!("Downloaded {name}"), None),
-        _ => (
-            format!("Couldn’t download {name}. Try the link again."),
+        None if ok => (t!("browser-downloaded-unnamed"), None),
+        Some(path) => (
+            t!("browser-download-failed", name = asks::file_name(&path)),
             None,
         ),
+        None => (t!("browser-download-failed-unnamed"), None),
     }
 }
 
@@ -6133,7 +6205,7 @@ fn folder_name(path: &std::path::Path) -> String {
     path.parent()
         .and_then(|d| d.file_name())
         .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Downloads".into())
+        .unwrap_or_else(|| t!("browser-downloads-folder"))
 }
 
 /// The shots harness's `browser` command (see `shots.rs`): the tool driven without a pointer,
@@ -6161,6 +6233,16 @@ impl BrowserPanel {
                 self.with_active(cx, |wv| clicked = crate::artifact::click_web_view(wv, x, y));
                 clicked.map_err(|e| anyhow::anyhow!(e))?;
             }
+            // The page in front has the focus (`document.hasFocus()`), as when the user works in
+            // Trek, without Trek coming to the front (a Mac).
+            #[cfg(target_os = "macos")]
+            "hold-focus" => self.with_active(cx, |wv| {
+                use wry::WebViewExtMacOS as _;
+                let _ = wv.focus();
+                if let Some(window) = wv.webview().window() {
+                    hold_key(&window);
+                }
+            }),
             // The page takes the keys, as a click in it does; `unfocus` gives them back to Trek.
             "focus" => self.with_active(cx, |wv| {
                 let _ = wv.focus();
@@ -6475,7 +6557,7 @@ impl BrowserPanel {
             "tabs": self.tabs.len(),
             "unavailable": self.unavailable,
             "url": tab.map(|t| t.page.url.clone()),
-            "label": tab.map(|t| t.page.label()),
+            "label": tab.map(|t| t.page.label().to_string()),
             "failed": tab.and_then(|t| t.page.failed.clone()),
             // What Trek's error page says went wrong (its address carries it).
             "why": tab.and_then(|t| error_page_why(&t.page.url)),
@@ -6498,7 +6580,7 @@ impl BrowserPanel {
                 let mut v = serde_json::json!({
                     "id": t.id,
                     "url": t.page.url,
-                    "label": t.page.label(),
+                    "label": t.page.label().to_string(),
                     "opener": t.opener,
                     // The address its view holds itself, whatever the panel heard of it.
                     "view_url": native::address(t.view.read(cx).raw()).map(from_view),
@@ -6703,6 +6785,34 @@ pub fn activate(window: &objc2_app_kit::NSWindow) -> bool {
     true
 }
 
+/// Have `window` answer that it's the key window from now on, and WebKit hear it: a page asks
+/// `document.hasFocus()` (Bitwarden, before it shows its list under a field), and a Trek under
+/// test stays behind the app the user works in.
+#[cfg(all(feature = "shots", target_os = "macos"))]
+fn hold_key(window: &objc2_app_kit::NSWindow) {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    unsafe extern "C-unwind" fn yes(_: *mut AnyObject, _: Sel) -> Bool {
+        Bool::YES
+    }
+    let class: *const AnyClass = window.class();
+    // SAFETY: `isKeyWindow` takes nothing and answers a BOOL, as `yes` does; the class is GPUI's
+    // own window's, of the harness's Trek only. Main thread.
+    unsafe {
+        let imp: Imp =
+            std::mem::transmute(yes as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool);
+        objc2::ffi::class_replaceMethod(
+            class.cast_mut(),
+            objc2::sel!(isKeyWindow),
+            imp,
+            c"B@:".as_ptr(),
+        );
+        objc2_foundation::NSNotificationCenter::defaultCenter().postNotificationName_object(
+            objc2_app_kit::NSWindowDidBecomeKeyNotification,
+            Some(window),
+        );
+    }
+}
+
 /// Press `keys` (`cmd-v`, `cmd-alt-shift-v`…) in `window` as the keyboard would: a key-down event
 /// through `NSApp sendEvent:`, so it takes the path a real key does (key equivalents, the menu,
 /// the first responder). For the shots harness, outside any GPUI update.
@@ -6798,11 +6908,11 @@ fn scheme_icon(scheme: trek_core::settings::PageScheme) -> Lucide {
     }
 }
 
-fn scheme_tooltip(scheme: trek_core::settings::PageScheme) -> &'static str {
+fn scheme_tooltip(scheme: trek_core::settings::PageScheme) -> String {
     match scheme {
-        trek_core::settings::PageScheme::Auto => "Pages: Auto, as Trek's theme (click for Light)",
-        trek_core::settings::PageScheme::Light => "Pages: Light (click for Dark)",
-        trek_core::settings::PageScheme::Dark => "Pages: Dark (click for Auto)",
+        trek_core::settings::PageScheme::Auto => t!("browser-scheme-auto-tip"),
+        trek_core::settings::PageScheme::Light => t!("browser-scheme-light-tip"),
+        trek_core::settings::PageScheme::Dark => t!("browser-scheme-dark-tip"),
     }
 }
 
@@ -7194,7 +7304,7 @@ impl BrowserPanel {
             .child(
                 ui::menu_row("browser-tab-keep-awake", false, cx)
                     .child(Icon::new(Lucide::Coffee).small().text_color(muted))
-                    .child(div().flex_1().child("Keep awake"))
+                    .child(div().flex_1().child(t!("browser-tab-keep-awake")))
                     .when(awake, |el| el.child(Icon::new(IconName::Check).small()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_keep_awake(id, !awake, cx);
@@ -7205,7 +7315,7 @@ impl BrowserPanel {
             .child(
                 ui::menu_row("browser-tab-menu-close", false, cx)
                     .child(Icon::new(IconName::Close).small().text_color(muted))
-                    .child(div().flex_1().child("Close tab"))
+                    .child(div().flex_1().child(t!("browser-tab-close")))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.close_tab_menu(cx);
                         this.close_tab(id, window, cx);
@@ -7238,6 +7348,7 @@ impl BrowserPanel {
 
 impl Render for BrowserPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::keep_placeholder(&self.address, t!("browser-address-hint"), window, cx);
         self.sync_theme(cx);
         self.sync_scheme(cx);
         // A new tab, or the interface zoomed since: the pages grow with it.
@@ -7274,7 +7385,7 @@ impl Render for BrowserPanel {
                     el.child(
                         gpui_kit::component::button::Button::new("browser-get-webview2")
                             .small()
-                            .label("Get WebView2")
+                            .label(t!("browser-get-webview2"))
                             .on_click(|_, _, cx| cx.open_url(WEBVIEW2_DOWNLOAD)),
                     )
                 })
@@ -7327,7 +7438,7 @@ impl Render for BrowserPanel {
                         .collect::<Vec<_>>(),
                 )
                 .child(
-                    tool_button("browser-new-tab", IconName::Plus, "New tab").on_click(
+                    tool_button("browser-new-tab", IconName::Plus, t!("browser-new-tab")).on_click(
                         cx.listener(|this, _, window, cx| {
                             this.new_tab(START_URL, window, cx);
                         }),
@@ -7344,12 +7455,12 @@ impl Render for BrowserPanel {
             .trigger(tool_button(
                 "browser-more-button",
                 IconName::Ellipsis,
-                "More",
+                t!("browser-more"),
             ))
             .content(move |_, _, cx| entity.update(cx, |p, cx| p.more_menu(cx)));
 
         let scheme = self.page_scheme(cx);
-        let nav_button = |id: &'static str, icon: Lucide, tooltip: &'static str, enabled: bool| {
+        let nav_button = |id: &'static str, icon: Lucide, tooltip: String, enabled: bool| {
             tool_button(id, icon, tooltip).disabled(!enabled)
         };
         #[cfg(target_os = "macos")]
@@ -7372,18 +7483,22 @@ impl Render for BrowserPanel {
             .border_b_1()
             .border_color(theme.border)
             .child(
-                nav_button("browser-back", Lucide::ArrowLeft, "Back", can_back).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.stop_picking(cx);
-                        this.with_active(cx, native::go_back);
-                    }),
-                ),
+                nav_button(
+                    "browser-back",
+                    Lucide::ArrowLeft,
+                    t!("browser-nav-back"),
+                    can_back,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.stop_picking(cx);
+                    this.with_active(cx, native::go_back);
+                })),
             )
             .child(
                 nav_button(
                     "browser-forward",
                     Lucide::ArrowRight,
-                    "Forward",
+                    t!("browser-nav-forward"),
                     can_forward,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -7395,7 +7510,11 @@ impl Render for BrowserPanel {
                 tool_button(
                     "browser-reload",
                     if loading { Lucide::X } else { Lucide::RotateCw },
-                    if loading { "Stop" } else { "Reload" },
+                    if loading {
+                        t!("browser-nav-stop")
+                    } else {
+                        t!("plugins-reload")
+                    },
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.reload_or_stop(cx))),
             )
@@ -7419,23 +7538,15 @@ impl Render for BrowserPanel {
                 ),
             )
             .child(
-                tool_button(
-                    "browser-pick",
-                    Lucide::Crosshair,
-                    "Pick an element for the chat",
-                )
-                .selected(self.picking)
-                .disabled(!is_page)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_picking(cx))),
+                tool_button("browser-pick", Lucide::Crosshair, t!("browser-pick"))
+                    .selected(self.picking)
+                    .disabled(!is_page)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_picking(cx))),
             )
             .child(
-                tool_button(
-                    "browser-screenshot",
-                    Lucide::Camera,
-                    "Screenshot the page into the chat",
-                )
-                .loading(self.capturing)
-                .on_click(cx.listener(|this, _, window, cx| this.screenshot(window, cx))),
+                tool_button("browser-screenshot", Lucide::Camera, t!("browser-capture"))
+                    .loading(self.capturing)
+                    .on_click(cx.listener(|this, _, window, cx| this.screenshot(window, cx))),
             )
             .children(extension_buttons)
             .child(more)
@@ -7454,15 +7565,11 @@ impl Render for BrowserPanel {
                 .border_b_1()
                 .border_color(theme.border)
                 .child(Icon::new(Lucide::Crosshair).xsmall().text_color(accent))
-                .child(
-                    div()
-                        .flex_1()
-                        .child("Click an element on the page to add it to the chat"),
-                )
+                .child(div().flex_1().child(t!("browser-pick-hint")))
                 .child(
                     div()
                         .text_color(theme.muted_foreground)
-                        .child("Esc to cancel"),
+                        .child(t!("browser-pick-cancel")),
                 )
         });
 
@@ -7496,7 +7603,7 @@ impl Render for BrowserPanel {
                     )
                     .when(blank && snapshot.is_none(), |el| {
                         el.child(
-                            super::empty("Search or enter an address", cx)
+                            super::empty(t!("browser-empty"), cx)
                                 .absolute()
                                 .top_0()
                                 .left_0(),
@@ -7548,6 +7655,7 @@ mod tests {
         assert_eq!(start_page_go("file:///etc/hosts"), StartGo::File);
     }
     // Named, not `super::*`: that would bring GPUI's `test` attribute over the standard one.
+    use super::asks::Heading;
     #[cfg(windows)]
     use super::{Captures, Msg, PAGES_SCHEME, native, webview2};
     use super::{
@@ -7673,6 +7781,12 @@ mod tests {
         assert!(dark.contains("src=\"/mark.png?mark\""), "{dark}");
         assert!(light.contains("src=\"/mark.png?mark-paper\""));
         assert!(!dark.contains("src=\"/mark.png\""));
+        // Its words are the catalog's, every mark filled in.
+        assert!(!dark.contains("[["), "{dark}");
+        assert!(dark.contains("<title>New Tab</title>"));
+        assert!(
+            dark.contains("Type a port like <code>3000</code> to open <code>localhost:3000</code>")
+        );
     }
 
     #[test]
@@ -7734,10 +7848,8 @@ mod tests {
     fn a_new_tab_is_the_start_page_until_it_loads() {
         let page = Page::new(START_URL);
         assert!(page.is_start() && page.loading && !page.ready);
-        assert_eq!(
-            (page.address(), page.label()),
-            (String::new(), "New Tab".to_string())
-        );
+        assert_eq!(page.address(), "");
+        assert_eq!(page.label(), "New Tab");
     }
 
     #[test]
@@ -7758,13 +7870,8 @@ mod tests {
         page.title = "Example Docs".into();
         page.loaded(true, "https://www.example.com/docs".into());
         assert!(!page.loading && page.ready);
-        assert_eq!(
-            (page.address(), page.label()),
-            (
-                "https://www.example.com/docs".to_string(),
-                "Example Docs".to_string()
-            )
-        );
+        assert_eq!(page.address(), "https://www.example.com/docs");
+        assert_eq!(page.label(), "Example Docs");
         // Back to an internal page: its title isn't the site's.
         page.loaded(false, START_URL.into());
         assert!(page.title.is_empty() && page.is_start());
@@ -7792,10 +7899,12 @@ mod tests {
         );
         // WebKit's reason goes along, in Trek's words, and reads back as it was.
         let with_why = Page::new(START_URL)
-            .failed_to_load("https://x.dev/".into(), Some(("Can’t", "a & b’s")));
+            .failed_to_load("https://x.dev/".into(), Some((Heading::Secure, "a & b’s")));
         assert_eq!(
             with_why,
-            format!("{ERROR_URL}?h=Can%E2%80%99t&why=a%20%26%20b%E2%80%99s#https%3A%2F%2Fx.dev%2F")
+            format!(
+                "{ERROR_URL}?h=Can%E2%80%99t%20connect%20securely&why=a%20%26%20b%E2%80%99s#https%3A%2F%2Fx.dev%2F"
+            )
         );
         assert_eq!(error_page_why(&with_why).as_deref(), Some("a & b’s"));
         assert_eq!(error_page_why(&error_page), None);
@@ -7804,24 +7913,19 @@ mod tests {
         let mut refused = Page::new(START_URL);
         refused.failed_to_load(
             "http://127.0.0.1:9/".into(),
-            Some(("Can’t open this page", "Port 9 is kept…")),
+            Some((Heading::Open, "Port 9 is kept…")),
         );
         assert_eq!(refused.label(), "Can’t open page");
         let mut crashed = Page::new(START_URL);
-        crashed.failed_to_load("https://x.dev/".into(), Some(super::asks::CRASHED));
+        crashed.failed_to_load("https://x.dev/".into(), Some((Heading::Crashed, "why")));
         assert_eq!(crashed.label(), "This page stopped working");
         assert!(!page.loading && page.ready);
         // The error page loading keeps the failure on show.
         page.loaded(false, error_page.clone());
         page.loaded(true, error_page);
         assert!(!page.is_start());
-        assert_eq!(
-            (page.address(), page.label()),
-            (
-                "http://localhost:9/app".to_string(),
-                "Can’t reach page".to_string()
-            )
-        );
+        assert_eq!(page.address(), "http://localhost:9/app");
+        assert_eq!(page.label(), "Can’t reach page");
         // A new address clears it.
         page.navigating();
         assert_eq!(page.failed, None);
@@ -8292,11 +8396,11 @@ mod tests {
             (heading, why)
         };
         let (heading, why) = failure("http://127.0.0.1:39999/");
-        assert_eq!(heading, "Can’t reach this page", "{why}");
+        assert_eq!(heading, super::asks::Heading::Reach, "{why}");
         // Port 9 (discard) is one browsers keep pages off: WebView2 doesn't try it, and Trek says
         // that rather than a server that isn't running.
         let (heading, why) = failure("http://127.0.0.1:9/");
-        assert_eq!(heading, "Can’t open this page", "{why}");
+        assert_eq!(heading, super::asks::Heading::Open, "{why}");
         assert!(why.starts_with("Port 9 is kept"), "{why}");
 
         // The window goes first (a closed Trek window), then the view: no crash.

@@ -795,7 +795,7 @@ impl SettingsView {
             Self::icon_mark(IconName::Plus, cx),
             "Add a key",
             if cfg!(target_os = "linux") {
-                "Kept in your computer's keyring".to_string()
+                t!("managers-key-place-keyring")
             } else {
                 format!(
                     "Kept in {}, for Trek only",
