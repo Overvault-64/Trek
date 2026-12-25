@@ -2,7 +2,7 @@
 //! in context, installing and signing in to an agent from the new-thread screen without a
 //! terminal, and the setup checklist's state.
 
-use super::{Route, SettingsPage, Workspace, WorkspaceEvent};
+use super::{Route, Scope, SettingsPage, Workspace, WorkspaceEvent};
 use crate::permissions::{self, Grant, Permission, Status};
 use crate::setup::{Connect, Feature, Stage};
 use gpui_kit::Context;
@@ -32,26 +32,23 @@ enum Free {
     },
 }
 
-/// One step of the isolated app's stand-in for a setup: the stage it moves to, if another, and
-/// what it shows.
-type Rehearsed = (Option<Stage>, &'static str);
+/// What an agent's install prints, as the isolated app plays it.
+const REHEARSED_INSTALL: &[&str] = &["Downloading the installer…", "Installed to ~/.local/bin"];
 
-/// An agent's install and sign-in, as the isolated app plays it.
-const REHEARSED_INSTALL: &[Rehearsed] = &[
-    (None, "Downloading the installer…"),
-    (None, "Installed to ~/.local/bin"),
-    (
-        Some(Stage::SigningIn),
-        "Opening the sign-in page in your browser…",
-    ),
-    (None, "Signed in."),
-];
+/// Its sign-in, as the isolated app plays it.
+const REHEARSED_SIGN_IN: &[&str] = &["Opening the sign-in page in your browser…", "Signed in."];
 
 /// "Start free", as the isolated app plays it.
-const REHEARSED_FREE: &[Rehearsed] = &[
-    (None, "Opening OpenRouter in your browser…"),
-    (None, "Choosing a free model…"),
+const REHEARSED_FREE: &[&str] = &[
+    "Opening the sign-in page in your browser…",
+    "Choosing a free model…",
 ];
+
+/// The isolated app and the tests never run a real installer or sign in to anything: they walk
+/// the stages, and the mock is the agent that's ready at the end.
+fn rehearsing() -> bool {
+    trek_core::paths::isolated() || cfg!(any(test, feature = "test-support"))
+}
 
 impl Workspace {
     /// Ask for `feature`'s permissions on the card over the composer, if any isn't granted.
@@ -190,20 +187,59 @@ impl Workspace {
 
     /// What's found here, for the new-thread screen's ways to start.
     pub fn agents_to_start_with(&self) -> Vec<DetectedAgent> {
-        // The capture build's `setup-demo` is a computer with nobody signed in, whatever is here.
+        // The capture build's `setup-demo` is a computer with nobody signed in, whatever is here,
+        // but for the agents it makes up itself (they have no path).
         #[cfg(feature = "shots")]
         if self.no_agent_demo {
-            let signed_out = |a: &&DetectedAgent| a.availability != Availability::Ready;
-            return self.agents.iter().filter(signed_out).cloned().collect();
+            let shown =
+                |a: &&DetectedAgent| a.availability != Availability::Ready || a.path.is_none();
+            return self.agents.iter().filter(shown).cloned().collect();
         }
         self.agents.clone()
     }
 
-    /// An install or sign-in from the new-thread screen is under way.
+    /// The main window is on a new thread that starts on this computer, with this computer's
+    /// agents (not on another machine, with its).
+    pub(crate) fn draft_starts_here(&self) -> bool {
+        matches!(&self.route, Route::Draft { project }
+            if self.draft_machine(project.as_deref()).is_none())
+    }
+
+    /// The first look for agents since launch isn't over: what's here isn't known yet. (A later
+    /// one leaves what's known as it is until it ends.)
+    pub fn first_look(&self) -> bool {
+        self.detecting && !self.looked && self.connect.is_none()
+    }
+
+    /// `scope`'s message box is the new-thread screen's and no agent is ready to answer it: the
+    /// panel over it (`setup::connect_panel`) sets one up. What's typed waits there. During the
+    /// first look, only on a first run: any other Trek has an agent, and may be written to at once.
+    pub fn no_agent_yet(&self, scope: &Scope) -> bool {
+        *scope == Scope::Main
+            && self.draft_starts_here()
+            && self.needs_an_agent()
+            && (self.pick_default_agent || !self.first_look())
+    }
+
+    /// Puts away a setup that waits for the user (its sign-in to be pressed, or a failure) once an
+    /// agent is ready another way: signed in from Settings or a terminal, or a key added.
+    pub(super) fn forget_setup_not_needed(&mut self, cx: &mut Context<Self>) {
+        cx.observe_self(|ws, _| {
+            let waits = (ws.connect.as_ref())
+                .is_some_and(|c| matches!(c.stage, Stage::ToSignIn | Stage::Failed(_)));
+            if waits && !ws.needs_an_agent() {
+                ws.connect = None;
+            }
+        })
+        .detach();
+    }
+
+    /// An install or sign-in from the new-thread screen is under way (or its sign-in waits to be
+    /// started).
     pub(crate) fn connecting(&self) -> bool {
         self.connect
             .as_ref()
-            .is_some_and(|c| matches!(c.stage, Stage::Installing | Stage::SigningIn))
+            .is_some_and(|c| !matches!(c.stage, Stage::Failed(_)))
     }
 
     /// Install (where it isn't) and sign in to `agent`, the new-thread screen's choice, without
@@ -212,6 +248,8 @@ impl Workspace {
         if self.connecting() {
             return;
         }
+        // Its steps are read from the top.
+        self.connect_scroll.set_offset(Default::default());
         if agent == crate::setup::free_agent() {
             self.start_free(cx);
             return;
@@ -225,10 +263,12 @@ impl Workspace {
                 self.connect = Some(Connect {
                     agent,
                     stage: Stage::SigningIn,
+                    installed: true,
                     line: String::new(),
                     url: None,
                 });
-                self.connected(false, cx);
+                // The isolated app's agent is made up: nothing may run on it.
+                self.connected(trek_core::paths::isolated(), cx);
                 return;
             }
         }
@@ -246,78 +286,114 @@ impl Workspace {
             } else {
                 Stage::Installing
             },
+            installed,
             line: String::new(),
             url: None,
         });
         cx.notify();
-        // The isolated app never runs a real installer or signs in to anything: it walks the
-        // stages, and its mock is the agent that's ready at the end.
-        if trek_core::paths::isolated() || cfg!(any(test, feature = "test-support")) {
-            self.connect_task = Some(self.rehearse_connect(REHEARSED_INSTALL, cx));
+        if installed {
+            self.sign_in_to_connect(agent, cx);
             return;
         }
-        let install = (!installed).then(|| setup.install.to_string());
-        let login = setup.login.to_string();
+        if rehearsing() {
+            self.connect_task = Some(self.rehearse_connect(REHEARSED_INSTALL, true, cx));
+            return;
+        }
+        let install = setup.install.to_string();
         self.connect_task = Some(cx.spawn(async move |this, cx| {
-            if let Some(line) = install {
-                if let Err(why) = run_for_panel(&this, shell(&line), cx).await {
-                    let _ = this.update(cx, |ws, cx| {
-                        ws.connect_failed(format!("The install stopped: {why}"), cx)
-                    });
-                    return;
-                }
-                let _ = this.update(cx, |ws, _| {
-                    if let Some(c) = &ws.connect {
-                        crate::privacy::count_setup_step_of("installed", &c.agent);
-                    }
-                });
-                match look_again(&this, &agent, cx).await {
-                    Some(Availability::Ready) => {
-                        let _ = this.update(cx, |ws, cx| ws.connected(false, cx));
-                        return;
-                    }
-                    Some(Availability::NeedsLogin) => {}
-                    _ => {
-                        let _ = this.update(cx, |ws, cx| {
-                            ws.connect_failed(
-                                "It installed, but Trek can't find it yet. Try again, or open a new terminal and run it once.".into(),
-                                cx,
-                            )
-                        });
-                        return;
-                    }
-                }
+            if let Err(why) = run_for_panel(&this, shell(&install), cx).await {
                 let _ = this.update(cx, |ws, cx| {
-                    if let Some(c) = ws.connect.as_mut() {
-                        c.stage = Stage::SigningIn;
-                        c.line.clear();
-                    }
-                    cx.notify();
+                    ws.connect_failed(format!("The install stopped: {why}."), cx)
                 });
-            }
-            // The CLI by the path the scan found it at: a fresh install may not be on PATH yet.
-            let Ok(program) = this.read_with(cx, |ws, _| {
-                ws.agents
-                    .iter()
-                    .find(|a| a.agent == agent)
-                    .and_then(|a| a.path.clone())
-            }) else {
                 return;
-            };
+            }
+            let _ = this.update(cx, |ws, _| {
+                if let Some(c) = &ws.connect {
+                    crate::privacy::count_setup_step_of("installed", &c.agent);
+                }
+            });
+            let found = look_again(&this, &agent, cx).await;
+            let _ = this.update(cx, |ws, cx| match found {
+                Some(Availability::Ready) => ws.connected(false, cx),
+                Some(Availability::NeedsLogin) => ws.connect_installed(cx),
+                _ => ws.connect_failed(
+                    "It installed, but Trek can't find it yet. Try again, or open a new terminal and run it once.".into(),
+                    cx,
+                ),
+            });
+        }));
+    }
+
+    /// The agent the panel is setting up is on this computer now. Its sign-in opens the browser,
+    /// so it waits for the user to press for it: an install can take a while, and they may be
+    /// doing something else.
+    fn connect_installed(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.connect.as_mut() else {
+            return;
+        };
+        c.installed = true;
+        c.stage = Stage::ToSignIn;
+        c.line.clear();
+        c.url = None;
+        // Elsewhere in Trek, the panel isn't there to say so.
+        if !matches!(self.route, Route::Draft { .. }) {
+            let message = format!(
+                "{} is installed. Sign in to start using it.",
+                c.agent.display_name()
+            );
+            cx.emit(WorkspaceEvent::Toast {
+                message,
+                undo: None,
+            });
+        }
+        cx.notify();
+    }
+
+    /// The panel's "Sign in to Claude", once the agent is installed.
+    pub fn connect_sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.connect.as_mut() else {
+            return;
+        };
+        if c.stage != Stage::ToSignIn {
+            return;
+        }
+        c.stage = Stage::SigningIn;
+        let agent = c.agent.clone();
+        cx.notify();
+        self.sign_in_to_connect(agent, cx);
+    }
+
+    /// Run `agent`'s own sign-in for the panel, which is at `SigningIn`.
+    fn sign_in_to_connect(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        if rehearsing() {
+            self.connect_task = Some(self.rehearse_connect(REHEARSED_SIGN_IN, false, cx));
+            return;
+        }
+        let Some(setup) = trek_core::catalog::agent_setup(&agent.key()) else {
+            return;
+        };
+        let login = setup.login.to_string();
+        // The CLI by the path the scan found it at: a fresh install may not be on PATH yet.
+        let program = self
+            .agents
+            .iter()
+            .find(|a| a.agent == agent)
+            .and_then(|a| a.path.clone());
+        self.connect_task = Some(cx.spawn(async move |this, cx| {
             let command = with_program(&login, program.as_deref());
             let signed = run_for_panel(&this, command, cx).await;
-            match look_again(&this, &agent, cx).await {
-                Some(Availability::Ready) => {
-                    let _ = this.update(cx, |ws, cx| ws.connected(false, cx));
+            let found = look_again(&this, &agent, cx).await;
+            let _ = this.update(cx, |ws, cx| {
+                if found == Some(Availability::Ready) {
+                    return ws.connected(false, cx);
                 }
-                _ => {
-                    let why = match signed {
-                        Err(why) => format!("The sign-in stopped: {why}"),
-                        Ok(()) => "The sign-in ended, but the agent still says it isn't signed in.".into(),
-                    };
-                    let _ = this.update(cx, |ws, cx| ws.connect_failed(why, cx));
-                }
-            }
+                let name = agent.display_name();
+                let why = match signed {
+                    Err(why) => format!("{name}'s sign-in stopped: {why}."),
+                    Ok(()) => format!("It ended, but {name} still says it isn't signed in."),
+                };
+                ws.connect_failed(why, cx)
+            });
         }));
     }
 
@@ -332,12 +408,14 @@ impl Workspace {
         self.connect = Some(Connect {
             agent: crate::setup::free_agent(),
             stage: Stage::SigningIn,
+            // Trek's own agent answers: there's nothing to install.
+            installed: true,
             line: String::new(),
             url: None,
         });
         cx.notify();
-        if trek_core::paths::isolated() || cfg!(any(test, feature = "test-support")) {
-            self.connect_task = Some(self.rehearse_connect(REHEARSED_FREE, cx));
+        if rehearsing() {
+            self.connect_task = Some(self.rehearse_connect(REHEARSED_FREE, false, cx));
             return;
         }
         let (tx, rx) = async_channel::unbounded::<Free>();
@@ -395,7 +473,7 @@ impl Workspace {
                         // Kept on a task of its own: Cancel now can't stop it half way, with
                         // the key kept and its provider not listed.
                         let _ = this.update(cx, |ws, cx| {
-                            let saved = ws.save_api_key(crate::setup::FREE_PROVIDER, &key, cx);
+                            let saved = ws.save_api_key(crate::setup::FREE.provider, &key, cx);
                             cx.spawn(async move |this, cx| {
                                 let _ = match saved.await {
                                     Ok(()) => this.update(cx, |ws, cx| ws.started_free(model, cx)),
@@ -435,6 +513,7 @@ impl Workspace {
         crate::privacy::count_setup_step_of("ready", &crate::setup::free_agent());
         self.connect = None;
         self.connect_task = None;
+        self.drop_warm();
         let agent = crate::setup::free_agent();
         self.settings.disabled_agents.retain(|k| *k != agent.key());
         // The side chat and the editor's chat too: nothing could answer them before either.
@@ -512,6 +591,7 @@ impl Workspace {
         let Some(c) = self.connect.take() else { return };
         crate::privacy::count_setup_step_of("ready", &c.agent);
         self.connect_task = None;
+        self.drop_warm();
         #[cfg(feature = "shots")]
         {
             self.no_agent_demo = false;
@@ -549,23 +629,21 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The isolated app's stand-in for an install and sign-in (or "Start free"): each of `steps`
-    /// for a moment, with what a real one prints, and nothing run.
+    /// The isolated app's stand-in for an install (`install`), a sign-in or "Start free": each of
+    /// `lines` for a moment, as a real one prints them, and nothing run.
     fn rehearse_connect(
         &mut self,
-        steps: &'static [Rehearsed],
+        lines: &'static [&'static str],
+        install: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Task<()> {
         cx.spawn(async move |this, cx| {
-            for (stage, line) in steps.iter().cloned() {
+            for line in lines {
                 let stop = this
                     .update(cx, |ws, cx| {
                         let Some(c) = ws.connect.as_mut() else {
                             return true;
                         };
-                        if let Some(s) = stage {
-                            c.stage = s;
-                        }
                         c.line = line.to_string();
                         cx.notify();
                         false
@@ -578,7 +656,10 @@ impl Workspace {
                     .timer(Duration::from_millis(900))
                     .await;
             }
-            let _ = this.update(cx, |ws, cx| ws.connected(true, cx));
+            let _ = this.update(cx, |ws, cx| match install {
+                true => ws.connect_installed(cx),
+                false => ws.connected(true, cx),
+            });
         })
     }
 }
