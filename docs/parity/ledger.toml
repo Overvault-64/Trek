@@ -2556,6 +2556,18 @@ code = ["crates/trek-logging/src/freeze.rs", "crates/trek-logging/src/freeze/lin
 tests = ["crates/trek-logging/src/freeze.rs", "crates/trek-logging/src/freeze/linux.rs", "crates/trek-logging/src/freeze/stacks.rs", "crates/trek-logging/src/freeze/windows.rs"]
 
 [[feature]]
+id = "open-files"
+area = "App"
+what = "Trek has room for many agents at once: it raises its own limit on open files as it starts, and its log names what is open once half of it is used. A transcript file that couldn't be written for a while catches up"
+macos = "yes"
+windows = "yes"
+linux = "yes"
+how = { macos = "The soft limit (256 for an app started from the Dock) goes to 10,240, or the system's cap per process if that's less; what Trek starts inherits it. What's open is counted with proc_pidinfo. An extension whose databases WebKit leaves open each time its background wakes keeps that background awake.", windows = "Nothing to raise: a process may hold millions of handles.", linux = "As on the Mac, up to the hard limit; what's open is read from /proc/self/fd." }
+code = ["crates/trek-core/src/open_files.rs", "crates/trek-app/src/lib.rs"]
+tests = ["crates/trek-core/src/open_files.rs", "crates/trek-core/src/session_log.rs"]
+live_skip = "Nothing to see on screen: the log says the limit at launch. A test starts a process with room for 256 and finds it, and what it starts, with more."
+
+[[feature]]
 id = "basecamp"
 area = "Threads"
 what = "Basecamp: a recap of the prompts, turns, models, projects and tokens of today, this week or all along"
