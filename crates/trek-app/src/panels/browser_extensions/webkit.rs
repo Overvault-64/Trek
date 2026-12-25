@@ -10,7 +10,9 @@
 //! extension's id. Everything here is the main thread's: WebKit calls the delegate there, and the
 //! state is a thread local that no WebKit call is made while borrowing (a call can come back in).
 
-use super::{Extension, bridge, channel, compat, extensions_dir, manifest, registry, updates};
+use super::{
+    Extension, bridge, catalog, channel, compat, extensions_dir, manifest, registry, updates,
+};
 use crate::panels::browser::owed::Owed;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, Weak};
@@ -45,6 +47,9 @@ use std::time::{Duration, Instant};
 pub fn supported() -> bool {
     objc2::available!(macos = 15.4)
 }
+
+/// The permission that lets an extension read other extensions' pages (see `attach`).
+const SCRIPTING: &str = "scripting";
 
 struct State {
     controller: Retained<WKWebExtensionController>,
@@ -477,6 +482,13 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
         return;
     };
     let granted = WKWebExtensionContextPermissionStatus::GrantedExplicitly;
+    let denied = WKWebExtensionContextPermissionStatus::DeniedExplicitly;
+    // Reading other extensions' pages needs the `scripting` permission, so an extension that
+    // isn't a starter from its store asks the user first. WebKit enforces the permission itself:
+    // it's refused here (no `chrome.scripting` at all) unless `may_script` — a starter from its
+    // store, or one the user allowed (`script_ok`). The guard in JavaScript (`bridge`) stays as a
+    // second layer.
+    let may_script = may_script(entry);
     // SAFETY: main thread; a new context for a live extension.
     let ctx = unsafe {
         let ctx = WKWebExtensionContext::contextForExtension(ext);
@@ -486,11 +498,28 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
             ctx.setBaseURL(&base);
         }
         ctx.setInspectable(true);
+        // `scripting` is granted only when `may_script`, and always from here (not from `allowed`),
+        // whether the extension lists it among its permissions or its optional ones. WebKit holds
+        // to this itself, so an extension the user hasn't allowed has no chrome.scripting at all.
+        let wants_scripting = ext
+            .requestedPermissions()
+            .iter()
+            .chain(ext.optionalPermissions().iter())
+            .any(|p| &*p.to_string() == SCRIPTING);
         for p in ext.requestedPermissions().iter() {
-            ctx.setPermissionStatus_forPermission(granted, &p);
+            if &*p.to_string() != SCRIPTING {
+                ctx.setPermissionStatus_forPermission(granted, &p);
+            }
+        }
+        if wants_scripting {
+            let status = if may_script { granted } else { denied };
+            ctx.setPermissionStatus_forPermission(status, &NSString::from_str(SCRIPTING));
         }
         for p in &entry.allowed {
-            ctx.setPermissionStatus_forPermission(granted, &NSString::from_str(p));
+            // `scripting` lives in `script_ok` now, never in `allowed`.
+            if p != SCRIPTING {
+                ctx.setPermissionStatus_forPermission(granted, &NSString::from_str(p));
+            }
         }
         // (`keep_apart` has the rest: an extension's address is no site.)
         for m in ext.allRequestedMatchPatterns().iter() {
@@ -545,6 +574,26 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
     });
     check_started(entry);
     changed();
+}
+
+/// Whether extension `entry` may hold the `scripting` permission (see where it's granted). True
+/// when the user allowed it (`script_ok`, set on the Install card or the Extensions page's row),
+/// and for a starter from its store. A hand-installed copy is never a starter: it keeps its own
+/// folder (`folder.is_some()`), and a folder or file that only claims a starter's id carries no
+/// store mark, so neither a planted mark nor a matching id alone counts as one.
+pub(super) fn may_script(entry: &registry::Installed) -> bool {
+    entry.script_ok
+        || (entry.folder.is_none()
+            && catalog::by_id(&entry.id).is_some()
+            && updates::from_a_store(&entry.folder_in(&extensions_dir())))
+}
+
+/// `may_script` for the installed extension with this id (false if it isn't installed).
+pub(super) fn may_script_id(id: &str) -> bool {
+    registry::load(&extensions_dir())
+        .iter()
+        .find(|e| e.id == id)
+        .is_some_and(may_script)
 }
 
 /// Refuse extension `ctx` the other extensions' addresses, whatever sites it has: WebKit counts
@@ -1288,6 +1337,14 @@ pub fn list() -> Vec<Extension> {
                     w.asks.join(", ")
                 ));
             }
+            // The extension can read other extensions' pages only with `scripting`, which it may
+            // ask for up front or as an optional permission; either way the user's answer holds.
+            let wants_scripting = m
+                .permissions
+                .iter()
+                .chain(m.optional_permissions.iter())
+                .any(|p| p == SCRIPTING);
+            let allowed = may_script(&entry);
             Extension {
                 name: if m.name.is_empty() {
                     entry.id.clone()
@@ -1301,6 +1358,10 @@ pub fn list() -> Vec<Extension> {
                 permissions: manifest::describe(&m),
                 problems,
                 broken,
+                scripting_withheld: wants_scripting && !allowed,
+                // The user let it read other extensions, and can take that back (not for a starter,
+                // which has it from its store: `script_ok` is what the user themself set).
+                scripting_revocable: entry.script_ok,
                 id: entry.id,
             }
         })
@@ -1308,7 +1369,7 @@ pub fn list() -> Vec<Extension> {
 }
 
 /// Install the unpacked extension in `folder` as `id` (its files stay where they are), on.
-pub fn add(folder: &std::path::Path, id: &str) -> Result<Extension, String> {
+pub fn add(folder: &std::path::Path, id: &str, allow_scripting: bool) -> Result<Extension, String> {
     if !ensure() {
         return Err(unsupported());
     }
@@ -1320,9 +1381,19 @@ pub fn add(folder: &std::path::Path, id: &str) -> Result<Extension, String> {
         id: id.to_string(),
         folder: (!own).then(|| folder.to_path_buf()),
         enabled: true,
+        // The user's answer on the Install card: whether it may read other extensions (`may_script`).
+        script_ok: allow_scripting,
         ..Default::default()
     };
-    registry::update(&dir, |all| registry::put(all, entry.clone()));
+    registry::update(&dir, |all| {
+        registry::put(all, entry.clone());
+        // The card's answer is the one that holds: set it even over an earlier install's, and clear
+        // a `scripting` yes from the ordinary permission question of before this answer was asked.
+        if let Some(e) = all.iter_mut().find(|e| e.id == id) {
+            e.script_ok = allow_scripting;
+            e.allowed.retain(|p| p != SCRIPTING);
+        }
+    });
     let entry = registry::load(&dir)
         .into_iter()
         .find(|e| e.id == id)
@@ -1339,6 +1410,40 @@ pub fn add(folder: &std::path::Path, id: &str) -> Result<Extension, String> {
 
 pub fn unsupported() -> String {
     "Extensions need macOS 15.4 or later.".to_string()
+}
+
+/// Let extension `id` read other extensions, or take that back (`allow`): set `script_ok` and load
+/// it again, so WebKit grants or refuses `scripting` to match (`may_script`). From the Extensions
+/// page's row.
+fn set_scripting(id: &str, allow: bool) -> Result<(), String> {
+    if !ensure() {
+        return Err(unsupported());
+    }
+    let dir = extensions_dir();
+    registry::update(&dir, |all| {
+        if let Some(e) = all.iter_mut().find(|e| e.id == id) {
+            e.script_ok = allow;
+            e.allowed.retain(|p| p != SCRIPTING);
+        }
+    });
+    let Some(entry) = registry::load(&dir).into_iter().find(|e| e.id == id) else {
+        return Err("That extension is gone.".to_string());
+    };
+    unload(id);
+    with(|s| s.failed.remove(id));
+    load_when_free(entry);
+    changed();
+    Ok(())
+}
+
+/// Let extension `id` read other extensions. From the Extensions page's withheld row.
+pub fn permit_scripting(id: &str) -> Result<(), String> {
+    set_scripting(id, true)
+}
+
+/// Take back extension `id`'s leave to read other extensions. From the Extensions page's row.
+pub fn forbid_scripting(id: &str) -> Result<(), String> {
+    set_scripting(id, false)
 }
 
 /// Turn extension `id` on or off (`Some`), or remove it (`None`): its files too, when Trek
@@ -2125,7 +2230,8 @@ pub fn answer(id: u64, allow: bool) {
         }
         Reply::Permissions(done, asked) => {
             let given = if allow { asked } else { NSSet::new() };
-            allowed.extend(given.iter().map(|p| p.to_string()));
+            // `scripting` is kept in `script_ok`, never in `allowed` (see `may_script`).
+            allowed.extend(given.iter().map(|p| p.to_string()).filter(|p| p != SCRIPTING));
             done.pay()
                 .call((NonNull::from(&*given), std::ptr::null_mut()));
         }
@@ -2853,15 +2959,28 @@ define_class!(
             context: &WKWebExtensionContext,
             done: &DynBlock<dyn Fn(NonNull<NSSet<WKWebExtensionPermission>>, *mut NSDate)>,
         ) {
-            let asked: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
+            // `scripting` lets it read other extensions' pages, so the ordinary question isn't the
+            // way to it: an extension that isn't allowed is refused that one here (the Extensions
+            // page's row is where it's allowed), whether it asked up front or as an optional
+            // permission. Nothing else in the request is held up.
+            // SAFETY: main thread, a live context.
+            let id = unsafe { context.uniqueIdentifier() }.to_string();
+            let kept: Vec<Retained<WKWebExtensionPermission>> = permissions
+                .to_vec()
+                .into_iter()
+                .filter(|p| &*p.to_string() != SCRIPTING || may_script_id(&id))
+                .collect();
+            if kept.is_empty() {
+                none_allowed(done);
+                return;
+            }
+            let kept = NSSet::from_retained_slice(&kept);
+            let asked: Vec<String> = kept.iter().map(|p| p.to_string()).collect();
             ask(
                 context,
                 asked,
                 vec![],
-                Reply::Permissions(
-                    Owed::new(done.copy(), none_allowed),
-                    NSSet::from_retained_slice(&permissions.to_vec()),
-                ),
+                Reply::Permissions(Owed::new(done.copy(), none_allowed), kept),
             );
         }
 
@@ -3035,5 +3154,26 @@ mod tests {
                 .starts_with("&NSString::from_str(bridge::SCHEME)")
         );
         assert_eq!(super::bridge::SCHEME, "chrome-extension");
+    }
+
+    /// A hand-installed copy keeps its own folder, so it's never read as a starter from a store,
+    /// even when it claims a starter's id (the store mark would have to be in the app's own
+    /// extensions folder, where only Trek writes). `script_ok` is what the user set themself.
+    #[test]
+    fn a_folder_install_is_not_a_starter_from_a_store() {
+        use super::registry::Installed;
+        let starter = super::catalog::STARTERS[0].id;
+        let hand = Installed {
+            id: starter.to_string(),
+            folder: Some(std::path::PathBuf::from("/somewhere/of/the/users")),
+            script_ok: false,
+            ..Default::default()
+        };
+        assert!(!super::may_script(&hand), "a folder install must ask first");
+        let allowed = Installed {
+            script_ok: true,
+            ..hand
+        };
+        assert!(super::may_script(&allowed), "the user's own yes still holds");
     }
 }

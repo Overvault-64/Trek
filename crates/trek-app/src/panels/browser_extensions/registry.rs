@@ -17,6 +17,11 @@ pub struct Installed {
     /// installed with.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed: Vec<String>,
+    /// The user let it read other extensions' pages (the `scripting` permission), on the Install
+    /// card or the Extensions page's row. Kept apart from `allowed` so the card's answer is the one
+    /// that holds, and a yes from before this flag existed is asked for again.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub script_ok: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_sites: Vec<String>,
     /// Native messaging hosts (programs on the Mac) the user let it start, by name.
@@ -28,6 +33,10 @@ impl Installed {
     pub fn folder_in(&self, dir: &Path) -> PathBuf {
         self.folder.clone().unwrap_or_else(|| dir.join(&self.id))
     }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn file(dir: &Path) -> PathBuf {

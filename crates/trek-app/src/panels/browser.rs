@@ -4542,6 +4542,21 @@ impl BrowserPanel {
         self.set_extensions_open(true, window, cx);
     }
 
+    /// Open the Extensions page and show the Install card for `folder` (shots driver's
+    /// `ext-review`, to picture the card's warnings without the native folder picker).
+    #[cfg(feature = "shots")]
+    pub fn review_extension_for_driver(
+        &mut self,
+        folder: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_extensions(window, cx);
+        if let Some((page, _)) = &self.extensions {
+            page.update(cx, |p, cx| p.review_for_driver(folder, cx));
+        }
+    }
+
     /// Show the Extensions page in the page's place (`browser_extensions`), or close it.
     fn set_extensions_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.extensions = None;

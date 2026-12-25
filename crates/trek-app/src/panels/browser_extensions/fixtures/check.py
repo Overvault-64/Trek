@@ -230,7 +230,7 @@ def apart(package, site):
     def tabs():
         return [t for t in other("tabs").get("ok") or [] if t[1] != "about:blank"]
 
-    control("ext-install", package)
+    control("ext-install", package + " +scripting")
     time.sleep(3)
     control("go", site)
     page_says("frame", f"chrome-extension://{ID}")
@@ -287,10 +287,101 @@ def leaves_nothing(package):
             control("ext-off", ID)
         control("ext-remove", ID)
         time.sleep(1)
-        control("ext-install", package)
+        control("ext-install", package + " +scripting")
         got = runs_again()
         got = ext(KEPT).get("ok") if isinstance(got, int) else got
         check(f"removed while {'off' if off else 'on'}, it leaves nothing", got == [0, 0, 0], got)
+
+
+def withheld(package):
+    """Without the user's yes a non-starter that asks for `scripting` doesn't get it: WebKit shows
+    no `chrome.scripting` at all, so it can't read other extensions' pages until the user allows it."""
+    time.sleep(2)
+    control("ext-install", package)
+    time.sleep(5)
+    control("ext-list")
+    with open(os.path.join(SHOT, "browser-extensions.json")) as f:
+        row = next((e for e in json.load(f) if e["id"] == ID), {})
+    check("scripting is withheld until the user allows it", row.get("scripting_withheld") is True, row)
+    got = ext("Promise.resolve(typeof chrome.scripting)")
+    check("without it there is no chrome.scripting", got.get("ok") == "undefined", got)
+    control("ext-remove", ID)
+    time.sleep(2)
+
+
+# A second non-starter that asks for `scripting` only as an optional permission, kept in its own
+# folder (never a starter from a store): the same answer is the user's to give.
+OPT = "Optional Fixture"
+OPT_BG = (
+    "let last = 'none';\n"
+    "chrome.runtime.onMessage.addListener((m, s, send) => {\n"
+    "  if (m === 'ask') { chrome.permissions.request({ permissions: ['scripting'] })"
+    ".then((g) => { last = { granted: g }; }, (e) => { last = { err: String(e) }; });"
+    " send('asked'); return; }\n"
+    "  if (m === 'result') { send(last); return; }\n"
+    "  send({ scripting: typeof chrome.scripting });\n"
+    "});\n"
+)
+
+
+def opt_row():
+    control("ext-list")
+    with open(os.path.join(SHOT, "browser-extensions.json")) as f:
+        return next((e for e in json.load(f) if e["name"] == OPT), {})
+
+
+def has_scripting():
+    """`typeof chrome.scripting`, as the background sees it."""
+    return ext(f"chrome.runtime.sendMessage({json.dumps('has')})", OPT).get("ok", {}).get("scripting")
+
+
+def optional_and_row(scratch):
+    """`scripting` asked for as an optional permission is still the user's to allow, not the
+    ordinary question's; the Extensions page's row allows it and takes it back again."""
+    folder = os.path.join(scratch, "opt")
+    os.makedirs(folder, exist_ok=True)
+    key = base64.b64encode(b"trek-optional-scripting-fixture").decode()
+    manifest = {
+        "manifest_version": 3, "name": OPT, "version": "1", "key": key,
+        "background": {"service_worker": "bg.js"}, "options_page": "o.html",
+        "permissions": ["storage", "tabs"],
+        "optional_permissions": ["scripting"], "host_permissions": ["<all_urls>"],
+    }
+    files = {"manifest.json": json.dumps(manifest), "bg.js": OPT_BG,
+             "o.html": "<!doctype html><title>o</title><script src=o.js></script>", "o.js": "1"}
+    for name, text in files.items():
+        with open(os.path.join(folder, name), "w") as f:
+            f.write(text)
+    control("ext-install", folder)
+    time.sleep(5)
+    row = opt_row()
+    check("an optional scripting permission is withheld too", row.get("scripting_withheld") is True, row)
+    check("and there is no chrome.scripting to start", has_scripting() == "undefined", row)
+
+    # The ordinary permission request can't grant it: no prompt, and it comes back refused.
+    ext(f"chrome.runtime.sendMessage({json.dumps('ask')})", OPT)
+    got = None
+    for _ in range(20):
+        got = ext(f"chrome.runtime.sendMessage({json.dumps('result')})", OPT).get("ok")
+        if got not in (None, "none"):
+            break
+        time.sleep(0.5)
+    check("the ordinary request can't grant scripting", got == {"granted": False}, got)
+    check("so there's still no chrome.scripting", has_scripting() == "undefined", opt_row())
+
+    # The row allows it; it reads other extensions, and the user can take that back.
+    control("ext-permit", OPT)
+    time.sleep(5)
+    row = opt_row()
+    check("the row lets it read other extensions", has_scripting() == "object" and not row.get("scripting_withheld"), row)
+    check("and offers the way back", row.get("scripting_revocable") is True, row)
+    control("ext-forbid", OPT)
+    time.sleep(5)
+    row = opt_row()
+    check("the row takes it back again", has_scripting() == "undefined" and row.get("scripting_withheld") is True, row)
+    check("and no longer offers the way back", not row.get("scripting_revocable"), row)
+    control("ext-remove", row.get("id", OPT))
+    time.sleep(2)
 
 
 def main():
@@ -311,7 +402,7 @@ def main():
                    "allowed_origins": [f"chrome-extension://{ID}/"]}, f)
 
     package = pack("api", scratch)
-    control("ext-install", package)
+    control("ext-install", package + " +scripting")
     time.sleep(3)
 
     shim = run("shim")
@@ -422,7 +513,7 @@ def main():
     for at in ("page", "elsewhere"):
         control("go", f"http://{'127.0.0.1' if at == 'page' else 'localhost'}:{port}/{at}")
         time.sleep(2)
-        control("ext-install", package)
+        control("ext-install", package + " +scripting")
         time.sleep(1)
         got = runs_again()
         check(f"installed again while it runs ({at}), its background runs again", isinstance(got, int), got)
@@ -443,6 +534,8 @@ def main():
 
     leaves_nothing(package)
     control("ext-remove", ID)
+    withheld(package)
+    optional_and_row(scratch)
     server.shutdown()
     shutil.rmtree(scratch, ignore_errors=True)
     failed = [r for r in results if not r[1]]
