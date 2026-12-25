@@ -277,8 +277,8 @@ same code, done there too, or recorded in the ledger.
   attach dialog asking GPUI whether mixed picking works (`can_select_mixed_files_and_dirs`).
 - **Backends behind a boundary, with a fake.** Dictation keeps the composer's API (`available`,
   `ensure_permission`, `start`, `Dictation`), whichever engine is behind it: Apple's Speech
-  framework, Whisper on a Windows PC, or Windows' own recognizer for a packaged Trek. What the
-  Windows engines decide (speech detection, how passes add up to the text, what a download's
+  framework, Whisper on Windows and Linux, or Windows' own recognizer for a packaged Trek. What the
+  on-device engine and Windows' decide (speech detection, how passes add up to the text, what a download's
   response means, the sentences) is in modules compiled on every platform, so the Mac's CI tests
   it too. A test fake drives the voice UI, the model's download included, with no microphone.
 - **Native code takes the runtime Trek ships with.** C or C++ built from source into the Windows

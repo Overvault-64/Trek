@@ -383,7 +383,8 @@ pub fn row_alert(
             .map(|n| n.text.clone())
     };
     if let Some(text) = asks(now) {
-        return (asks(was).as_deref() != Some(text.as_str())).then_some(Why::Waiting(Some(text)));
+        return (asks(was).as_deref() != Some(text.as_str()))
+            .then(|| Why::Waiting(Some(text.into())));
     }
     if was.run_state != tr::RunState::Working {
         return None;

@@ -2487,6 +2487,8 @@ pub struct Workspace {
     #[cfg(feature = "shots")]
     demo_google_at: Option<String>,
     pub detecting: bool,
+    /// A look for agents has ended since launch: what's in `agents` is what was found.
+    pub looked: bool,
     /// The cloud providers the user has a key for, as last read (each is a Keychain read, and
     /// `ready_agents` runs while drawing). Kept up as keys are saved and removed, and read again
     /// when the agents are looked for.
@@ -2637,6 +2639,8 @@ pub struct Workspace {
     /// The new-thread screen's "Other ways" to start are shown (an API key, a model on this
     /// computer, another agent).
     pub connect_others: bool,
+    /// How far the panel that sets an agent up is scrolled, in a window too short for it.
+    pub connect_scroll: gpui_kit::ScrollHandle,
     connect_task: Option<Task<()>>,
     /// Where a setup step opened from Settings › Get Set Up goes back to when it's done.
     pub onboarding_return: Option<Route>,
@@ -3172,6 +3176,7 @@ impl Workspace {
             #[cfg(feature = "shots")]
             demo_google_at: None,
             detecting: false,
+            looked: false,
             keyed_providers: vec![],
             importing: false,
             import_summary: None,
@@ -3258,6 +3263,7 @@ impl Workspace {
             permission_poll: None,
             connect: None,
             connect_others: false,
+            connect_scroll: Default::default(),
             connect_task: None,
             onboarding_return: None,
             settings_section: None,
@@ -3370,6 +3376,7 @@ impl Workspace {
         this.restore_review_notes();
         this.start_ipc(cx);
         this.forget_logins_that_worked(cx);
+        this.forget_setup_not_needed(cx);
         // Sub-agents' reports that hadn't reached their parents: they're delivered now. Not while
         // another Trek has the data folder: they may well be on their way there.
         if alone {
@@ -5517,7 +5524,7 @@ impl Workspace {
             .flatten()
             .and_then(|m| models.iter().position(|x| x.id == m));
         let free = || {
-            (provider == crate::setup::FREE_PROVIDER)
+            (provider == crate::setup::FREE.provider)
                 .then(|| {
                     models.iter().position(|m| {
                         m.id.ends_with(":free")
@@ -7330,6 +7337,14 @@ impl Workspace {
         self.warm = Some((key, handle, cx.background_executor().now()));
     }
 
+    /// End the session kept warm for a new thread: it was started before its agent was set up.
+    fn drop_warm(&mut self) {
+        self.warm = None;
+        if let (Some(key), Some(ipc)) = (self.warm_ipc.take(), &self.ipc) {
+            ipc.close_session(&key);
+        }
+    }
+
     pub fn warm_up_in(&mut self, scope: &Scope, cx: &mut Context<Self>) {
         match scope {
             Scope::Main | Scope::Beside if self.split_live().is_some() => {
@@ -7338,6 +7353,8 @@ impl Workspace {
                 }
             }
             Scope::Beside => {}
+            // Nothing to start: no agent could answer.
+            Scope::Main if self.no_agent_yet(scope) => {}
             Scope::Main => self.warm_up(cx),
             Scope::Thread(id) => self.warm_thread(id, cx),
             Scope::Ide => match (
@@ -11871,6 +11888,7 @@ impl Workspace {
                         this.claude_on_added_accounts();
                         this.keyed_providers = keyed;
                         this.detecting = false;
+                        this.looked = true;
                         if this.agents.iter().any(|a| {
                             a.agent == AgentId::Codex && a.availability == Availability::Ready
                         }) {
@@ -14200,7 +14218,8 @@ fn video_server(bin: &str) -> McpServer {
             trek_core::media_tools::dir().display().to_string(),
         ),
     ];
-    // Where dictation keeps a speech model of its own (Windows), the watcher transcribes with it.
+    // Where dictation keeps a speech model of its own (Windows, Linux), the watcher
+    // transcribes with it.
     if let Some(models) = crate::dictate::model_dir_in(&trek_core::paths::local_data_dir()) {
         env.push((
             trek_core::media::ENV_DICTATION_DIR.to_string(),
@@ -14467,8 +14486,8 @@ mod tests {
                     )),
                     "{env:?}"
                 );
-                // Dictation's speech model, where it has one (Windows): transcripts without
-                // whisper are made with it. Nothing on a Mac, whose Speech framework has its own.
+                // Dictation's speech model, where it has one (Windows, Linux): transcripts
+                // without whisper are made with it. Nothing on a Mac, whose Speech framework has its own.
                 let models = env
                     .iter()
                     .find(|(k, _)| k == "TREK_DICTATION_DIR")

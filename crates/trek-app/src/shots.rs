@@ -1569,13 +1569,19 @@ async fn artifacts(
                     .timer(Duration::from_millis(250))
                     .await;
             }
+            // The page's own error, so a failed run says what failed in it.
+            let details = main
+                .update(cx, |_, window, cx| {
+                    crate::artifact::page_details(window, cx)
+                })?
+                .unwrap_or_default();
             anyhow::ensure!(
                 if want == "nothing" {
                     got == (true, "")
                 } else {
                     got.1.contains(want)
                 },
-                "artifacts says {want}: loaded {}, and the line under it is {:?}",
+                "artifacts says {want}: loaded {}, and the line under it is {:?}; the page said {details:?}",
                 got.0,
                 got.1
             );
@@ -3820,6 +3826,8 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
         // Voice input without a pointer: `dictate` runs the mic button's real path (permission
         // prompts included); `dictate-file <path>` skips the mic and transcribes the file;
         // `dictate-demo [text]` opens voice mode with neither (`text` as heard so far).
+        // `dictate has <word>…` checks a take's words are in the composer, whatever their capitals
+        // and stops, and empties it.
         let main = ws
             .read(cx)
             .main_window
@@ -3833,7 +3841,19 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
                 anyhow::bail!("{verb}: no Trek window");
             };
             let composer = trek.read(cx).composer.clone();
-            if verb == "dictate" {
+            if let Some(words) = arg.strip_prefix("has ").filter(|_| verb == "dictate") {
+                let text = composer.read(cx).text(cx);
+                let said = text.to_lowercase();
+                let missing: Vec<&str> = words
+                    .split_whitespace()
+                    .filter(|w| !said.contains(&w.to_lowercase()))
+                    .collect();
+                anyhow::ensure!(
+                    missing.is_empty(),
+                    "dictate has: no {missing:?} in what was heard: {text:?}"
+                );
+                composer.update(cx, |c, cx| c.set_text("", window, cx));
+            } else if verb == "dictate" {
                 composer.update(cx, |c, cx| c.dictate(window, cx));
             } else if verb == "dictate-demo" {
                 composer.update(cx, |c, cx| c.dictate_demo(arg, window, cx));
@@ -5760,46 +5780,91 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             // Onboarding from a step (`onboarding agents`), or with what a set-up Mac would show
             // (`onboarding demo`: agents signed in on plans, a model server, some permissions on).
             ("onboarding", "demo") => onboarding_demo(ws, cx),
-            // The new-thread screen with no agent ready (`no-agent`), its install and sign-in
-            // failed (`failed`), or as it is (`off`). Connect in the isolated app rehearses the
-            // stages and runs nothing.
+            // The new-thread screen with no agent ready (`no-agent`), with an agent as a computer
+            // may have it (`signed-out`, `turned-off`), each step of a setup and its failures,
+            // or as it is (`off`). The buttons rehearse in the isolated app and run nothing.
             ("setup-demo", mode) => {
+                use crate::setup::{Connect, Stage};
+                use trek_core::{AgentId, detect::Availability};
                 ws.no_agent_demo = mode != "off";
-                // `signed-out`: Claude Code found but signed out, as a real one that says so.
-                if mode == "signed-out" {
-                    ws.agents
-                        .retain(|a| a.agent != trek_core::AgentId::ClaudeCode);
+                // The agents an earlier mode made up (they have no path), and Codex turned off.
+                ws.agents.retain(|a| {
+                    a.path.is_some() || !matches!(a.agent, AgentId::ClaudeCode | AgentId::Codex)
+                });
+                let codex = AgentId::Codex.key();
+                ws.settings.disabled_agents.retain(|k| *k != codex);
+                let mut made_up = |agent: AgentId, availability| {
+                    ws.agents.retain(|a| a.agent != agent);
                     ws.agents.push(trek_core::detect::DetectedAgent {
-                        agent: trek_core::AgentId::ClaudeCode,
-                        name: "Claude Code".into(),
+                        name: agent.display_name(),
+                        agent,
                         path: None,
                         version: None,
-                        availability: trek_core::detect::Availability::NeedsLogin,
+                        availability,
                         models: vec![],
                         install_hint: None,
                     });
+                };
+                match mode {
+                    "signed-out" => made_up(AgentId::ClaudeCode, Availability::NeedsLogin),
+                    "signed-in" => made_up(AgentId::ClaudeCode, Availability::Ready),
+                    "turned-off" => {
+                        made_up(AgentId::Codex, Availability::Ready);
+                        ws.settings.disabled_agents.push(codex);
+                    }
+                    _ => {}
                 }
                 // `others`: with the other ways to start shown.
                 ws.connect_others = mode == "others";
+                let claude = |stage, installed, line: &str| Connect {
+                    agent: AgentId::ClaudeCode,
+                    stage,
+                    installed,
+                    line: line.into(),
+                    url: None,
+                };
+                let free = |stage| Connect {
+                    agent: crate::setup::free_agent(),
+                    stage,
+                    installed: true,
+                    line: String::new(),
+                    url: Some("https://openrouter.ai/auth".into()),
+                };
                 ws.connect = match mode {
-                    "no-agent" | "signed-out" | "others" | "off" => None,
-                    // "Start free" waiting on the browser.
-                    "free" => Some(crate::setup::Connect {
-                        agent: crate::setup::free_agent(),
-                        stage: crate::setup::Stage::SigningIn,
-                        line: String::new(),
-                        url: Some("https://openrouter.ai/auth".into()),
+                    "no-agent" | "signed-out" | "signed-in" | "turned-off" | "others" | "off" => {
+                        None
+                    }
+                    "installing" => Some(claude(
+                        Stage::Installing,
+                        false,
+                        "Downloading the installer…",
+                    )),
+                    "install-failed" => Some(claude(
+                        Stage::Failed("The install stopped: it exited with code 1.".into()),
+                        false,
+                        "",
+                    )),
+                    // Installed: its sign-in waits to be pressed, waits on the browser, or failed.
+                    "sign-in" => Some(claude(Stage::ToSignIn, true, "")),
+                    "signing-in" => Some(Connect {
+                        url: Some("https://claude.ai/oauth".into()),
+                        ..claude(Stage::SigningIn, true, "")
                     }),
-                    "failed" => Some(crate::setup::Connect {
-                        agent: trek_core::AgentId::ClaudeCode,
-                        stage: crate::setup::Stage::Failed(
-                            "The install stopped: it exited with code 1".into(),
+                    "failed" => Some(claude(
+                        Stage::Failed(
+                            "It ended, but Claude Code still says it isn't signed in.".into(),
                         ),
-                        line: String::new(),
-                        url: None,
-                    }),
+                        true,
+                        "",
+                    )),
+                    // "Start free" waiting on the browser, and given up on.
+                    "free" => Some(free(Stage::SigningIn)),
+                    "free-failed" => Some(free(Stage::Failed(
+                        "The sign-in page was closed before it finished.".into(),
+                    ))),
                     other => anyhow::bail!(
-                        "setup-demo {other}: no-agent|signed-out|others|free|failed|off"
+                        "setup-demo {other}: no-agent|signed-out|signed-in|turned-off|others|\
+                         installing|install-failed|sign-in|signing-in|failed|free|free-failed|off"
                     ),
                 };
                 if mode != "off" {
