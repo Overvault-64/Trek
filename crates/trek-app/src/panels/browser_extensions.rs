@@ -74,9 +74,9 @@ pub struct Extension {
     pub icon: Option<PathBuf>,
     pub has_options: bool,
     /// What it may do, in words (`manifest::describe`).
-    pub permissions: Vec<String>,
+    pub permissions: Vec<Said>,
     /// What went wrong running it (WebKit's errors: an API it lacks stops a background).
-    pub problems: Vec<String>,
+    pub problems: Vec<Said>,
     /// It doesn't run: it didn't load, or its background stopped at an error.
     pub broken: bool,
 }
@@ -847,7 +847,7 @@ pub fn prompt_strips(cx: &mut App) -> Vec<AnyElement> {
                             .children(p.asks.iter().map(|a| {
                                 div()
                                     .text_color(theme.muted_foreground)
-                                    .child(format!("• {a}"))
+                                    .child(format!("• {}", a.shown()))
                             })),
                     )
                     .child(
@@ -941,6 +941,11 @@ pub async fn list_for_driver(
     let items = reply.recv().await.map_err(|e| e.to_string())??;
     #[cfg(target_os = "macos")]
     let actions = webkit::actions();
+    let words = |all: &[Said]| {
+        all.iter()
+            .map(|w| w.shown().into_owned())
+            .collect::<Vec<_>>()
+    };
     Ok(serde_json::Value::Array(
         items
             .into_iter()
@@ -957,8 +962,8 @@ pub async fn list_for_driver(
                     "version": e.version,
                     "enabled": e.enabled,
                     "has_options": e.has_options,
-                    "permissions": e.permissions,
-                    "problems": e.problems, "broken": e.broken,
+                    "permissions": words(&e.permissions),
+                    "problems": words(&e.problems), "broken": e.broken,
                     "action": action,
                 })
             })
@@ -1454,7 +1459,7 @@ impl ExtensionsPage {
                 .text_size(to_rems(text::META))
                 .text_color(theme.red)
                 .truncate()
-                .child(t!("browser-extension-problem", problem = problem)),
+                .child(t!("browser-extension-problem", problem = problem.shown())),
             _ => div()
                 .text_size(to_rems(text::META))
                 .text_color(theme.muted_foreground)
@@ -1581,7 +1586,7 @@ impl ExtensionsPage {
                             .children(
                                 ext.permissions
                                     .iter()
-                                    .map(|p| div().child(format!("• {p}"))),
+                                    .map(|p| div().child(format!("• {}", p.shown()))),
                             )
                         })
                         .when(!ext.problems.is_empty(), |el| {
@@ -1591,12 +1596,11 @@ impl ExtensionsPage {
                                     .text_color(theme.foreground)
                                     .child(t!("browser-extension-problems")),
                             )
-                            .children(
-                                ext.problems
-                                    .iter()
-                                    .take(6)
-                                    .map(|p| div().text_color(theme.red).child(format!("• {p}"))),
-                            )
+                            .children(ext.problems.iter().take(6).map(|p| {
+                                div()
+                                    .text_color(theme.red)
+                                    .child(format!("• {}", p.shown()))
+                            }))
                         }),
                 )
             })
@@ -1724,7 +1728,7 @@ impl ExtensionsPage {
                     .children(asks.iter().map(|a| {
                         div()
                             .text_color(theme.muted_foreground)
-                            .child(format!("• {a}"))
+                            .child(format!("• {}", a.shown()))
                     })),
             )
             .when(ad_blocker, |el| {
