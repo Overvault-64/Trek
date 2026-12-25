@@ -4,7 +4,7 @@
 
 use gpui_kit::{App, Global, Task, Window};
 use std::time::Duration;
-use trek_core::speech::{Voice, speakable, speaker};
+use trek_core::speech::{Reading, Voice, speakable, speaker};
 
 /// How often a reading is checked for having finished.
 const POLL: Duration = Duration::from_millis(250);
@@ -79,18 +79,26 @@ pub fn toggle(thread: &str, ix: usize, markdown: &str, window: &mut Window, cx: 
     if stand_in {
         return;
     }
+    let handle = window.window_handle();
     let watch = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(POLL).await;
-            if speaker().is_speaking() {
+            let reading = speaker().poll();
+            if reading == Reading::Speaking {
                 continue;
             }
             cx.update(|cx| {
-                if cx.global::<Speech>().serial == serial {
-                    let s = cx.global_mut::<Speech>();
-                    s.playing = None;
-                    s._watch = None;
+                if cx.global::<Speech>().serial != serial {
+                    return;
                 }
+                if let Reading::Failed(why) = reading {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        crate::toast::push(window, crate::toast::Toast::error(why), cx)
+                    });
+                }
+                let s = cx.global_mut::<Speech>();
+                s.playing = None;
+                s._watch = None;
             });
             break;
         }
