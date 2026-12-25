@@ -2235,6 +2235,15 @@ async fn browser(
             std::fs::write(dir.join("browser-ext-updates.txt"), line)?;
             Ok(())
         }
+        // `ext-tidy`: WebKit's tracking prevention goes through its sites now.
+        #[cfg(target_os = "macos")]
+        "ext-tidy" => {
+            cx.update(|_| crate::panels::browser_extensions::webkit::tidy())
+                .recv()
+                .await
+                .map_err(|_| anyhow::anyhow!("browser ext-tidy: WebKit has no such call"))?;
+            Ok(())
+        }
         #[cfg(target_os = "macos")]
         "ext-notify" => {
             use crate::panels::browser_extensions as ext;

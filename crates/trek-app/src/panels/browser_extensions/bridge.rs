@@ -242,7 +242,7 @@ pub fn origin_line(url: &str) -> String {
     )
 }
 
-/// Whether `url` is one of extension `base`'s own pages (`webkit-extension://<id>/…`).
+/// Whether `url` is one of extension `base`'s own pages (`chrome-extension://<id>/…`).
 pub fn is_own_page(url: &str, base: &str) -> bool {
     !base.is_empty()
         && base.ends_with('/')
@@ -306,9 +306,15 @@ pub fn valid_host_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
 }
 
-/// The origin Chrome gives extension `id`, which a host's `allowed_origins` names.
+/// The scheme of extensions' own pages: Chrome's, not WebKit's (`webkit-extension`). Extensions
+/// check for it by name: Bitwarden's list of logins under a field only loads its pages from
+/// `chrome-extension:`, `moz-extension:` or `safari-web-extension:`, and stayed empty.
+pub const SCHEME: &str = "chrome-extension";
+
+/// The origin Chrome gives extension `id`: where its own pages are, and what a host's
+/// `allowed_origins` names.
 pub fn origin(id: &str) -> String {
-    format!("chrome-extension://{id}/")
+    format!("{SCHEME}://{id}/")
 }
 
 /// Host `name` from the first of `dirs` that has it, for extension `id`: the reason it can't be
@@ -623,12 +629,12 @@ mod tests {
             origin_line("http://127.0.0.1:8080/a"),
             "http://127.0.0.1:8080"
         );
-        let base = "webkit-extension://abc/";
-        assert!(is_own_page("webkit-extension://abc/panel.html", base));
+        let base = "chrome-extension://abc/";
+        assert!(is_own_page("chrome-extension://abc/panel.html", base));
         assert!(!is_own_page("file:///etc/passwd", base));
         assert!(!is_own_page("https://example.com/", base));
-        assert!(!is_own_page("webkit-extension://abcd/x.html", base));
-        assert!(!is_own_page("webkit-extension://abc/../x", base));
+        assert!(!is_own_page("chrome-extension://abcd/x.html", base));
+        assert!(!is_own_page("chrome-extension://abc/../x", base));
         assert_eq!(quarantine_value(255, "Trek", "u1"), "0083;ff;Trek;u1");
     }
 

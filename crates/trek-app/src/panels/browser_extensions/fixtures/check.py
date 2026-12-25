@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The Chrome APIs Trek adds to WebKit's extensions, live (macOS; browser.md, "Extensions").
-Run from the checkout after `trek-dev start` and `trek-dev open tool:browser`:
+Run from the checkout after `trek-dev start` and `trek-dev open tool:browser`, with one other
+extension on at most (it clicks its toolbar button, and the toolbar has room for two):
 
     python3 crates/trek-app/src/panels/browser_extensions/fixtures/check.py
 
@@ -10,6 +11,8 @@ it through the driver's `control browser ext-*` commands, and ends with
 "Extension APIs: all N checks passed." or the ones that failed (exit 1).
 """
 
+import base64
+import hashlib
 import http.server
 import json
 import os
@@ -60,6 +63,41 @@ def ext(js):
         return json.load(f)
 
 
+def page(js):
+    """`js` in the Browser's page in front: its answer."""
+    path = os.path.join(SHOT, "browser-eval.json")
+    if os.path.exists(path):
+        os.remove(path)
+    control("eval", js)
+    with open(path) as f:
+        got = json.load(f)
+    return json.loads(got) if isinstance(got, str) else got
+
+
+def page_says(name, want, seconds=20):
+    """The page's `data-<name>`, waited for until it's `want`."""
+    got = None
+    for _ in range(seconds * 2):
+        got = page(f"JSON.stringify(document.documentElement.dataset.{name} || null)")
+        if got == want:
+            break
+        time.sleep(0.5)
+    return got
+
+
+def popup(js):
+    """`js` in the popup shown: its answer, or None when none is."""
+    path = os.path.join(SHOT, "browser-popup.txt")
+    if os.path.exists(path):
+        os.remove(path)
+    try:
+        control("ext-popup", js)
+    except RuntimeError:
+        return None
+    with open(path) as f:
+        return f.read()
+
+
 def reply(command, arg=None):
     """The background's whole reply to `command`: `{ok, origin}` or `{error}`."""
     answer = ext(f"run({json.dumps(command)}, {json.dumps(arg)})")
@@ -86,6 +124,22 @@ def finish(command, seconds=30):
     return "waiting"
 
 
+def runs_again(seconds=45):
+    """How often the background, started again, has been asked (`run`), or its last silence:
+    Trek starts one that doesn't come up once more, after some twenty seconds."""
+    until, got = time.time() + seconds, None
+    while time.time() < until:
+        try:
+            got = ext("Promise.race([run('run', null).then((v) => v.ok),"
+                      " new Promise((r) => setTimeout(() => r('silent'), 3000))])").get("ok")
+        except RuntimeError as e:  # Not loaded yet.
+            got = str(e)[-200:]
+        if isinstance(got, int):
+            break
+        time.sleep(1)
+    return got
+
+
 def check(name, ok, detail=""):
     results.append((name, bool(ok), detail))
     print(("ok   " if ok else "FAIL ") + name + (f": {detail}" if detail and not ok else ""))
@@ -98,16 +152,53 @@ def notifications():
 
 
 class Site(http.server.BaseHTTPRequestHandler):
-    """`/auth`: a sign-in page that sends the browser back to the extension's redirect address."""
+    """`/auth`: a sign-in page that sends the browser back to the extension's redirect address.
+    `/socket`: a WebSocket that sends back what it gets. `/open` and `/strict`: a page that opens
+    one to `/from-open` or `/from-strict`, the second under a policy that lets it connect nowhere.
+    `/framed`: a page whose policy lets it show no frames (an extension's are shown all the same)."""
+
+    reached = []
+
+    def echo(self):
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        accept = base64.b64encode(hashlib.sha1(key.encode()).digest()).decode()
+        self.wfile.write((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                          f"Sec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: echo\r\n\r\n").encode())
+        self.close_connection = True
+        while True:
+            head = self.rfile.read(2)
+            if len(head) < 2:
+                return
+            # The fixture's frames are short: their length is in the second byte.
+            length = head[1] & 0x7F
+            mask = self.rfile.read(4)
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(self.rfile.read(length)))
+            self.wfile.write(bytes([head[0], length]) + data)
+            if head[0] & 0x0F == 8:
+                return
 
     def do_GET(self):
+        if self.path == "/socket":
+            self.echo()
+            return
         if self.path.startswith("/auth"):
             self.send_response(302)
             self.send_header("Location", f"https://{ID}.chromiumapp.org/cb?code=42")
             self.end_headers()
             return
+        if self.path.startswith("/from-"):
+            Site.reached.append(self.path)
+            self.send_error(400)
+            return
         body = b"<!doctype html><title>fixture tab</title><p>tab"
         self.send_response(200)
+        if self.path == "/framed":
+            self.send_header("Content-Security-Policy", "frame-src 'none'")
+        if self.path in ("/open", "/strict"):
+            if self.path == "/strict":
+                self.send_header("Content-Security-Policy", "connect-src 'none'")
+            body += (b"<script>try { const s = new WebSocket('ws://' + location.host + '/from-' + location.pathname.slice(1));"
+                     b"s.onerror = () => { document.documentElement.dataset.socket = 'ended'; }; } catch {}</script>")
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -148,7 +239,25 @@ def main():
           and shim.get("managed") == "object" and shim.get("world") == "MAIN" and shim.get("history") == "object", shim)
 
     answer = reply("idle")
-    check("a message's sender has an origin", answer.get("origin") == f"webkit-extension://{ID}", answer)
+    check("a message's sender has an origin", answer.get("origin") == f"chrome-extension://{ID}", answer)
+
+    got = run("permissions")
+    check("permissions WebKit doesn't know are answered as Chrome does",
+          got == {"optional": False, "called": False, "held": True, "asked": False, "all": True}, got)
+
+    # WebKit's tracking prevention clears what unvisited sites keep, an extension's background
+    # among it unless Trek says it's in use.
+    before = run("run")
+    control("ext-tidy")
+    time.sleep(2)
+    start("run")
+    got = finish("run", 8)
+    check("its background runs on through WebKit's tracking prevention", got == before + 1, got)
+
+    start("socket", f"ws://127.0.0.1:{port}/socket")
+    got = finish("socket", 10)
+    check("a WebSocket opened by its background works",
+          got == ["open echo", "hello", [1, 2, 255], "closed 3001 done"], got)
 
     check("notifications.create answers its id", run("notify") == "n1")
     shown = notifications()["notifications"]
@@ -190,6 +299,65 @@ def main():
 
     tab = run("tab", f"http://127.0.0.1:{port}/tab")
     check("tabs.create answers the new tab", isinstance(tab, dict) and isinstance(tab.get("id"), int), tab)
+
+    start("page")
+    got = finish("page", 15)
+    check("its own page opens as a tab it can find and close", got == {"found": True, "left": 0}, got)
+
+    # WebKit holds no page's policy to a scheme registered for extensions: only their own is.
+    for path in ("open", "strict"):
+        control("go", f"http://127.0.0.1:{port}/{path}")
+        page_says("socket", "ended")
+    check("a page's policy still says where it may connect", Site.reached == ["/from-open"], Site.reached)
+    # Never the value it has (the Browser keeps the last run's): that is no change.
+    value = f"set{time.time_ns()}"
+    page(f"(document.cookie = 'fixture={value}; path=/', '1')")
+    # Asked only now: the background may have gone to sleep since, and the change wakes it.
+    time.sleep(2)
+    start("cookie")
+    got = finish("cookie", 15)
+    check("cookies.onChanged says which cookie changed", got == [value, "127.0.0.1", False, "explicit"], got)
+
+    control("go", f"http://127.0.0.1:{port}/page")
+    got = page_says("frame", f"chrome-extension://{ID}")
+    check("its frame loads in a page, from Chrome's scheme", got == f"chrome-extension://{ID}", got)
+    got = []
+    for name in ("frame", "bg"):
+        page("(() => { const s = document.createElement('script'), seen = document.documentElement.dataset;"
+             f"s.onload = () => {{ seen.{name}file = 'loaded'; }}; s.onerror = () => {{ seen.{name}file = 'refused'; }};"
+             f"s.src = 'chrome-extension://{ID}/{name}.js'; document.body.append(s); return '1'; }})()")
+        got.append(page_says(f"{name}file", {"frame": "loaded", "bg": "refused"}[name]))
+    check("a page loads the files it offers to pages, and no other", got == ["loaded", "refused"], got)
+    # With a frame of its own still in a page, whose policy doesn't let that go just anywhere.
+    control("go", f"http://127.0.0.1:{port}/framed")
+    page_says("frame", f"chrome-extension://{ID}")
+    control("ext-off", ID)
+    time.sleep(3)
+    control("ext-on", ID)
+    got = runs_again()
+    check("turned off and on, its background runs again", isinstance(got, int), got)
+    # As an update does; then on a site it isn't in, with that page kept for going back.
+    for at in ("page", "elsewhere"):
+        control("go", f"http://{'127.0.0.1' if at == 'page' else 'localhost'}:{port}/{at}")
+        time.sleep(2)
+        control("ext-install", package)
+        time.sleep(1)
+        got = runs_again()
+        check(f"installed again while it runs ({at}), its background runs again", isinstance(got, int), got)
+
+    control("ext-list")
+    with open(os.path.join(SHOT, "browser-extensions.json")) as f:
+        buttons = [e["id"] for e in json.load(f) if e.get("enabled")]
+    dev("control", "click", f"browser-extension-action#{buttons.index(ID)}")
+    got = None
+    for _ in range(20):
+        got = popup("location.hash")
+        if got == "#/next":
+            break
+        time.sleep(0.5)
+    popup("window.close()")
+    time.sleep(2)
+    check("its popup shows, and closes itself", got == "#/next" and popup("1") is None, got)
 
     control("ext-remove", ID)
     server.shutdown()

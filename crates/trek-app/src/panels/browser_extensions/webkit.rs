@@ -10,19 +10,19 @@
 //! extension's id. Everything here is the main thread's: WebKit calls the delegate there, and the
 //! state is a thread local that no WebKit call is made while borrowing (a call can come back in).
 
-use super::{Extension, channel, compat, extensions_dir, manifest, registry, updates};
+use super::{Extension, bridge, channel, compat, extensions_dir, manifest, registry, updates};
 use crate::panels::browser::owed::Owed;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2_app_kit::{NSBackingStoreType, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask};
 use objc2_foundation::{
-    NSArray, NSDate, NSError, NSPoint, NSRect, NSRectEdge, NSSet, NSSize, NSString, NSURL,
-    NSURLRequest, NSUUID,
+    NSArray, NSDate, NSError, NSNotification, NSPoint, NSRect, NSRectEdge, NSSet, NSSize, NSString,
+    NSURL, NSURLRequest, NSUUID,
 };
 use objc2_web_kit::{
-    WKWebExtension, WKWebExtensionAction, WKWebExtensionContext,
+    WKContentWorld, WKFrameInfo, WKWebExtension, WKWebExtensionAction, WKWebExtensionContext,
     WKWebExtensionContextPermissionStatus, WKWebExtensionController,
     WKWebExtensionControllerConfiguration, WKWebExtensionControllerDelegate,
     WKWebExtensionMatchPattern, WKWebExtensionMessagePort, WKWebExtensionPermission,
@@ -44,7 +44,7 @@ pub fn supported() -> bool {
 
 struct State {
     controller: Retained<WKWebExtensionController>,
-    _delegate: Retained<Delegate>,
+    delegate: Retained<Delegate>,
     /// Loaded extensions, by id.
     contexts: HashMap<String, Retained<WKWebExtensionContext>>,
     /// Why an extension didn't load, by id.
@@ -53,7 +53,8 @@ struct State {
     icons: HashMap<String, Option<PathBuf>>,
     /// Each loaded extension's place in the installed list (its toolbar button's).
     rank: HashMap<String, usize>,
-    /// One per Browser panel, by its key.
+    /// One per Browser panel, by its key, and one per extension page opened as a tab
+    /// (`open_page_tab`, from `PAGE_KEYS` on).
     windows: Vec<Retained<ExtWindow>>,
     focused: Option<u64>,
     /// Opens an address in a new Browser tab (the last Browser synced).
@@ -62,19 +63,72 @@ struct State {
     anchor: Option<(Retained<NSView>, NSRect)>,
     /// Extension pages (options) open in windows of their own.
     pages: Vec<Retained<NSWindow>>,
+    /// How many of them were opened as tabs.
+    page_tabs: u64,
     prompts: Vec<Pending>,
-    /// The popup last shown, for the shots driver to read.
-    popup: Option<Retained<WKWebView>>,
+    /// The popup last shown: whose it is, its action, and its page (for the shots driver to read).
+    popup: Option<Popup>,
     /// Unseen pages of extensions' own, for the shots driver to ask their APIs from.
     probes: HashMap<String, Retained<WKWebView>>,
-    /// When each extension was last unloaded, and those waiting to load again (`load_when_free`).
-    unloaded: HashMap<String, Instant>,
+    /// Extensions unloaded just now, whose web process is still to end (`end_unloaded`).
+    unloading: Vec<Unloading>,
+    /// From when each extension unloaded since Trek started may load again, those waiting to
+    /// (`load_when_free`), and how often each has failed to start since (`check_started`).
+    free_at: HashMap<String, Instant>,
     reloads: Vec<registry::Installed>,
+    failed_starts: HashMap<String, u8>,
+    /// Extensions loaded again, until their background is known to run (`check_started`).
+    starting: HashMap<String, Starting>,
+    /// The load under way for each extension (WebKit reads its files first), by number: one that
+    /// was unloaded or loaded again meanwhile isn't the one to run.
+    loading: HashMap<String, u64>,
+    loads: u64,
+    /// The toolbar button clicked last, while its extension starts (`perform_action`).
+    click: Option<Click>,
     next_prompt: u64,
     /// `tabs.create` calls waiting for the Browser's new tab, oldest first.
     new_tabs: Vec<(NewTab, Instant)>,
     /// Extensions' DevTools windows (`open_devtools`), for the shots driver.
     devtools: HashMap<String, Retained<WKWebView>>,
+    /// When WebKit was last told the extensions are in use (`in_use`).
+    in_use: Instant,
+}
+
+/// An extension WebKit has unloaded, until its web process has ended too.
+struct Unloading {
+    ext: String,
+    /// Its process, and when that started (never another given the same number since).
+    process: Option<(i32, i64)>,
+    since: Instant,
+    /// How long it then has to stay away before it may load again.
+    settle: Duration,
+    /// Tabs asked for its frames that haven't answered, and whether any had one.
+    asked: Rc<Cell<usize>>,
+    framed: Rc<Cell<bool>>,
+}
+
+/// An extension loaded again, whose background is still to show that it runs.
+struct Starting {
+    entry: registry::Installed,
+    context: Retained<WKWebExtensionContext>,
+    since: Instant,
+    /// WebKit says it runs, and it says so itself (`background_up`), where it can.
+    loaded: bool,
+    up: bool,
+}
+
+/// A click on an extension's toolbar button, waiting for its background.
+struct Click {
+    ext: String,
+    context: Retained<WKWebExtensionContext>,
+    tab: Option<Retained<ExtTab>>,
+    since: Instant,
+}
+
+struct Popup {
+    ext: String,
+    action: Retained<WKWebExtensionAction>,
+    page: Option<Retained<WKWebView>>,
 }
 
 /// A `tabs.create` waiting for its tab: let go of first (Trek exiting), it gets none.
@@ -142,7 +196,12 @@ pub fn ensure() -> bool {
             // Content-Security-Policy applies to. Registered, every page in every web view of
             // the app (a site in the Browser, a plugin's page, an agent's artifact) could open a
             // WebSocket to any host whatever its `connect-src` said. A pattern with those
-            // schemes is one WebKit doesn't take.
+            // schemes is one WebKit doesn't take. Chrome's own scheme for extensions is one, and
+            // the only one: see `bridge::SCHEME`.
+            WKWebExtensionMatchPattern::registerCustomURLScheme(
+                &NSString::from_str(bridge::SCHEME),
+                mtm,
+            );
             let config = if trek_core::paths::isolated() {
                 // A test profile keeps its extensions' storage apart from the user's.
                 let id = NSUUID::from_bytes(uuid_bytes(&trek_core::paths::data_dir()));
@@ -168,7 +227,7 @@ pub fn ensure() -> bool {
             controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             *s = Some(State {
                 controller,
-                _delegate: delegate,
+                delegate,
                 contexts: HashMap::new(),
                 failed: HashMap::new(),
                 icons: HashMap::new(),
@@ -178,14 +237,22 @@ pub fn ensure() -> bool {
                 open_tab: None,
                 anchor: None,
                 pages: vec![],
+                page_tabs: 0,
                 prompts: vec![],
                 popup: None,
                 probes: HashMap::new(),
-                unloaded: HashMap::new(),
+                unloading: vec![],
+                free_at: HashMap::new(),
                 reloads: vec![],
+                failed_starts: HashMap::new(),
+                starting: HashMap::new(),
+                loading: HashMap::new(),
+                loads: 0,
+                click: None,
                 next_prompt: 1,
                 new_tabs: vec![],
                 devtools: HashMap::new(),
+                in_use: Instant::now(),
             });
         }
         true
@@ -220,6 +287,7 @@ pub fn configuration() -> Option<Retained<WKWebViewConfiguration>> {
     if !ensure() {
         return None;
     }
+    all_in_use();
     let mtm = MainThreadMarker::new()?;
     let controller = with(|s| s.controller.clone())?;
     // SAFETY: main thread; the configuration is new and the controller live.
@@ -252,6 +320,13 @@ fn load(entry: registry::Installed) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    let Some(number) = with(|s| {
+        s.loads += 1;
+        s.loading.insert(entry.id.clone(), s.loads);
+        s.loads
+    }) else {
+        return;
+    };
     let folder = entry.folder_in(&extensions_dir());
     // The Chrome APIs WebKit lacks that can be made from what it has, before its background
     // (one Trek unpacked; a folder of the user's stays as it is).
@@ -272,6 +347,17 @@ fn load(entry: registry::Installed) {
     let url =
         NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&folder.to_string_lossy()), true);
     let done = RcBlock::new(move |ext: *mut WKWebExtension, error: *mut NSError| {
+        // Turned off, removed or installed again since.
+        let current = with(|s| {
+            let current = s.loading.get(&entry.id) == Some(&number);
+            if current {
+                s.loading.remove(&entry.id);
+            }
+            current
+        });
+        if current != Some(true) {
+            return;
+        }
         // SAFETY: WebKit hands a valid extension or nil, on the main thread.
         match unsafe { Retained::retain(ext) } {
             Some(ext) => attach(&entry, &ext),
@@ -300,10 +386,7 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
         let ctx = WKWebExtensionContext::contextForExtension(ext);
         // Its id keeps its storage and its pages' address from one run to the next.
         ctx.setUniqueIdentifier(&NSString::from_str(&entry.id));
-        if let Some(base) = NSURL::URLWithString(&NSString::from_str(&format!(
-            "webkit-extension://{}/",
-            entry.id
-        ))) {
+        if let Some(base) = NSURL::URLWithString(&NSString::from_str(&bridge::origin(&entry.id))) {
             ctx.setBaseURL(&base);
         }
         ctx.setInspectable(true);
@@ -333,6 +416,7 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
         .iter()
         .position(|e| e.id == entry.id)
         .unwrap_or(usize::MAX);
+    in_use(&entry.id);
     // SAFETY: main thread, no state borrowed (loading calls the delegate).
     let loaded = unsafe { controller.loadExtensionContext_error(&ctx) };
     with(|s| match loaded {
@@ -347,23 +431,447 @@ fn attach(entry: &registry::Installed, ext: &WKWebExtension) {
                 .insert(entry.id.clone(), e.localizedDescription().to_string());
         }
     });
+    check_started(entry);
     changed();
 }
 
-fn unload(id: &str) {
-    let Some((controller, ctx)) =
-        with(|s| Some((s.controller.clone(), s.contexts.remove(id)?))).flatten()
-    else {
+/// Whether `entry`, loaded again after an unload, has its background running. WebKit may have
+/// started it where the extension's APIs aren't (`end_unloaded`) and say so, say nothing at all,
+/// or even say that it runs: so a background with Trek's shim says it itself (`background_up`).
+/// One that doesn't run in time is unloaded and loaded again, after the time WebKit takes to let
+/// go of everything by itself.
+fn check_started(entry: &registry::Installed) {
+    let up = !(entry.folder.is_none() && compat::says_it_runs(&entry.folder_in(&extensions_dir())));
+    let Some(ctx) = with(|s| {
+        if !s.failed_starts.contains_key(&entry.id) {
+            return None;
+        }
+        let context = s.contexts.get(&entry.id)?.clone();
+        // SAFETY: main thread, a live context.
+        if !unsafe { context.webExtension().hasBackgroundContent() } {
+            s.failed_starts.remove(&entry.id);
+            return None;
+        }
+        s.starting.insert(
+            entry.id.clone(),
+            Starting {
+                entry: entry.clone(),
+                context: context.clone(),
+                since: Instant::now(),
+                loaded: false,
+                up,
+            },
+        );
+        Some(context)
+    })
+    .flatten() else {
         return;
     };
+    let (id, context) = (entry.id.clone(), ctx.clone());
+    let done = RcBlock::new(move |error: *mut NSError| {
+        // SAFETY: WebKit hands a valid error or nil, on the main thread.
+        let failed = unsafe { error.as_ref() }.is_some_and(|e| e.code() == BACKGROUND_FAILED);
+        if failed {
+            start_again(|s| s.context == context);
+        } else {
+            starts(&id, &context, |s| s.loaded = true);
+        }
+    });
+    // SAFETY: main thread, no state borrowed; WebKit copies the block.
+    unsafe { ctx.loadBackgroundContentWithCompletionHandler(&done) };
+    wake_after(STARTS_WITHIN);
+}
+
+/// Extension `ctx`'s background says that it runs (Trek's shim in it, before anything else).
+pub(super) fn background_up(ctx: &WKWebExtensionContext) {
+    // SAFETY: main thread, a live context.
+    let id = unsafe { ctx.uniqueIdentifier() }.to_string();
+    starts(&id, ctx, |s| s.up = true);
+}
+
+/// Note `what` of extension `id`'s start as `context`: once all is well, it has started.
+fn starts(id: &str, context: &WKWebExtensionContext, what: impl FnOnce(&mut Starting)) {
+    with(|s| {
+        let Some(start) = s.starting.get_mut(id).filter(|s| *s.context == *context) else {
+            return;
+        };
+        what(start);
+        if start.loaded && start.up {
+            s.starting.remove(id);
+            s.failed_starts.remove(id);
+        }
+    });
+}
+
+/// Unload the extensions of `which` starts, and load them again (`START_TRIES` times at most).
+fn start_again(which: impl Fn(&Starting) -> bool) {
+    let failed = with(|s| {
+        let State {
+            starting,
+            failed_starts,
+            ..
+        } = s;
+        let failed: Vec<_> = starting
+            .extract_if(|_, start| which(start))
+            .map(|(id, start)| {
+                let tries = failed_starts.entry(id).or_insert(0);
+                *tries += 1;
+                (start, *tries)
+            })
+            .collect();
+        failed_starts.retain(|_, tries| *tries < START_TRIES);
+        failed
+    })
+    .unwrap_or_default();
+    for (start, tries) in failed {
+        let again = tries < START_TRIES;
+        tracing::info!(
+            "browser extensions: {} didn't start (WebKit: {}, itself: {}){}",
+            start.entry.id,
+            start.loaded,
+            start.up,
+            if again { ": once more" } else { "" }
+        );
+        if again {
+            unload_for(&start.entry.id, LETS_GO_AFTER);
+            load_when_free(start.entry);
+        }
+    }
+}
+
+/// How long a background loaded again gets to run (its shim is the first thing in it), and how
+/// often an extension is loaded for it.
+const STARTS_WITHIN: Duration = Duration::from_secs(10);
+const START_TRIES: u8 = 4;
+
+/// How often WebKit hears again that the extensions are in use (`in_use`): well inside the days
+/// it remembers a visit for.
+const IN_USE_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Tell WebKit the user uses extension `id` (they installed it and it's on). To WebKit's tracking
+/// prevention an extension's address is a site like any other, and it deletes what a site keeps
+/// when the user hasn't clicked in it for a while: a few seconds after Trek starts, and again as
+/// they browse. For an extension that is its running background (a service worker), which stops
+/// there without a word and doesn't start again: its popup waits forever, and its scripts in
+/// pages get no answer. A site the user has used keeps its data, so an extension counts as one.
+fn in_use(id: &str) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(url) = NSURL::URLWithString(&NSString::from_str(&bridge::origin(id))) else {
+        return;
+    };
+    let done = RcBlock::new(|| {});
+    // SAFETY: main thread; the store is live, the call is made only where WebKit has it, and it
+    // copies the block.
+    unsafe {
+        let store = objc2_web_kit::WKWebsiteDataStore::defaultDataStore(mtm);
+        let call = objc2::sel!(_logUserInteraction:completionHandler:);
+        if store.respondsToSelector(call) {
+            let _: () = msg_send![&*store, _logUserInteraction: &*url, completionHandler: &*done];
+        } else {
+            tracing::warn!("browser extensions: WebKit can't be told {id} is in use");
+        }
+    }
+}
+
+/// `in_use` for every extension that runs, once a day (Trek can stay open for weeks).
+fn all_in_use() {
+    let due = with(|s| {
+        if s.in_use.elapsed() < IN_USE_AGAIN {
+            return vec![];
+        }
+        s.in_use = Instant::now();
+        s.contexts.keys().cloned().collect()
+    })
+    .unwrap_or_default();
+    for id in due {
+        in_use(&id);
+    }
+}
+
+/// Have WebKit's tracking prevention go through its sites now, as it does by itself (the shots
+/// driver's `ext-tidy`): an extension's background must run on through it.
+pub fn tidy() -> async_channel::Receiver<()> {
+    let (tx, rx) = async_channel::bounded(1);
+    let Some(mtm) = MainThreadMarker::new() else {
+        return rx;
+    };
+    let done = RcBlock::new(move || {
+        let _ = tx.try_send(());
+    });
+    // SAFETY: as in `in_use`.
+    unsafe {
+        let store = objc2_web_kit::WKWebsiteDataStore::defaultDataStore(mtm);
+        if store.respondsToSelector(objc2::sel!(_processStatisticsAndDataRecords:)) {
+            let _: () = msg_send![&*store, _processStatisticsAndDataRecords: &*done];
+        }
+    }
+    rx
+}
+
+/// The windows open on extension `id`'s own pages, each with its page.
+fn own_pages(id: &str) -> Vec<(Retained<NSWindow>, Retained<WKWebView>)> {
+    let base = bridge::origin(id);
+    with(|s| s.pages.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|window| {
+            let page = window.contentView()?.downcast::<WKWebView>().ok()?;
+            // SAFETY: main thread, a live view.
+            let url = unsafe { page.URL() }?.absoluteString()?.to_string();
+            bridge::is_own_page(&url, &base).then_some((window, page))
+        })
+        .collect()
+}
+
+/// The web process extension `id` runs in, when it runs in one of its own: its background's, or
+/// while that sleeps the one its open pages are in.
+fn own_process(id: &str, ctx: &WKWebExtensionContext) -> Option<i32> {
+    let pid_of = |view: &WKWebView| -> Option<i32> {
+        // SAFETY: main thread, a live view; asked only where WebKit has it.
+        unsafe {
+            view.respondsToSelector(objc2::sel!(_webProcessIdentifier))
+                .then(|| msg_send![view, _webProcessIdentifier])
+        }
+    };
+    // SAFETY: as above.
+    let background: Option<Retained<WKWebView>> = unsafe {
+        if !ctx.respondsToSelector(objc2::sel!(_backgroundWebView)) {
+            return None;
+        }
+        msg_send![ctx, _backgroundWebView]
+    };
+    let page = background.or_else(|| Some(own_pages(id).pop()?.1))?;
+    let pid = pid_of(&page).filter(|pid| *pid > 1)?;
+    // Never one a page of the Browser's runs in (WebKit keeps them apart).
+    let shared = with(|s| {
+        s.windows.iter().filter(|w| !w.is_page()).any(|w| {
+            w.ivars()
+                .tabs
+                .borrow()
+                .iter()
+                .any(|t| pid_of(&t.ivars().view) == Some(pid))
+        })
+    })?;
+    (!shared).then_some(pid)
+}
+
+/// Close extension `id`'s popup, if it's the one shown.
+pub(super) fn close_popup(id: &str) {
+    let shown = with(|s| {
+        s.popup
+            .as_ref()
+            .is_some_and(|p| p.ext == id)
+            .then(|| s.popup.take())
+            .flatten()
+    });
+    if let Some(popup) = shown.flatten() {
+        // SAFETY: main thread, no state borrowed, a live action.
+        unsafe { popup.action.closePopup() };
+    }
+}
+
+fn unload(id: &str) {
+    with(|s| s.failed_starts.remove(id));
+    unload_for(id, RELOAD_AFTER);
+}
+
+/// Unload extension `id`, which may load again `settle` after its web process has ended.
+fn unload_for(id: &str, settle: Duration) {
+    close_popup(id);
+    // Nor is a click carried out, or a load still to come.
+    let _click = with(|s| s.click.take_if(|c| c.ext == id));
+    let Some((controller, ctx)) = with(|s| {
+        s.loading.remove(id);
+        s.starting.remove(id);
+        s.reloads.retain(|e| e.id != id);
+        Some((s.controller.clone(), s.contexts.remove(id)?))
+    })
+    .flatten() else {
+        return;
+    };
+    let process = own_process(id, &ctx).and_then(|pid| {
+        let started = trek_core::procs::started_at(pid.try_into().ok()?)?;
+        Some((pid, started))
+    });
+    // SAFETY: main thread, a live context.
+    let asleep = process.is_none() && unsafe { ctx.webExtension().hasBackgroundContent() };
+    tracing::info!("browser extensions: {id} unloaded (process {process:?})");
     // SAFETY: main thread, no state borrowed.
     let _ = unsafe { controller.unloadExtensionContext_error(&ctx) };
     with(|s| {
-        s.unloaded.insert(id.to_string(), Instant::now());
         s.probes.remove(id);
+        s.devtools.remove(id);
+        s.unloading.retain(|u| u.ext != id);
+        s.unloading.push(Unloading {
+            ext: id.to_string(),
+            process,
+            since: Instant::now(),
+            settle: if asleep { LETS_GO_AFTER } else { settle },
+            asked: Rc::default(),
+            framed: Rc::default(),
+        });
     });
+    // Its own pages' windows (its options, a setup page): nothing is left to run them.
+    for (window, _) in own_pages(id) {
+        window.close();
+    }
     channel::unloaded(id);
+    clear_frames(id);
+    wake_after(END_EVERY);
     changed();
+}
+
+/// How often `end_unloaded` looks again, how long an extension's pages get at least to be gone
+/// from WebKit's books, and at most.
+const END_EVERY: Duration = Duration::from_millis(500);
+const END_AFTER: Duration = Duration::from_secs(1);
+const END_AT_LAST: Duration = Duration::from_secs(8);
+
+/// End the web process of each extension unloaded just now, once none of its frames is left in a
+/// page. WebKit leaves the process for a while, and an extension loaded again meanwhile (turned
+/// off and on, updated) has its background started in there, without `chrome`: it fails, and
+/// isn't tried again before Trek restarts. Ended while a page of the extension is still open, or
+/// in the moment it closes, WebKit starts another process for the page's sake at once, which has
+/// no `chrome` either.
+fn end_unloaded() {
+    let (due, left) = with(|s| {
+        let (due, wait): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut s.unloading).into_iter().partition(|u| {
+                let since = u.since.elapsed();
+                let clear = u.asked.get() == 0 && !u.framed.get();
+                (clear && since >= END_AFTER) || since >= END_AT_LAST
+            });
+        let left: Vec<(String, bool)> = wait
+            .iter()
+            .map(|u| (u.ext.clone(), u.asked.get() == 0 && u.framed.get()))
+            .collect();
+        s.unloading = wait;
+        for u in &due {
+            s.free_at.insert(u.ext.clone(), Instant::now() + u.settle);
+        }
+        (due, left)
+    })
+    .unwrap_or_default();
+    for u in &due {
+        if let Some((pid, started)) = u.process
+            && u32::try_from(pid)
+                .ok()
+                .and_then(trek_core::procs::started_at)
+                == Some(started)
+        {
+            // SAFETY: a plain system call; WebKit's process for this extension alone
+            // (`own_process`), and still that one.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        wake_after(u.settle);
+    }
+    for (ext, framed) in &left {
+        // It had some: look whether they're gone.
+        if *framed {
+            clear_frames(ext);
+        }
+    }
+    if !left.is_empty() {
+        wake_after(END_EVERY);
+    }
+}
+
+/// Empty extension `id`'s frames in the Browser's pages (wherever they are: Bitwarden's are out
+/// of a page script's reach), let go of the pages kept for going back, and note in its
+/// `Unloading` whether there were any frames.
+fn clear_frames(id: &str) {
+    let Some((views, asked, framed)) = with(|s| {
+        let u = s.unloading.iter().find(|u| u.ext == id)?;
+        let views: Vec<_> = s
+            .windows
+            .iter()
+            .filter(|w| !w.is_page())
+            .flat_map(|w| w.ivars().tabs.borrow().clone())
+            .map(|t| t.ivars().view.clone())
+            .collect();
+        Some((views, u.asked.clone(), u.framed.clone()))
+    })
+    .flatten() else {
+        return;
+    };
+    framed.set(false);
+    let id: Rc<str> = id.into();
+    for view in views {
+        // SAFETY: main thread, a live view; asked only where WebKit has it.
+        unsafe {
+            // A page the tab has left waits in its back and forward cache with the frame in it:
+            // let go of too (going back loads it again).
+            if view.respondsToSelector(objc2::sel!(_clearBackForwardCache)) {
+                let _: () = msg_send![&*view, _clearBackForwardCache];
+            }
+            if !view.respondsToSelector(objc2::sel!(_frames:)) {
+                continue;
+            }
+            // A page behind others may sleep, and answers once something runs in it.
+            view.evaluateJavaScript_completionHandler(&NSString::from_str("0"), None);
+            asked.set(asked.get() + 1);
+            let (asked, framed, id, page) =
+                (asked.clone(), framed.clone(), id.clone(), view.clone());
+            let done = RcBlock::new(move |tree: *mut NSObject| {
+                asked.set(asked.get().saturating_sub(1));
+                if let Some(tree) = tree.as_ref()
+                    && empty_frames(&page, tree, &id)
+                {
+                    framed.set(true);
+                }
+            });
+            let _: () = msg_send![&*view, _frames: &*done];
+        }
+    }
+}
+
+/// Empty extension `id`'s frames under `node` (WebKit's `_WKFrameTreeNode`) of `page`: whether
+/// there was one.
+///
+/// # Safety
+/// On the main thread, with a live node of `page`'s.
+unsafe fn empty_frames(page: &WKWebView, node: &NSObject, id: &str) -> bool {
+    // SAFETY: the node's two properties, as WebKit declares them.
+    let (info, children): (Retained<WKFrameInfo>, Retained<NSArray<NSObject>>) =
+        unsafe { (msg_send![node, info], msg_send![node, childFrames]) };
+    let mut found = false;
+    for child in children.iter() {
+        // SAFETY: as this call's.
+        found |= unsafe { empty_frames(page, &child, id) };
+    }
+    // SAFETY: main thread, live objects.
+    unsafe {
+        let origin = info.securityOrigin();
+        if !info.isMainFrame()
+            && origin.protocol().to_string() == bridge::SCHEME
+            && origin.host().to_string().eq_ignore_ascii_case(id)
+        {
+            found = true;
+            // The one address a page whose policy names its frames lets any of them go to. It is
+            // the page's own then, with nothing of the extension's in it.
+            page.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str("location.replace('about:blank')"),
+                Some(&info),
+                &WKContentWorld::defaultClientWorld(page.mtm()),
+                None,
+            );
+        }
+    }
+    found
+}
+
+/// Have AppKit call `trekLoadWaiting` (`end_unloaded`, `load_waiting`, `start_again`,
+/// `click_now`) in `time`.
+fn wake_after(time: Duration) {
+    let Some(delegate) = with(|s| s.delegate.clone()) else {
+        return;
+    };
+    // SAFETY: main thread; the delegate answers `trekLoadWaiting` (below).
+    let _: () = unsafe {
+        msg_send![&*delegate, performSelector: objc2::sel!(trekLoadWaiting), withObject: std::ptr::null::<NSObject>(), afterDelay: time.as_secs_f64()]
+    };
 }
 
 /// Loaded extension `id`'s context.
@@ -423,39 +931,52 @@ pub(super) fn say(text: String) {
 /// never answers (measured: at once fails, four seconds works).
 const RELOAD_AFTER: Duration = Duration::from_secs(2);
 
+/// The same where Trek didn't find the web process to end (the background sleeps), and after a
+/// start that failed all the same (`check_started`): WebKit ends a site's workers and their
+/// process by itself ten seconds after the site's last page.
+const LETS_GO_AFTER: Duration = Duration::from_secs(12);
+
+/// `WKWebExtensionContextErrorBackgroundContentFailedToLoad`.
+const BACKGROUND_FAILED: isize = 6;
+
 /// Load `entry`, or wait until WebKit has let go of it when it was unloaded just now.
 fn load_when_free(entry: registry::Installed) {
-    let wait = with(|s| {
-        let left = s
-            .unloaded
-            .get(&entry.id)
-            .map(|at| RELOAD_AFTER.saturating_sub(at.elapsed()))
-            .filter(|left| !left.is_zero())?;
-        s.reloads.push(entry.clone());
-        Some((left, s._delegate.clone()))
-    })
-    .flatten();
-    match wait {
-        None => load(entry),
-        Some((left, delegate)) => {
-            // SAFETY: main thread; the delegate answers `trekLoadWaiting` (below).
-            let _: () = unsafe {
-                msg_send![&*delegate, performSelector: objc2::sel!(trekLoadWaiting), withObject: std::ptr::null::<NSObject>(), afterDelay: left.as_secs_f64()]
-            };
+    let now = with(|s| {
+        let free = !s.unloading.iter().any(|u| u.ext == entry.id)
+            && s.free_at
+                .get(&entry.id)
+                .is_none_or(|at| *at <= Instant::now());
+        if !free {
+            // `end_unloaded` has it looked at again.
+            s.reloads.push(entry.clone());
+        } else if s.free_at.contains_key(&entry.id) {
+            s.failed_starts.entry(entry.id.clone()).or_insert(0);
         }
+        free
+    });
+    if now != Some(false) {
+        load(entry);
     }
 }
 
 /// Load the extensions waiting for WebKit (`load_when_free`) whose time has come.
 fn load_waiting() {
     let due = with(|s| {
-        let (due, wait): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut s.reloads).into_iter().partition(|e| {
-                s.unloaded
-                    .get(&e.id)
-                    .is_none_or(|at| at.elapsed() >= RELOAD_AFTER)
-            });
-        s.reloads = wait;
+        let State {
+            reloads,
+            unloading,
+            free_at,
+            failed_starts,
+            ..
+        } = s;
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(reloads).into_iter().partition(|e| {
+            !unloading.iter().any(|u| u.ext == e.id)
+                && free_at.get(&e.id).is_none_or(|at| *at <= Instant::now())
+        });
+        *reloads = wait;
+        for e in &due {
+            failed_starts.entry(e.id.clone()).or_insert(0);
+        }
         due
     })
     .unwrap_or_default();
@@ -766,7 +1287,65 @@ pub fn open_options(id: &str) {
     };
     // SAFETY: main thread, a live context.
     if let Some(url) = unsafe { ctx.optionsPageURL() } {
-        open_page(&ctx, &url);
+        open_page_tab(&ctx, &url);
+    }
+}
+
+/// `open_page`, with the page a tab to extensions, as in Chrome: `tabs.create` answers it,
+/// `tabs.query` finds it again (1Password opened another setup page at each click), and it can be
+/// brought forward and closed.
+fn open_page_tab(ctx: &WKWebExtensionContext, url: &NSURL) -> Option<Retained<ExtTab>> {
+    let mtm = MainThreadMarker::new()?;
+    let view = open_page(ctx, url)?;
+    let (controller, window, tab) = with(|s| {
+        let key = PAGE_KEYS + s.page_tabs;
+        s.page_tabs += 1;
+        let window = ExtWindow::new(mtm, key);
+        let tab = ExtTab::new(mtm, key, view, &window);
+        window.ivars().tabs.borrow_mut().push(tab.clone());
+        window.ivars().active.set(Some(key));
+        s.windows.push(window.clone());
+        (s.controller.clone(), window, tab)
+    })?;
+    // SAFETY: main thread, no state borrowed (each call may ask the delegate back).
+    unsafe {
+        controller.didOpenWindow(ProtocolObject::from_ref(&*window));
+        controller.didOpenTab(ProtocolObject::from_ref(&*tab));
+        controller.didActivateTab_previousActiveTab(ProtocolObject::from_ref(&*tab), None);
+    }
+    Some(tab)
+}
+
+/// The window of an extension's page is closing: its page ends, and extensions hear its tab closed.
+fn page_closed(closing: &NSWindow) {
+    let Some((controller, window, page)) = with(|s| {
+        let page = s.pages.iter().position(|w| std::ptr::eq(&**w, closing));
+        let window = s
+            .windows
+            .iter()
+            .position(|w| w.is_page() && w.ns_window().is_some_and(|n| std::ptr::eq(&*n, closing)));
+        (
+            s.controller.clone(),
+            window.map(|i| s.windows.remove(i)),
+            page.map(|i| s.pages.remove(i)),
+        )
+    }) else {
+        return;
+    };
+    if let Some(window) = window {
+        let tab = window.ivars().tabs.borrow().first().cloned();
+        // SAFETY: main thread, no state borrowed (each call may ask the delegate back).
+        unsafe {
+            if let Some(tab) = &tab {
+                controller.didCloseTab_windowIsClosing(ProtocolObject::from_ref(&**tab), true);
+            }
+            controller.didCloseWindow(ProtocolObject::from_ref(&*window));
+        }
+    }
+    closing.setContentView(None);
+    if let Some(page) = page {
+        // AppKit is still closing it: let go of once it's done.
+        let _ = Retained::autorelease_ptr(page);
     }
 }
 
@@ -799,11 +1378,10 @@ pub(super) fn open_page(ctx: &WKWebExtensionContext, url: &NSURL) -> Option<Reta
         view.loadRequest(&NSURLRequest::requestWithURL(url));
         window.setContentView(Some(&view));
         window.center();
+        let delegate = with(|s| s.delegate.clone())?;
+        window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         window.makeKeyAndOrderFront(None);
-        with(|s| {
-            s.pages.retain(|w| w.isVisible());
-            s.pages.push(window);
-        });
+        with(|s| s.pages.push(window));
         Some(view)
     }
 }
@@ -864,8 +1442,7 @@ fn focused_tab(s: &State) -> Option<Retained<ExtTab>> {
 /// Click extension `id`'s toolbar button: its popup shows under `anchor` (a rectangle in `view`,
 /// from the top left), or the extension hears the click.
 pub fn perform_action(id: &str, view: Retained<NSView>, anchor: NSRect) {
-    let Some((ctx, tab)) = with(|s| Some((s.contexts.get(id)?.clone(), focused_tab(s)))).flatten()
-    else {
+    let Some(ctx) = context(id) else {
         return;
     };
     // AppKit's views count up from the bottom unless flipped.
@@ -881,14 +1458,50 @@ pub fn perform_action(id: &str, view: Retained<NSView>, anchor: NSRect) {
             anchor.size,
         )
     };
-    with(|s| s.anchor = Some((view, rect)));
-    let tab = tab.as_deref().map(|t| ProtocolObject::from_ref(t));
+    // One click is enough while the extension starts.
+    let waiting = with(|s| {
+        s.anchor = Some((view, rect));
+        let waiting = s.click.as_ref().is_some_and(|c| c.ext == id);
+        if !waiting {
+            s.click = Some(Click {
+                ext: id.to_string(),
+                context: ctx.clone(),
+                tab: focused_tab(s),
+                since: Instant::now(),
+            });
+        }
+        waiting
+    });
+    if waiting != Some(false) {
+        return;
+    }
+    // Once its background runs (at once when it does): a popup that opens while the background
+    // is still starting finds nobody to talk to, and an extension whose popup asks it for
+    // everything (Bitwarden) stays blank. One without a background, or whose background fails,
+    // answers with an error, and its popup opens all the same; so it does where WebKit never
+    // answers (`CLICK_WAITS`).
+    let ext = id.to_string();
+    let run = RcBlock::new(move |_: *mut NSError| click_now(|c| c.ext == ext));
+    // SAFETY: main thread, no state borrowed; WebKit copies the block and calls it on this thread.
+    unsafe { ctx.loadBackgroundContentWithCompletionHandler(&run) };
+    wake_after(CLICK_WAITS);
+}
+
+/// How long a click on a toolbar button waits for the extension's background, at most.
+const CLICK_WAITS: Duration = Duration::from_secs(5);
+
+/// Carry out the click that waits (`perform_action`), if it's one `which` means.
+fn click_now(which: impl Fn(&Click) -> bool) {
+    let Some(click) = with(|s| s.click.take_if(|c| which(c))).flatten() else {
+        return;
+    };
+    let tab = click.tab.as_deref().map(|t| ProtocolObject::from_ref(t));
     // SAFETY: main thread, no state borrowed (the popup comes back through the delegate).
-    unsafe { ctx.performActionForTab(tab) };
+    unsafe { click.context.performActionForTab(tab) };
 }
 
 /// Show `action`'s popup under the button that asked for it (or the top right of the page).
-fn present_popup(action: &WKWebExtensionAction) -> Result<(), String> {
+fn present_popup(ctx: &WKWebExtensionContext, action: &WKWebExtensionAction) -> Result<(), String> {
     // SAFETY: main thread, a live action.
     let popover = unsafe { action.popupPopover() }.ok_or("The extension has no popup.")?;
     let anchor = with(|s| {
@@ -923,14 +1536,20 @@ fn present_popup(action: &WKWebExtensionAction) -> Result<(), String> {
     }
     popover.showRelativeToRect_ofView_preferredEdge(rect, &view, edge);
     // SAFETY: main thread, a live action.
-    let page = unsafe { action.popupWebView() };
-    with(|s| s.popup = page);
+    let (ext, page) = unsafe { (ctx.uniqueIdentifier().to_string(), action.popupWebView()) };
+    with(|s| {
+        s.popup = Some(Popup {
+            ext,
+            action: action.retain(),
+            page,
+        })
+    });
     Ok(())
 }
 
 /// Run `js` in the popup last shown (the shots driver's `ext-popup`): its answer, as text.
 pub fn popup_eval(js: &str) -> async_channel::Receiver<Result<String, String>> {
-    let Some(page) = with(|s| s.popup.clone()).flatten() else {
+    let Some(page) = with(|s| s.popup.as_ref()?.page.clone()).flatten() else {
         let (tx, rx) = async_channel::bounded(1);
         let _ = tx.try_send(Err("No popup has been shown.".to_string()));
         return rx;
@@ -1307,6 +1926,10 @@ fn error(text: &str) -> Retained<NSError> {
     NSError::new(1, &NSString::from_str("Trek"))
 }
 
+/// The keys of the windows that hold an extension's page, not a Browser panel's tabs (those are
+/// the panels' own ids, which don't reach this far).
+const PAGE_KEYS: u64 = 1 << 63;
+
 struct WindowIvars {
     key: u64,
     tabs: RefCell<Vec<Retained<ExtTab>>>,
@@ -1369,7 +1992,13 @@ define_class!(
 
         #[unsafe(method(focusForWebExtensionContext:completionHandler:))]
         fn focus(&self, _context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            self.show_page();
             done.call((std::ptr::null_mut(),));
+        }
+
+        #[unsafe(method(closeForWebExtensionContext:completionHandler:))]
+        fn close(&self, _context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            self.close_page(done);
         }
     }
 );
@@ -1396,6 +2025,29 @@ impl ExtWindow {
 
     fn active_tab(&self) -> Option<Retained<ExtTab>> {
         self.tab(self.ivars().active.get()?)
+    }
+
+    /// Whether it holds an extension's page (`open_page_tab`), not a Browser panel's tabs.
+    fn is_page(&self) -> bool {
+        self.ivars().key >= PAGE_KEYS
+    }
+
+    /// Bring the window of an extension's page to the front.
+    fn show_page(&self) {
+        if let Some(window) = self.ns_window().filter(|_| self.is_page()) {
+            window.makeKeyAndOrderFront(None);
+        }
+    }
+
+    /// Close the window of an extension's page; a Browser panel isn't an extension's to close.
+    fn close_page(&self, done: &DynBlock<dyn Fn(*mut NSError)>) {
+        match self.ns_window().filter(|_| self.is_page()) {
+            Some(window) => {
+                window.close();
+                done.call((std::ptr::null_mut(),));
+            }
+            None => done.call((Retained::as_ptr(&error("not its own page")).cast_mut(),)),
+        }
     }
 
     fn ns_window(&self) -> Option<Retained<NSWindow>> {
@@ -1477,6 +2129,29 @@ define_class!(
                 .window
                 .load()
                 .is_some_and(|w| w.ivars().active.get() == Some(self.ivars().id))
+        }
+
+        #[unsafe(method(activateForWebExtensionContext:completionHandler:))]
+        fn activate(
+            &self,
+            _context: &WKWebExtensionContext,
+            done: &DynBlock<dyn Fn(*mut NSError)>,
+        ) {
+            match self.ivars().window.load().filter(|w| w.is_page()) {
+                Some(window) => {
+                    window.show_page();
+                    done.call((std::ptr::null_mut(),));
+                }
+                None => done.call((Retained::as_ptr(&error("not its own page")).cast_mut(),)),
+            }
+        }
+
+        #[unsafe(method(closeForWebExtensionContext:completionHandler:))]
+        fn close(&self, _context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            match self.ivars().window.load() {
+                Some(window) => window.close_page(done),
+                None => done.call((Retained::as_ptr(&error("already closed")).cast_mut(),)),
+            }
         }
 
         #[unsafe(method(loadURL:forWebExtensionContext:completionHandler:))]
@@ -1585,14 +2260,27 @@ define_class!(
     struct Delegate;
 
     impl Delegate {
-        /// AppKit's timer for `load_when_free`.
+        /// AppKit's timer for `end_unloaded`, `load_when_free`, `check_started` and
+        /// `perform_action`.
         #[unsafe(method(trekLoadWaiting))]
         fn load_waiting_now(&self) {
+            end_unloaded();
             load_waiting();
+            start_again(|s| s.since.elapsed() >= STARTS_WITHIN);
+            click_now(|c| c.since.elapsed() >= CLICK_WAITS);
         }
     }
 
     unsafe impl NSObjectProtocol for Delegate {}
+
+    unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, note: &NSNotification) {
+            if let Some(window) = note.object().and_then(|o| o.downcast::<NSWindow>().ok()) {
+                page_closed(&window);
+            }
+        }
+    }
 
     unsafe impl WKWebExtensionControllerDelegate for Delegate {
         #[unsafe(method_id(webExtensionController:openWindowsForExtensionContext:))]
@@ -1637,12 +2325,20 @@ define_class!(
         ) {
             // SAFETY: main thread, a live configuration.
             let url = unsafe { configuration.url() };
-            let page = url
-                .as_deref()
-                .is_some_and(|u| unsafe { controller.extensionContextForURL(u) }.is_some());
-            let tab = url.is_some() && !page && with(|s| s.open_tab.is_some()).unwrap_or(false);
-            open_url(controller, url.as_deref());
-            if tab {
+            // An extension's own page isn't one of the Browser's tabs (nor when it can't open).
+            // SAFETY: main thread, a live controller.
+            let own = url.as_deref().is_some_and(|url| {
+                unsafe { controller.extensionContextForURL(url) }.is_some()
+            });
+            let page = open_url(controller, url.as_deref());
+            let tab = url.is_some() && !own && with(|s| s.open_tab.is_some()).unwrap_or(false);
+            if let Some(page) = page {
+                let page: &ProtocolObject<dyn WKWebExtensionTab> = ProtocolObject::from_ref(&*page);
+                done.call((
+                    (page as *const ProtocolObject<dyn WKWebExtensionTab>).cast_mut(),
+                    std::ptr::null_mut(),
+                ));
+            } else if tab {
                 // The tab, once the Browser has made it (`sync_tabs`): an extension that opens a
                 // sign-in page waits for that tab's updates by its id.
                 let done = Owed::new(done.copy(), no_tab);
@@ -1660,12 +2356,20 @@ define_class!(
             _context: &WKWebExtensionContext,
             done: &DynBlock<dyn Fn(*mut ProtocolObject<dyn WKWebExtensionWindow>, *mut NSError)>,
         ) {
-            // Trek has one Browser per window: a window's pages open as its tabs.
+            // Trek has one Browser per window: a window's pages open as its tabs. The extension's
+            // own page has a window, which is its answer.
+            let mut window = None;
             // SAFETY: main thread, a live configuration.
             for url in unsafe { configuration.tabURLs() }.iter() {
-                open_url(controller, Some(&url));
+                let page = open_url(controller, Some(&url));
+                window = window.or_else(|| page?.ivars().window.load());
             }
-            done.call((std::ptr::null_mut(), std::ptr::null_mut()));
+            let window = window.map(|w| ProtocolObject::from_retained(w));
+            let window: Option<&ProtocolObject<dyn WKWebExtensionWindow>> = window.as_deref();
+            done.call((
+                window.map_or(std::ptr::null_mut(), |w| std::ptr::from_ref(w).cast_mut()),
+                std::ptr::null_mut(),
+            ));
         }
 
         #[unsafe(method(webExtensionController:openOptionsPageForExtensionContext:completionHandler:))]
@@ -1678,7 +2382,7 @@ define_class!(
             // SAFETY: main thread, a live context.
             match unsafe { context.optionsPageURL() } {
                 Some(url) => {
-                    open_page(context, &url);
+                    open_page_tab(context, &url);
                     done.call((std::ptr::null_mut(),));
                 }
                 None => done.call((Retained::as_ptr(&error("no options page")).cast_mut(),)),
@@ -1793,10 +2497,10 @@ define_class!(
             &self,
             _controller: &WKWebExtensionController,
             action: &WKWebExtensionAction,
-            _context: &WKWebExtensionContext,
+            context: &WKWebExtensionContext,
             done: &DynBlock<dyn Fn(*mut NSError)>,
         ) {
-            match present_popup(action) {
+            match present_popup(context, action) {
                 Ok(()) => done.call((std::ptr::null_mut(),)),
                 Err(e) => {
                     tracing::warn!("browser extensions: no popup: {e}");
@@ -1807,22 +2511,22 @@ define_class!(
     }
 );
 
-/// Open `url` for an extension: its own page in a window of its own, any other in a Browser tab.
-fn open_url(controller: &WKWebExtensionController, url: Option<&NSURL>) {
-    let Some(url) = url else {
-        return;
-    };
+/// Open `url` for an extension: its own page in a window of its own (its tab), any other in a
+/// Browser tab (which `sync_tabs` makes later).
+fn open_url(
+    controller: &WKWebExtensionController,
+    url: Option<&NSURL>,
+) -> Option<Retained<ExtTab>> {
+    let url = url?;
     // SAFETY: main thread, a live controller.
     if let Some(ctx) = unsafe { controller.extensionContextForURL(url) } {
-        open_page(&ctx, url);
-        return;
+        return open_page_tab(&ctx, url);
     }
-    let Some(address) = url.absoluteString().map(|s| s.to_string()) else {
-        return;
-    };
+    let address = url.absoluteString()?.to_string();
     if let Some(open) = with(|s| s.open_tab.clone()).flatten() {
         open(address);
     }
+    None
 }
 
 #[cfg(test)]
@@ -1831,13 +2535,22 @@ mod tests {
     /// WebKit takes a scheme registered that way for an extension's own and holds no page's
     /// Content-Security-Policy to it, anywhere in the app: a page an agent wrote, served with
     /// `connect-src` naming a handful of hosts, opened a WebSocket to any host as soon as the
-    /// Browser tool had been used once. Nothing here may register a scheme again.
+    /// Browser tool had been used once. Only Chrome's scheme for extensions may be registered
+    /// (nothing but an installed extension answers there), and nothing else ever again.
     #[test]
-    fn no_scheme_is_registered_as_an_extensions_own() {
+    fn only_chromes_extension_scheme_is_registered_as_an_extensions_own() {
         let call = ["::registerCustomURL", "Scheme("].concat();
-        assert!(
-            !include_str!("webkit.rs").contains(&call),
+        let after: Vec<&str> = include_str!("webkit.rs").split(&call).skip(1).collect();
+        assert_eq!(
+            after.len(),
+            1,
             "a scheme registered for match patterns escapes every page's policy"
         );
+        assert!(
+            after[0]
+                .trim_start()
+                .starts_with("&NSString::from_str(bridge::SCHEME)")
+        );
+        assert_eq!(super::bridge::SCHEME, "chrome-extension");
     }
 }

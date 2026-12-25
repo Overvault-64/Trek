@@ -7,7 +7,7 @@
 //! Browser's wake loop in `browser_extensions`).
 
 use super::bridge::{self, Notice};
-use super::webkit;
+use super::{compat, webkit};
 use crate::panels::browser::owed::Owed;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
@@ -89,6 +89,8 @@ struct State {
     queued: HashMap<String, Vec<Value>>,
     /// Each extension's offscreen page.
     offscreen: HashMap<String, Retained<WKWebView>>,
+    /// Each extension's page for its background's WebSockets (`compat::SOCKETS_FILE`).
+    sockets: HashMap<String, Retained<WKWebView>>,
     /// Open sign-in windows (`identity.launchWebAuthFlow`).
     auth: Vec<Retained<AuthWindow>>,
     /// `sendNativeMessage` calls waiting for their host's answer.
@@ -587,6 +589,36 @@ fn answer_call(ctx: &WKWebExtensionContext, message: Value, reply: Box<dyn FnOnc
             }
         }
         "offscreen.has" => reply(bridge::ok(json!(with(|s| s.offscreen.contains_key(&id))))),
+        // The page that holds its background's WebSockets (`trek-shim.js`), opened once.
+        "sockets.open" => {
+            // `again`: the one it had didn't answer.
+            if a["again"] == true {
+                with(|s| s.sockets.remove(&id));
+            } else if with(|s| s.sockets.contains_key(&id)) {
+                return reply(bridge::ok(Value::Null));
+            }
+            let page = format!("{}{}", bridge::origin(&id), compat::SOCKETS_FILE);
+            match make_offscreen(ctx, &page) {
+                Ok(view) => {
+                    with(|s| s.sockets.insert(id, view));
+                    reply(bridge::ok(Value::Null))
+                }
+                Err(e) => reply(bridge::err(e)),
+            }
+        }
+        // `window.close()` in its popup.
+        "popup.close" => {
+            reply(bridge::ok(Value::Null));
+            webkit::close_popup(&id);
+        }
+        // Something went over one of them: its background stays awake (WebKit counts from here
+        // again), as Chrome keeps a worker whose socket is in use.
+        "sockets.active" => {
+            let done = RcBlock::new(|_: *mut NSError| {});
+            // SAFETY: main thread, a live context; WebKit copies the block.
+            unsafe { ctx.loadBackgroundContentWithCompletionHandler(&done) };
+            reply(bridge::ok(Value::Null))
+        }
         "runtime.getContexts" => {
             let wants = |kind: &str| {
                 a["contextTypes"]
@@ -603,7 +635,7 @@ fn answer_call(ctx: &WKWebExtensionContext, message: Value, reply: Box<dyn FnOnc
                     .unwrap_or_default();
                 out.push(json!({
                     "contextType": "OFFSCREEN_DOCUMENT", "documentUrl": url,
-                    "documentOrigin": format!("webkit-extension://{id}"), "contextId": format!("offscreen-{id}"),
+                    "documentOrigin": bridge::origin(&id).trim_end_matches('/'), "contextId": format!("offscreen-{id}"),
                     "tabId": -1, "windowId": -1, "frameId": -1, "incognito": false,
                 }));
             }
@@ -688,6 +720,10 @@ fn answer_call(ctx: &WKWebExtensionContext, message: Value, reply: Box<dyn FnOnc
                 }
                 _ => reply(bridge::err("It has no side panel page.")),
             }
+        }
+        "background.up" => {
+            webkit::background_up(ctx);
+            reply(bridge::ok(Value::Null))
         }
         "log.shim" | "log.error" => {
             // Capped per extension here (the shim's own cap is the extension's to undo), and
@@ -787,6 +823,7 @@ pub fn closed(ext: &str, id: &str) {
 pub fn unloaded(ext: &str) {
     let ports: Vec<u64> = with(|s| {
         s.offscreen.remove(ext);
+        s.sockets.remove(ext);
         s.queued.remove(ext);
         s.ports
             .iter()
