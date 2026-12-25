@@ -186,6 +186,14 @@ predict-why-unavailable = Il modello locale di Apple non è disponibile.
 predict-why-or-a-server = { $why } Puoi anche usare un server di modelli. Avvia Ollama, LM Studio o llama.cpp e attiva questa opzione.
 predict-why-a-server = Avvia Ollama, LM Studio o llama.cpp e attiva questa opzione.
 
+settings-scan-again = Cerca di nuovo
+settings-shortcuts-refused-ok = OK
+settings-browser-keep-tabs = Conserva le schede tra un avvio e l’altro
+settings-adblock-import = Importa uBlock Origin…
+settings-extensions-open = Estensioni…
+settings-extensions = Estensioni
+settings-keys-removing = Rimozione in corso…
+
 ## Agent updates
 
 settings-check-now = Controlla ora

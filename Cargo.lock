@@ -10983,6 +10983,7 @@ dependencies = [
  "sha2 0.11.3",
  "tracing",
  "trek-core",
+ "trek-i18n",
  "zeroize",
 ]
 

@@ -2174,11 +2174,17 @@ async fn browser(
             let fail = |e: String| anyhow::anyhow!("browser {cmd}: {e}");
             match cmd {
                 "ext-install" => {
+                    // A trailing `+scripting` grants the content-script permission (what the
+                    // Install card asks the user), for a fixture that registers a site script.
+                    let (spec, allow_scripting) = match rest.strip_suffix(" +scripting") {
+                        Some(spec) => (spec.trim(), true),
+                        None => (rest, false),
+                    };
                     anyhow::ensure!(
-                        !rest.is_empty(),
+                        !spec.is_empty(),
                         "browser ext-install needs a folder, a .zip/.crx or a store id"
                     );
-                    let name = ext::install_for_driver(rest.to_string(), view, cx)
+                    let name = ext::install_for_driver(spec.to_string(), allow_scripting, view, cx)
                         .await
                         .map_err(fail)?;
                     tracing::info!("browser ext-install: {name}");
@@ -2214,10 +2220,36 @@ async fn browser(
             })?;
             Ok(())
         }
+        // Show the Install card for a folder, to picture its warnings (no native folder picker).
+        "ext-review" => {
+            anyhow::ensure!(!rest.is_empty(), "browser ext-review needs a folder");
+            let folder = std::path::PathBuf::from(rest);
+            main.update(cx, |_, window, cx| {
+                panel.update(cx, |p, cx| {
+                    p.review_extension_for_driver(folder, window, cx)
+                })
+            })?;
+            cx.update(|cx| cx.refresh_windows());
+            Ok(())
+        }
         "ext-allow" | "ext-deny" => {
             let name = crate::panels::browser_extensions::answer_prompt(cmd == "ext-allow")
                 .map_err(|e| anyhow::anyhow!("browser {cmd}: {e}"))?;
             tracing::info!("browser {cmd}: {name}");
+            cx.update(|cx| cx.refresh_windows());
+            Ok(())
+        }
+        // The Extensions page's row: let an extension read other extensions, or take that back.
+        "ext-permit" | "ext-forbid" => {
+            use crate::panels::browser_extensions as ext;
+            anyhow::ensure!(
+                !rest.is_empty(),
+                "browser {cmd} needs an extension's id or name"
+            );
+            let view = cx.update(|cx| panel.read(cx).shots_view());
+            ext::scripting_for_driver(rest.to_string(), cmd == "ext-permit", view, cx)
+                .await
+                .map_err(|e| anyhow::anyhow!("browser {cmd}: {e}"))?;
             cx.update(|cx| cx.refresh_windows());
             Ok(())
         }
@@ -2299,6 +2331,15 @@ async fn browser(
                 .await
                 .map_err(|_| anyhow::anyhow!("browser ext-update: no answer"))?;
             std::fs::write(dir.join("browser-ext-updates.txt"), line)?;
+            Ok(())
+        }
+        // `ext-tidy`: WebKit's tracking prevention goes through its sites now.
+        #[cfg(target_os = "macos")]
+        "ext-tidy" => {
+            cx.update(|_| crate::panels::browser_extensions::webkit::tidy())
+                .recv()
+                .await
+                .map_err(|_| anyhow::anyhow!("browser ext-tidy: WebKit has no such call"))?;
             Ok(())
         }
         #[cfg(target_os = "macos")]
@@ -5985,7 +6026,14 @@ fn run(ws: &Entity<Workspace>, verb: &str, arg: &str, cx: &mut App) -> anyhow::R
             // because its login is gone, as the agent says it: its Sign in button. Nothing runs.
             // A thread whose turn failed on one of OpenCode's free models: another one to retry on,
             // and the other ways to start. The model is gone, or (`limit`) the free limit is reached.
-            ("free-model-demo", mode) => ws.free_model_demo(mode == "limit", cx)?,
+            ("free-model-demo", mode) => {
+                let why = match mode {
+                    "limit" => crate::setup::FreeHelp::Limited,
+                    "none" => crate::setup::FreeHelp::NoModel,
+                    _ => crate::setup::FreeHelp::Stopped,
+                };
+                ws.free_model_demo(why, cx)?
+            }
             ("sign-in-demo", key) => ws.sign_in_demo(&trek_core::AgentId::from_key(key), cx)?,
             // A feature's permissions asked for in context, as its first use asks
             // (`ask computer-use|dictation|banners|protected-folder`; `ask off` puts it away).
