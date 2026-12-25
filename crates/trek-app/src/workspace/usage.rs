@@ -153,6 +153,11 @@ fn read_before(limits: &[UsageLimit], now: i64) -> Vec<UsageLimit> {
     limits.collect()
 }
 
+/// Whether `now` is of another login than `old` was.
+fn other_login(old: &AgentStatus, now: &AgentStatus) -> bool {
+    old.account.is_some() && old.account != now.account
+}
+
 /// `st` with the limits its login gave last, marked as such, when the plan's didn't come this time:
 /// meters don't go blank on a slow answer. They're `old`'s, of the same account, or before any
 /// reading of this run `cached`'s. The answer as it is, `Err`, when they came.
@@ -165,8 +170,10 @@ pub(super) fn with_last_limits(
     if !st.limits.is_empty() || st.error.as_deref() != Some(trek_agents::USAGE_LATE) {
         return Err(st);
     }
-    let old = old.filter(|o| !o.limits.is_empty() && o.account == st.account);
+    // (A snapshot doesn't say whose it is: after a change of login in this run it's the other's.)
     let cached = cached.filter(|c| !c.limits.is_empty() && c.plan == st.plan);
+    let cached = cached.filter(|_| !old.is_some_and(|o| other_login(o, &st)));
+    let old = old.filter(|o| !o.limits.is_empty() && o.account == st.account);
     let (limits, note) = match (old, cached) {
         (Some(o), _) => (&o.limits[..], &o.note),
         (None, Some(c)) => (&c.limits[..], &c.note),
@@ -223,8 +230,11 @@ mod last_limits_tests {
         let none = with_last_limits(late(), Some(&other), None, 5).expect("late");
         assert!(none.limits.is_empty(), "another account's aren't its");
 
-        // Nothing read in this run: what an earlier one kept.
         let mut cached = Snapshot::of(&old, 1);
+        let none = with_last_limits(late(), Some(&other), Some(&cached), 5).expect("late");
+        assert!(none.limits.is_empty(), "nor what was kept of it");
+
+        // Nothing read in this run: what an earlier one kept.
         let kept = with_last_limits(late(), None, Some(&cached), 5).expect("late");
         assert_eq!(kept.limits, old.limits);
         assert!(kept.error.is_some_and(|e| e.contains("last reading")));
@@ -729,6 +739,12 @@ impl Workspace {
                 let (old, cached) = (self.agent_status.get(&key), self.usage_cached.get(&key));
                 match with_last_limits(st, old, cached, now) {
                     Ok(late) => {
+                        // What's kept is the login's before it: gone, or the next late answer
+                        // would take it for its own.
+                        if old.is_some_and(|o| other_login(o, &late)) {
+                            self.usage_cached.remove(&key);
+                            self.keep_snapshot(&key, Snapshot::of(&late, now), cx);
+                        }
                         self.agent_status.insert(key.clone(), late);
                     }
                     // Not when another reading, asked for later, got here first.
