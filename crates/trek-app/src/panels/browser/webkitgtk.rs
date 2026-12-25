@@ -63,6 +63,8 @@ struct Page {
     /// The address of the document the view shows: of its last load that committed. Before a
     /// popup's first, its opener's, whose blank document it is.
     at: String,
+    /// Whether a load has committed here: `at` is this view's own.
+    loaded: bool,
     /// The address Trek is loading here for the user, until a page commits.
     loading: Option<String>,
     tx: async_channel::Sender<Msg>,
@@ -89,6 +91,11 @@ fn went_to(tab: u64, at: String) {
             page.at = at;
         }
     });
+}
+
+/// Whether tab `tab` shows a page it loaded itself, not the blank one a popup begins with.
+pub fn has_loaded(tab: u64) -> bool {
+    PAGES.with_borrow(|p| p.iter().any(|p| p.tab == tab && p.loaded))
 }
 
 /// Trek loads `url` in tab `tab` for the user.
@@ -373,6 +380,7 @@ pub fn hook(
             tab,
             view: view.downgrade(),
             at: String::new(),
+            loaded: false,
             loading: None,
             tx: tx.clone(),
         });
@@ -381,6 +389,11 @@ pub fn hook(
     view.connect_load_changed(move |view, event| {
         if event == webkit2gtk::LoadEvent::Committed {
             went_to(tab, committed(view));
+            PAGES.with_borrow_mut(|p| {
+                if let Some(page) = p.iter_mut().find(|p| p.tab == tab) {
+                    page.loaded = true;
+                }
+            });
             set_loading(tab, None);
         }
     });

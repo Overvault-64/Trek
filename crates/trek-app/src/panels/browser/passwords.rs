@@ -39,15 +39,13 @@
 //! part, `native` (`passwords/macos.rs`, `passwords/linux.rs`; `passwords/none.rs` where there's
 //! none yet).
 //!
-//! Linux: only the page's own sign-in, not one in a frame. The user confirms a fill with their
-//! computer's password (polkit), which then holds for [`CONFIRMED_FOR`]; showing, copying, changing
-//! and exporting a password ask each time. Where the computer has no keyring to keep the
+//! Linux: the user confirms a fill with their computer's password (polkit), which then holds for
+//! [`CONFIRMED_FOR`]; showing, copying, changing and exporting a password ask each time. Where the computer has no keyring to keep the
 //! passwords' key in, or no way to ask, nothing is kept, offered or filled, and Settings says why
 //! ([`why_off`]). A locked keyring is opened by the user's own click alone, never for a page
 //! ([`is_shut`]).
 
-// Elsewhere only the tests build this: the panel's part is the Mac's and Linux's, and an agent's
-// fills are the Mac's alone.
+// Elsewhere only the tests build this: it is the Mac's and Linux's.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -187,7 +185,7 @@ static SHUT: AtomicBool = AtomicBool::new(false);
 /// Whether reading the kept passwords now would have the desktop ask for the keyring's password: a
 /// page never brings that up, the user's own click does. Not for the main thread.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn is_shut() -> bool {
+pub(crate) fn is_shut() -> bool {
     #[cfg(feature = "shots")]
     if SHUT.load(Ordering::Relaxed) {
         return true;
@@ -255,6 +253,17 @@ pub(crate) fn why_off() -> Option<String> {
 #[cfg(any(target_os = "linux", test))]
 fn tab_is_at(address: &str, origin: &str) -> bool {
     trek_passkeys::text::web_origin(address).as_deref() == Some(origin)
+}
+
+/// Which of the pages sharing a handler (by their addresses, "" where that isn't known) a frame
+/// could be in, whose page is at `origin` by the frame's script. A page with no site of its own
+/// (`blob:`, or blank) may have its maker's origin, so it could be any.
+#[cfg(any(target_os = "linux", test))]
+fn pages_around(origin: &str, addresses: &[&str]) -> Vec<usize> {
+    let could = addresses.iter().enumerate().filter(|(_, address)| {
+        trek_passkeys::text::web_origin(address).is_none_or(|its| its == origin)
+    });
+    could.map(|(i, _)| i).collect()
 }
 
 /// A document's key as Trek's script says it: 32 hex digits, or nothing.
@@ -2539,8 +2548,8 @@ mod tests {
     // Named one by one: the panel's glob of GPUI brings its own `test` attribute with it.
     use super::{
         BarAsk, CONFIRMED_FOR, Entry, Fill, FrameSignIn, JS, State, TabPasswords, Value, Zeroizing,
-        frame_key, framed_directly, holds_still, offered, redact_text, redact_value, tab_is_at,
-        takes_the_bar, words,
+        frame_key, framed_directly, holds_still, offered, pages_around, redact_text, redact_value,
+        tab_is_at, takes_the_bar, words,
     };
 
     /// The user's own password holds for the next few fills and no longer: by the computer's clock
@@ -2554,6 +2563,26 @@ mod tests {
         assert!(!holds_still(at, later(CONFIRMED_FOR)));
         assert!(!holds_still(at, (at.0 + second, at.1 + CONFIRMED_FOR)));
         assert!(!holds_still(at, (at.0 + second, at.1 - second)));
+    }
+
+    #[test]
+    fn a_frame_could_be_in_any_page_at_that_site_or_at_none() {
+        let shop = "https://shop.test/pay";
+        let login = "https://login.test/";
+        for (pages, could) in [
+            (&[shop][..], &[0][..]),
+            (&[login, shop], &[1]),
+            (&[login], &[]),
+            (&[], &[]),
+            // Two at that site, or one that may have it from its maker.
+            (&[shop, shop], &[0, 1]),
+            (&[shop, "about:blank"], &[0, 1]),
+            (&["", login, shop], &[0, 2]),
+            (&["blob:https://shop.test/1", shop], &[0, 1]),
+        ] {
+            assert_eq!(pages_around("https://shop.test", pages), could, "{pages:?}");
+        }
+        assert_eq!(pages_around("null", &[shop]), Vec::<usize>::new());
     }
 
     #[test]
@@ -2576,7 +2605,7 @@ mod tests {
     }
 
     /// WebKitGTK says neither which page a message is from nor where that is: the page's own
-    /// script says both, and answers to its own key alone. A frame's says what it did.
+    /// script says both, and answers to its own key alone. A frame's says where it is too.
     #[test]
     fn a_page_says_where_it_is_and_which_document() {
         let steps = "const m = sent.find((m) => m.kind === 'fields'); [m.at, /^[0-9a-f]{32}$/.test(m.document), __trekIs(m.document), __trekIs('0'.repeat(32)), __trekIs(''), 'frame' in m]";
@@ -2585,10 +2614,10 @@ mod tests {
             return; // no node here (CI on Windows)
         };
         assert_eq!(v, serde_json::json!([SITE, true, "yes", "no", "no", false]));
-        let steps = "const m = sent.find((m) => m.kind === 'fields'); ['at' in m, 'document' in m, /^[0-9a-f]{32}$/.test(m.frame)]";
+        let steps = "const m = sent.find((m) => m.kind === 'fields'); [m.at, 'document' in m, /^[0-9a-f]{32}$/.test(m.frame)]";
         let framed = format!("{SITE}/in#in-a-frame");
         let v = in_a_sign_in(JS, &framed, sign_in("/session", &[]), steps);
-        assert_eq!(v, Some(serde_json::json!([false, false, true])));
+        assert_eq!(v, Some(serde_json::json!([SITE, false, true])));
     }
 
     #[test]
@@ -3181,6 +3210,50 @@ mod tests {
             "/session",
             &[serde_json::json!(["button", { "id": "go" }, "f"])],
         )
+    }
+
+    /// On Linux a frame is filled by the reply to a message of its own: once for each, not by one that
+    /// comes too late, and it says that it was filled.
+    #[test]
+    fn a_frame_fills_from_the_reply_to_its_own_message() {
+        let steps = format!(
+            "const k = sent[0].frame; const turn = () => new Promise((r) => setImmediate(r)); \
+             const fill = (until, key) => ({{ o: '{SITE}', u: 'ada', p: 'made-up', k: key, until }}); \
+             const tell = async (what) => {{ line.reply(JSON.stringify(what)); await turn(); return line.said.at(-1).answer; }}; \
+             (async () => {{ \
+               const first = [line.said.length, line.said[0].frame === k, line.said[0].answer]; \
+               const again = await tell({{ again: true }}); \
+               const late = await tell(fill(Date.now() - 1, k)); \
+               const other = await tell(fill(Date.now() + 5000, 'f'.repeat(32))); \
+               const untouched = el('pw').value; \
+               const before = sent.length; \
+               const did = await tell(fill(Date.now() + 5000, k)); \
+               return [first, again, late, other, untouched, did, el('pw').value, sent.slice(before).map((m) => [m.kind, m.filled]), line.said.length, JSON.stringify(sent).includes('made-up')]; \
+             }})()"
+        );
+        let framed = format!("{SITE}/box#in-a-frame+with-a-line");
+        let Some(v) = in_a_sign_in(JS, &framed, with_button(), &steps) else {
+            return; // no node here (CI on Windows)
+        };
+        assert_eq!(
+            v,
+            serde_json::json!([
+                [1, true, ""],
+                "",
+                "moved",
+                "moved",
+                "",
+                "filled",
+                "made-up",
+                [["fields", true]],
+                5,
+                false
+            ])
+        );
+        // The page itself is filled by Trek's call, and opens none.
+        let page = format!("{SITE}/in#with-a-line");
+        let v = in_a_sign_in(JS, &page, with_button(), "line.said.length");
+        assert_eq!(v, Some(serde_json::json!(0)));
     }
 
     /// A frame's sign-in (Apple's inside App Store Connect) says its fields and what the user sent

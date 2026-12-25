@@ -2214,7 +2214,7 @@ impl Run<'_> {
 
     /// Have Trek fill field `r` with what `reference` names, which the agent never sees
     /// (`workspace::secret_use` asks and fetches; `passwords` fills).
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     async fn fill_secret(
         &mut self,
         _r: &str,
@@ -2222,10 +2222,10 @@ impl Run<'_> {
         _field: &str,
         _why: &str,
     ) -> Result<Value, String> {
-        Err("Filling a sign-in in Trek's Browser is on a Mac only for now.".into())
+        Err("Filling a sign-in in Trek's Browser isn't on this computer's system yet.".into())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     async fn fill_secret(
         &mut self,
         r: &str,
@@ -2335,7 +2335,7 @@ impl Run<'_> {
     /// Fill field `r` of `into` (`value`, and where else its form is sent, as the card said), or ask
     /// whether Trek could (none): the answer is then where else its form is sent, and `into`
     /// learns which document a frame holds, for the fill that follows.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     async fn fill_field(
         &mut self,
         into: &mut super::passwords::FillAt,
@@ -2392,7 +2392,7 @@ impl Run<'_> {
             ("kind", _) => Err(format!("{shown} isn't a sign-in's user name field, so Trek won't fill one there.")),
             ("hidden", _) => Err(format!("{shown} can't be seen or typed in, so Trek won't fill it.")),
             ("none", _) if into.frame.is_some() => Err(format!("Trek found no field {shown} in that frame. Take a browser_snapshot for the latest refs.")),
-            ("none", _) => Err(format!("Trek found no field {shown} in the page itself. Take a browser_snapshot for the latest refs; a field in a frame of the page's own site can't be filled (one in another site's frame can, by its ref).")),
+            ("none", _) => Err(format!("Trek found no field {shown} in the page itself. Take a browser_snapshot for the latest refs; a field in a frame {}.", if cfg!(target_os = "linux") { "can't be filled" } else { "of the page's own site can't be filled (one in another site's frame can, by its ref)" })),
             _ => Err("The page didn't answer, so Trek can't say whether the field was filled. Take a browser_snapshot.".into()),
         }
     }

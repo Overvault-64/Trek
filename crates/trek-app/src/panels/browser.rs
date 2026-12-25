@@ -1495,6 +1495,13 @@ pub(crate) fn passwords_off_here() -> Option<String> {
     passwords::why_off()
 }
 
+/// Whether the saved passwords are behind a locked keyring, which only the user's own click opens.
+/// Not on the main thread.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn passwords_shut_here() -> bool {
+    passwords::is_shut()
+}
+
 /// Open `url` in Safari, for a site that won't work in an embedded view (one that wants a
 /// passkey kept in iCloud Keychain, say: Trek's Browser has only its own).
 fn open_in_safari(url: &str) {
@@ -6160,6 +6167,17 @@ impl BrowserPanel {
                 let mut clicked = Err("no page is in front".to_string());
                 self.with_active(cx, |wv| clicked = crate::artifact::click_web_view(wv, x, y));
                 clicked.map_err(|e| anyhow::anyhow!(e))?;
+            }
+            // Real keys, one after another (the Mac's: `shots.rs`).
+            #[cfg(target_os = "linux")]
+            "press" => {
+                let mut pressed = Err("no page is in front".to_string());
+                self.with_active(cx, |wv| {
+                    pressed = arg
+                        .split_whitespace()
+                        .try_for_each(|keys| crate::artifact::press_in_web_view(wv, keys));
+                });
+                pressed.map_err(|e| anyhow::anyhow!(e))?;
             }
             // The page takes the keys, as a click in it does; `unfocus` gives them back to Trek.
             "focus" => self.with_active(cx, |wv| {

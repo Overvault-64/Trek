@@ -35,8 +35,8 @@
 //! show it; on Linux `screen <name>` pictures the display as it is, page and all): `browser go <address>|back|forward|reload`, `browser state` (the page, the native
 //! view's rectangle beside the panel's and which window has the keys, to `browser.json`),
 //! `browser focus|unfocus` (the page takes the keys, or gives them back), `browser eval <js>` (the
-//! page's answer, as JSON, to `browser-eval.json`), `browser press <keys>` (macOS: a real key
-//! event such as `cmd-v`, through AppKit as the keyboard sends it), and
+//! page's answer, as JSON, to `browser-eval.json`), `browser press <keys>` (macOS and Linux: a
+//! real key event such as `cmd-v`, as the system hands the page the keyboard's), and
 //! `browser snap <name>` (the page as it draws, to `<name>.png`: WebView2's capture on Windows,
 //! WebKit's snapshot on macOS and Linux, even with the window behind others).
 //!

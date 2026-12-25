@@ -985,6 +985,16 @@ pub fn would_ask(_account: &str) -> bool {
     false
 }
 
+/// Whether the keyring new secrets go to is locked (Linux), so that writing one, or reading one the
+/// kernel has no copy of, would have the desktop ask for its password. Not for the main thread.
+pub fn is_shut() -> bool {
+    #[cfg(target_os = "linux")]
+    if !crate::paths::isolated() {
+        return platform::all_shut();
+    }
+    false
+}
+
 /// Whether [`read`] truly asks the owner nothing, also when the store is locked. Linux's keyrings
 /// may put up their own question for a locked one.
 pub fn reads_quietly() -> bool {
@@ -1567,6 +1577,16 @@ mod platform {
             nothing.and_then(|e| e.get_password()),
             Err(keyring::Error::PlatformFailure(_))
         )
+    }
+
+    /// Whether the default collection, where `keyring` puts what it writes, is locked. Opens nothing.
+    #[cfg(target_os = "linux")]
+    pub(super) fn all_shut() -> bool {
+        use dbus_secret_service::{EncryptionType, SecretService};
+        SecretService::connect(EncryptionType::Plain).is_ok_and(|keyring| {
+            let default = keyring.get_default_collection();
+            default.is_ok_and(|c| c.is_locked().unwrap_or(false))
+        })
     }
 
     /// Whether the keyring holds `account` locked. Looks without opening anything, by what `keyring`

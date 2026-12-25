@@ -1,7 +1,6 @@
 // Saved passwords in Trek's Browser (macOS and Linux): this script runs in a content world of Trek's own
 // (`TrekPasswords`), so the page's scripts can't see it, call it, or replace what it uses. The
-// page's DOM is shared; nothing else is. It runs in every frame (Linux: the page's own document
-// alone). It reads the document it is in,
+// page's DOM is shared; nothing else is. It runs in every frame. It reads the document it is in,
 // and the open shadow roots in it (a sign-in built of web components keeps its fields there); a
 // closed shadow root is the page's alone.
 //
@@ -9,7 +8,8 @@
 // (`trekPasswords`). On a Mac WebKit says which frame and origin each message came from, so
 // nothing here is believed about where it runs. WebKitGTK says neither: there the page adds `at`,
 // its own origin, and `document`, a key of this document's (`__trekIs`), which Trek holds against
-// the pages its views show; only this world can say either:
+// the pages its views show; only this world can say either. A frame there adds `at` too, and keeps a
+// line open (`keepOpen`), down which Trek's fill comes to this document alone:
 //   {kind: "fields", password, username}  the page has a password field (or a user-name field
 //                                          of a sign-in) the user can see: Trek may offer to fill
 //   {kind: "username", username}           a sign-in's first step, the account without the
@@ -50,8 +50,39 @@
   // The origins of the frames around this one, its parent's first and the page's last: Trek
   // hears a frame only with no other site's frame between it and the page.
   const ancestors = top ? [] : Array.from(location.ancestorOrigins || [], String);
+  // WebKitGTK runs nothing in a frame Trek names: a frame with a sign-in asks Trek what to fill, and
+  // the reply, when the user picks an account, comes to the document that asked. One this document
+  // hears late (it was busy, or kept for Back) fills nothing: Trek has stopped waiting. `again`:
+  // Trek can't tell yet which page this frame is in.
+  const line = webkit.messageHandlers.trekPasswordsLine;
+  let open = false;
+  let lost = 0;
+  let later = 0;
+  const sayAgain = (ms) => { clearTimeout(later); later = setTimeout(() => { said = ''; report(); }, ms); };
+  const keepOpen = async () => {
+    if (top || open || !line) return;
+    open = true;
+    let answer = '';
+    try {
+      for (;;) {
+        const told = JSON.parse(await line.postMessage(JSON.stringify({ frame: key, answer })));
+        answer = '';
+        if (told.again) { sayAgain(3000); continue; }
+        const late = Date.now() > told.until;
+        try { answer = late ? 'moved' : globalThis.__trekFill(told.o, told.u, told.p, told.k); } catch (_) { answer = 'none'; }
+        if (late) sayAgain(3000);
+        // Said by itself too: whoever asked may have stopped listening.
+        // And once more later, for a page that couldn't be told from another then.
+        if (answer === 'filled') { said = ''; report(); sayAgain(3000); }
+      }
+    } catch (_) {
+      open = false;
+      if (lost < 3) { lost += 1; sayAgain(1000); }
+    }
+  };
   const post = (m) => {
-    if (top) { m.at = self.origin; m.document = doc; } else { m.frame = key; m.ancestors = ancestors; }
+    m.at = self.origin;
+    if (top) { m.document = doc; } else { m.frame = key; m.ancestors = ancestors; keepOpen(); }
     try { handler.postMessage(JSON.stringify(m)); } catch (_) {}
   };
   // Taken now, from this world's own prototypes: the page can't swap them in this world.
