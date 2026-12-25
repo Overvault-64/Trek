@@ -539,9 +539,21 @@ impl BotsView {
                         div().w_full().pt(px(18.)).pb(px(10.)).child(
                             div()
                                 .w_full()
-                                .rounded(px(radius::BUTTON))
-                                // Enter presses it.
-                                .when(ringed, |el| el.shadow(ui::focus_ring(cx)))
+                                .relative()
+                                // Enter presses it. Around it, since the button's fill would
+                                // cover a ring drawn on its edge.
+                                .when(ringed, |el| {
+                                    el.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(-4.))
+                                            .bottom(px(-4.))
+                                            .left(px(-4.))
+                                            .right(px(-4.))
+                                            .rounded(px(radius::BUTTON + 4.))
+                                            .shadow(ui::focus_ring(cx)),
+                                    )
+                                })
                                 .child(
                                     Button::new("hire-make")
                                         .primary()
