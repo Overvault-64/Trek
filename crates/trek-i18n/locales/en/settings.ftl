@@ -162,7 +162,7 @@ settings-general-open-links-default-option = Default browser
 
 settings-general-system = System
 settings-general-keep-awake = Keep { -the-computer } awake while agents work
-settings-general-keep-awake-note = Stops idle sleep until every running turn has finished. The display can still sleep.
+settings-general-keep-awake-note = Stops idle sleep until every running turn has finished, and any build or test an agent left running. The display can still sleep.
 settings-general-stay-in-tray = Keep Trek in the tray when its window closes
 settings-general-stay-in-tray-note = { -os.kind ->
     [linux] Agents keep working and banners still come. The tray icon, or opening Trek, brings the window back. Off, or with no tray on the desktop, closing quits once nothing is at work.

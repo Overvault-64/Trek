@@ -23,7 +23,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -582,6 +582,8 @@ pub struct ThreadView {
     /// time that counts, a sub-agent's steps. None of those in sight, it's drawn only when it
     /// changes (what merely moves, a dot or a shimmer, paints itself: `Window::paint_live`).
     redraw: Rc<Cell<Option<Duration>>>,
+    /// The pull request cards drawn last that GitHub may still have news for (their rows).
+    open_prs: Rc<RefCell<Vec<String>>>,
     /// Drawn since the ticker last asked for it: out of sight, the ticker stops.
     drawn: bool,
     /// The ticker `redraw` keeps, and how often it ticks.
@@ -900,6 +902,10 @@ impl ThreadView {
                 this.active = window.is_window_active() || crate::mascot::force_active();
                 if window.is_window_active() {
                     crate::picture_size::look_again();
+                    if let Some(thread) = this.current.clone() {
+                        this.workspace
+                            .update(cx, |ws, cx| ws.pr_came_back(&thread, cx));
+                    }
                 }
                 if this.flash.is_some() || window.is_window_active() {
                     cx.notify();
@@ -948,6 +954,7 @@ impl ThreadView {
             shown: None,
             confirm: None,
             redraw: Default::default(),
+            open_prs: Default::default(),
             drawn: false,
             _ticker: None,
             activity_lines: HashMap::new(),
@@ -1400,6 +1407,28 @@ impl ThreadView {
         }
         self.reveal(cx);
         cx.notify();
+    }
+
+    /// Which open pull requests are in sight now, for the workspace to keep up with GitHub
+    /// (`Workspace::pr_cards_shown`). Said when that changes, once the frame is done.
+    fn tell_open_prs(&mut self, cx: &mut Context<Self>) {
+        let mut rows = self.open_prs.borrow().clone();
+        rows.sort();
+        rows.dedup();
+        let thread = self.current.clone().unwrap_or_default();
+        let view = cx.entity_id();
+        if self
+            .workspace
+            .read(cx)
+            .pr_checks
+            .shows(view, &thread, &rows)
+        {
+            return;
+        }
+        let workspace = self.workspace.downgrade();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |ws, cx| ws.pr_cards_shown(view, thread, rows, cx));
+        });
     }
 
     /// Draw the transcript again as often as the rows just drawn want (`redraw`), or stop.
@@ -4312,6 +4341,9 @@ impl ThreadView {
                 let row = row_id.clone();
                 // On another machine the card's buttons are the ones it offers, pressed there.
                 let elsewhere = crate::machines::is_remote(&thread);
+                if !elsewhere && crate::pr_card::can_have_news(&card) {
+                    at.open_prs.borrow_mut().push(row.clone());
+                }
                 let offers = |action| {
                     !elsewhere
                         || at
@@ -6105,6 +6137,8 @@ struct RowContext {
     clock: f32,
     /// `ThreadView::redraw`, for the rows of this render to ask (`redraw_every`).
     redraw: Rc<Cell<Option<Duration>>>,
+    /// `ThreadView::open_prs`, for the rows of this render to add to.
+    open_prs: Rc<RefCell<Vec<String>>>,
     /// How to tell a turn ran the project's verification CLI, when it has one.
     verify_probe: Option<trek_core::verification::Probe>,
     /// The answer still streaming in, by item index.
@@ -6239,13 +6273,17 @@ impl Render for ThreadView {
         // The rows about to be drawn say how soon they want it again.
         self.drawn = true;
         self.redraw.set(None);
+        self.open_prs.borrow_mut().clear();
         let ticks = {
             let view = cx.entity().downgrade();
             canvas(
                 |_, _, _| {},
                 move |_, _, window, cx| {
                     crate::md::laid_out(window, cx);
-                    let _ = view.update(cx, |this, cx| this.keep_ticking(cx));
+                    let _ = view.update(cx, |this, cx| {
+                        this.keep_ticking(cx);
+                        this.tell_open_prs(cx);
+                    });
                 },
             )
             .absolute()
@@ -6326,6 +6364,7 @@ impl Render for ThreadView {
             animate: self.animate(window, cx),
             pulse: self.animate(window, cx),
             redraw: self.redraw.clone(),
+            open_prs: self.open_prs.clone(),
             clock: (std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() % 1_000_000)

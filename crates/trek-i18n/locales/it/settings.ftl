@@ -160,7 +160,7 @@ settings-general-open-links-default-option = Browser predefinito
 
 settings-general-system = Sistema
 settings-general-keep-awake = Mantieni attivo { -the-computer } mentre gli agenti lavorano
-settings-general-keep-awake-note = Impedisce la sospensione per inattività finché tutti i turni in corso non sono finiti. Lo schermo può comunque spegnersi.
+settings-general-keep-awake-note = Impedisce la sospensione per inattività finché non sono finiti tutti i turni in corso e le build o i test lasciati in esecuzione da un agente. Lo schermo può comunque spegnersi.
 settings-general-stay-in-tray = Mantieni Trek nell’area di notifica quando chiudi la finestra
 settings-general-stay-in-tray-note = { -os.kind ->
     [linux] Gli agenti continuano a lavorare e ricevi ancora le notifiche. Per tornare alla finestra, fai clic sull’icona nell’area di notifica o riapri Trek. Se disattivi l’opzione o manca l’area di notifica, chiudendo la finestra esci da Trek appena termina il lavoro in corso.
