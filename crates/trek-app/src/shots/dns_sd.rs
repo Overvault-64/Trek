@@ -183,7 +183,15 @@ pub fn resolve(name: &str, wait: Duration) -> anyhow::Result<Found> {
                 "/",
                 Some("org.freedesktop.Avahi.Server"),
                 "ResolveService",
-                &(avahi::ANY, avahi::ANY, name, SERVICE, "local", avahi::ANY, 0u32),
+                &(
+                    avahi::ANY,
+                    avahi::ANY,
+                    name,
+                    SERVICE,
+                    "local",
+                    avahi::ANY,
+                    0u32,
+                ),
             )
             .await
     })
