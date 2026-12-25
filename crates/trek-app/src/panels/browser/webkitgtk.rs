@@ -18,11 +18,15 @@
 //! - `window.open` and `target=_blank` get a real view, made inside WebKitGTK's `create` signal and
 //!   related to the page that asked (`MakePopup`), so the popup keeps `window.opener` and a sign-in
 //!   can post its answer back. `window.close()` closes the tab. The popup's page runs on its
-//!   opener's content manager, so what comes through one (`window.ipc`) is matched to the page
-//!   that sent it (`heard`).
-//! - What Trek says of a page (the site that asks, where a message is from) goes by the page the
-//!   view shows (`address`).
-//! - A link only another app opens is asked about (`Msg::External`): WebKitGTK would fail the load.
+//!   opener's content manager.
+//! - What a page is (its title, icon and address) is read by Trek's script in a world of its own
+//!   (`PAGE_WORLD`), which says where it is, so a message on a content manager several pages share
+//!   goes to the page it came from (`heard`). Trek's own pages reach Trek through it too.
+//! - What Trek says of a page (the site that asks, where a message is from, a popup's header) goes
+//!   by the page the view shows (`address`).
+//! - A link only another app opens is asked about when the user's own click or key led to it
+//!   (`Msg::External`): WebKitGTK would fail the load.
+//! - A download says which tab it came from (`downloads`).
 //! - A picture of the page is WebKitGTK's own snapshot (`capture_png`).
 
 use super::Msg;
@@ -70,7 +74,7 @@ thread_local! {
 }
 
 /// The address of the page tab `tab` shows; "" before its first.
-fn address(tab: u64) -> String {
+pub fn address(tab: u64) -> String {
     PAGES.with_borrow(|p| {
         let page = p.iter().find(|p| p.tab == tab);
         page.map(|p| p.at.clone()).unwrap_or_default()
@@ -85,6 +89,33 @@ fn went_to(tab: u64, at: String) {
     });
 }
 
+/// The address of the page a load just put in `view`. The view's own address can by then be the
+/// next one, asked for meanwhile, so it's the page's own request that says.
+fn committed(view: &webkit2gtk::WebView) -> String {
+    use webkit2gtk::WebResourceExt as _;
+    let page = view.main_resource().and_then(|page| page.uri());
+    landed(
+        page.as_deref(),
+        view.uri().map(|u| u.to_string()).unwrap_or_default(),
+    )
+}
+
+/// `committed`, from the page's request (none: a page the view kept) and the view's address, which
+/// is the fuller one where they agree (it has the fragment).
+fn landed(page: Option<&str>, view: String) -> String {
+    match page {
+        Some(page) if !super::same_origin(page, &view) => page.to_string(),
+        _ => view,
+    }
+}
+
+/// The address tab `tab`'s load put there, where the view said `url`: the page's own, unless the
+/// two are on one site (a page may have given itself another address there).
+pub fn loaded_address(tab: u64, url: String) -> String {
+    let at = address(tab);
+    landed((!at.is_empty()).then_some(at.as_str()), url)
+}
+
 /// Popup `tab` holds its opener's blank document until its first page.
 pub fn opened_by(tab: u64, opener: u64) {
     went_to(tab, address(opener));
@@ -95,8 +126,65 @@ pub fn forget(tab: u64) {
     PAGES.with_borrow_mut(|p| p.retain(|p| p.tab != tab));
 }
 
-/// A message a page sent (`window.ipc.postMessage`) on `manager`, which a page shares with the
-/// popups it opened: to the panel, as from the tab it came from.
+/// Trek's script world for what a page is, and its message handler there. The page's own scripts
+/// have neither.
+const PAGE_WORLD: &str = "trek-page";
+const PAGE_HANDLER: &str = "trekPage";
+
+/// In Trek's world of each page: `window.ipc` for the scripts Trek runs there, an address the page
+/// gave itself (`MOVED_JS`), and what Trek's own pages say (`browser_start.html`'s `post`).
+const PAGE_WORLD_JS: &str = r#"(() => {
+  if (window.ipc) return;
+  const say = (text) => { try { window.webkit.messageHandlers.trekPage.postMessage(text); } catch (_) {} };
+  Object.defineProperty(window, 'ipc', { value: Object.freeze({ postMessage: say }) });
+  document.addEventListener('trek-moved', () => say(JSON.stringify({ t: 'url', url: location.href })));
+  if (location.protocol !== 'trek:') return;
+  document.addEventListener('trek-says', () => {
+    try {
+      const { t, q } = JSON.parse(document.documentElement.getAttribute('data-trek-says'));
+      say(JSON.stringify({ t, q, url: location.href }));
+    } catch (_) {}
+  });
+})();
+"#;
+
+/// In the page's own world, where its script calls `history`: has Trek's world look again.
+const MOVED_JS: &str = r#"(() => {
+  for (const k of ['pushState', 'replaceState']) {
+    const orig = history[k];
+    history[k] = function () { const r = orig.apply(this, arguments); document.dispatchEvent(new Event('trek-moved')); return r; };
+  }
+})();"#;
+
+/// Have the pages on `manager` say what they are, with `init` (Trek's script for the user's own
+/// pages; a site's panel has none) in Trek's world.
+fn listen(manager: &webkit2gtk::UserContentManager, init: Option<&str>) {
+    use webkit2gtk::{
+        UserContentInjectedFrames::TopFrame, UserContentManagerExt as _, UserScript,
+        UserScriptInjectionTime::Start,
+    };
+    manager.connect_script_message_received(Some(PAGE_HANDLER), |manager, message| {
+        if let Some(body) = message.js_value() {
+            heard(manager, &body.to_string());
+        }
+    });
+    manager.register_script_message_handler_in_world(PAGE_HANDLER, PAGE_WORLD);
+    let world = format!("{PAGE_WORLD_JS}{}", init.unwrap_or_default());
+    manager.add_script(&UserScript::for_world(
+        &world,
+        TopFrame,
+        Start,
+        PAGE_WORLD,
+        &[],
+        &[],
+    ));
+    if init.is_some() {
+        manager.add_script(&UserScript::new(MOVED_JS, TopFrame, Start, &[], &[]));
+    }
+}
+
+/// A message from Trek's script in a page on `manager`, which a page shares with the popups it
+/// opened: to the panel, as from the tab it came from.
 fn heard(manager: &webkit2gtk::UserContentManager, body: &str) {
     let pages: Vec<(u64, String, String, async_channel::Sender<Msg>)> = PAGES.with_borrow(|p| {
         p.iter()
@@ -108,7 +196,10 @@ fn heard(manager: &webkit2gtk::UserContentManager, body: &str) {
             })
             .collect()
     });
-    let addresses: Vec<&str> = pages.iter().map(|(_, uri, ..)| uri.as_str()).collect();
+    let addresses: Vec<(&str, &str)> = pages
+        .iter()
+        .map(|(_, uri, at, _)| (uri.as_str(), at.as_str()))
+        .collect();
     for ix in senders(&addresses, body) {
         let (tab, _, at, tx) = &pages[ix];
         if let Some(origin) = super::page_sender(at) {
@@ -121,20 +212,63 @@ fn heard(manager: &webkit2gtk::UserContentManager, body: &str) {
     }
 }
 
-/// Which of the pages at `addresses` message `body` is from: the only one, or those at the address
-/// it says it's at (Trek's script puts it in each message; Trek's own pages don't).
-fn senders(addresses: &[&str], body: &str) -> Vec<usize> {
-    if addresses.len() == 1 {
-        return vec![0];
-    }
+/// Which of the pages (each the view's address and that of the page it shows) message `body` is
+/// from: the one at the address Trek's script says it's at, which is on Trek's own pages only for
+/// a page of Trek's. A page alone has its messages whatever its address has become since.
+fn senders(pages: &[(&str, &str)], body: &str) -> Vec<usize> {
     let said: Option<serde_json::Value> = serde_json::from_str(body).ok();
-    let url = said.as_ref().and_then(|m| m["url"].as_str());
-    (0..addresses.len())
-        .filter(|ix| match url {
-            Some(url) => addresses[*ix] == url,
-            None => addresses[*ix].starts_with("trek://"),
+    let Some(url) = said.as_ref().and_then(|m| m["url"].as_str()) else {
+        return vec![];
+    };
+    let treks = |url: &str| url.starts_with("trek://");
+    (0..pages.len())
+        .filter(|ix| {
+            let (view, page) = pages[*ix];
+            treks(page) == treks(url) && (pages.len() == 1 || view == url)
         })
         .collect()
+}
+
+thread_local! {
+    /// Downloads that started and haven't been given a place yet: their address and tab.
+    static STARTED: RefCell<Vec<(u64, String, u64)>> = const { RefCell::new(vec![]) };
+    /// The contexts whose downloads are heard: every view on one shares its downloads.
+    static HEARD: RefCell<Vec<webkit2gtk::WebContext>> = const { RefCell::new(vec![]) };
+}
+
+/// Note which tab each download of `view`'s context comes from.
+fn downloads(view: &webkit2gtk::WebView) {
+    use webkit2gtk::{DownloadExt as _, URIRequestExt as _, WebContextExt as _};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let Some(context) = view.context() else {
+        return;
+    };
+    if HEARD.with_borrow(|h| h.contains(&context)) {
+        return;
+    }
+    HEARD.with_borrow_mut(|h| h.push(context.clone()));
+    context.connect_download_started(|_, download| {
+        let Some(url) = download.request().and_then(|r| r.uri()) else {
+            return;
+        };
+        let from = download.web_view();
+        let tab = PAGES.with_borrow(|p| {
+            let page = p.iter().find(|p| p.view.upgrade() == from);
+            page.filter(|_| from.is_some()).map_or(0, |p| p.tab)
+        });
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        STARTED.with_borrow_mut(|s| s.push((id, url.to_string(), tab)));
+        // One that fails before it's given a place is asked about no more.
+        download.connect_failed(move |_, _| STARTED.with_borrow_mut(|s| s.retain(|d| d.0 != id)));
+    });
+}
+
+/// The tab the download of `url`, now given its place, came from; 0 when WebKitGTK didn't say.
+pub fn download_from(url: &str) -> u64 {
+    STARTED.with_borrow_mut(|s| {
+        let ix = s.iter().position(|(_, u, _)| u == url);
+        ix.map_or(0, |ix| s.remove(ix).2)
+    })
 }
 
 /// Keep `waiting` for the user and tell the panel. Whether there was a panel to ask.
@@ -162,8 +296,14 @@ fn ask(
 }
 
 /// Tell the panel what tab `tab`'s page does that wry doesn't say, and open its popups with
-/// `popup`.
-pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popup: MakePopup) {
+/// `popup`. `init` is Trek's script for the user's own pages (`listen`). Before the first page.
+pub fn hook(
+    built: &wry::WebView,
+    tab: u64,
+    tx: async_channel::Sender<Msg>,
+    init: Option<&str>,
+    popup: MakePopup,
+) {
     use wry::WebViewExtUnix as _;
     let view = built.webview();
     if let Some(settings) = webkit2gtk::WebViewExt::settings(&view) {
@@ -197,7 +337,7 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
     });
     view.connect_load_changed(move |view, event| {
         if event == webkit2gtk::LoadEvent::Committed {
-            went_to(tab, view.uri().map(|u| u.to_string()).unwrap_or_default());
+            went_to(tab, committed(view));
         }
     });
     let opens = tx.clone();
@@ -211,7 +351,9 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
         match popup_goes(&url) {
             // An address another app opens gets no view: the bar asks about it.
             PopupGoes::App => {
-                let _ = opens.try_send(Msg::External { tab, url });
+                if action.is_user_gesture() {
+                    let _ = opens.try_send(Msg::External { tab, url });
+                }
                 return None;
             }
             // A file of this computer's opens in no popup: the user is asked in the opener's tab,
@@ -281,17 +423,11 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
             Waiting::Permission(request.clone()),
         )
     });
-    // The page's messages (`window.ipc.postMessage`, wry's "ipc" handler), as wry's own handler
-    // would hand them over but without ending the app (`page_sender`). Once for each manager: a
-    // popup has its opener's.
+    // Once for each manager: a popup has its opener's.
     if let Some(manager) = manager.filter(|_| !shared) {
-        use webkit2gtk::UserContentManagerExt as _;
-        manager.connect_script_message_received(Some("ipc"), move |manager, message| {
-            if let Some(body) = message.js_value() {
-                heard(manager, &body.to_string());
-            }
-        });
+        listen(&manager, init);
     }
+    downloads(&view);
     let dialogs = tx.clone();
     view.connect_script_dialog(move |_, dialog| {
         let message = dialog.message().map(|m| m.to_string()).unwrap_or_default();
@@ -343,10 +479,14 @@ pub fn hook(built: &wry::WebView, tab: u64, tx: async_channel::Sender<Msg>, popu
             let _ = guarded.try_send(Msg::LocalFile { tab, url: target });
             return true;
         }
-        // An address another app opens (`mailto:`): the bar asks.
+        // An address another app opens (`mailto:`): the bar asks, when the user's own click or key
+        // led there (a sign-in's redirects included). WebKitGTK doesn't say whether the page or a
+        // frame in it goes there.
         if link_kind(&target) == LinkKind::App {
             decision.ignore();
-            let _ = guarded.try_send(Msg::External { tab, url: target });
+            if action.is_user_gesture() {
+                let _ = guarded.try_send(Msg::External { tab, url: target });
+            }
             return true;
         }
         // A link out of a site's page goes to the person's own browser (`site`).
@@ -659,8 +799,8 @@ fn site_of(url: &str) -> String {
 mod tests {
     use super::super::asks::AskKind;
     use super::{
-        PopupGoes, as_webkit_error, asked_size, media_kind, png_of, popup_goes, rgba_of, senders,
-        site_of,
+        PAGE_HANDLER, PAGE_WORLD_JS, PopupGoes, as_webkit_error, asked_size, landed, media_kind,
+        png_of, popup_goes, rgba_of, senders, site_of,
     };
 
     #[test]
@@ -728,19 +868,51 @@ mod tests {
 
     #[test]
     fn a_message_on_a_shared_manager_is_its_own_pages() {
-        let two = ["https://example.com/", "https://login.example.org/?a=1"];
-        let from = |url: &str| senders(&two, &format!(r#"{{"t":"meta","url":"{url}"}}"#));
-        assert_eq!(from("https://login.example.org/?a=1"), [1]);
-        assert_eq!(from("https://example.com/"), [0]);
-        assert!(from("https://example.net/").is_empty());
-        // One page alone needn't say where it is.
-        assert_eq!(senders(&two[..1], "anything"), [0]);
-        // Trek's own page doesn't say; another page that doesn't is nobody's.
-        assert_eq!(
-            senders(&["trek://newtab/", two[1]], r#"{"t":"servers"}"#),
-            [0]
-        );
+        let same = |url| (url, url);
+        let (a, b) = ("https://example.com/", "https://login.example.org/?a=1");
+        let from = |pages: &[(&str, &str)], url: &str| {
+            senders(pages, &format!(r#"{{"t":"meta","url":"{url}"}}"#))
+        };
+        let two = [same(a), same(b)];
+        assert_eq!(from(&two, b), [1]);
+        assert_eq!(from(&two, a), [0]);
+        assert!(from(&two, "https://example.net/").is_empty());
+        // A page alone may have given itself another address since.
+        assert_eq!(from(&two[..1], "https://example.com/later"), [0]);
+        // Trek's own pages, and only they, are at Trek's addresses.
+        let start = "trek://newtab/";
+        assert_eq!(from(&[same(start), same(b)], start), [0]);
+        assert!(from(&[same(a)], start).is_empty());
+        assert!(from(&[same(start)], a).is_empty());
+        // Trek's page on its way to another address isn't that page yet.
+        assert_eq!(from(&[(b, start), same(b)], b), [1]);
+        // One that doesn't say where it is is nobody's.
         assert!(senders(&two, r#"{"t":"servers"}"#).is_empty());
+        assert!(senders(&two[..1], r#"{"t":"servers"}"#).is_empty());
+        assert!(senders(&two[..1], "anything").is_empty());
+    }
+
+    #[test]
+    fn a_page_is_at_the_address_its_own_load_asked_for() {
+        let view = || "https://example.com/a#part".to_string();
+        assert_eq!(landed(Some("https://example.com/a"), view()), view());
+        // The view already has the next address.
+        assert_eq!(
+            landed(Some("https://example.org/b"), view()),
+            "https://example.org/b"
+        );
+        assert_eq!(landed(Some("about:blank"), view()), "about:blank");
+        // A page the view kept (Back) made no request.
+        assert_eq!(landed(None, view()), view());
+    }
+
+    #[test]
+    fn treks_script_posts_to_the_handler_trek_registers() {
+        assert!(PAGE_WORLD_JS.contains(&format!("messageHandlers.{PAGE_HANDLER}.")));
+        assert!(
+            include_str!("../browser_start.html").contains("dataset.trekSays")
+                && PAGE_WORLD_JS.contains("data-trek-says")
+        );
     }
 
     #[test]

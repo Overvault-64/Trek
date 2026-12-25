@@ -134,6 +134,12 @@ pub struct Remote {
 }
 
 impl Remote {
+    /// What to install so a phone finds this computer again by itself, where that's missing.
+    #[cfg(target_os = "linux")]
+    pub fn finds_note(&self) -> Option<&'static str> {
+        self.advert.as_ref()?.needs()
+    }
+
     /// Take the paired devices from the server again.
     pub fn read_devices(&mut self) {
         self.devices = self.handle.devices();

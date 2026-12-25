@@ -137,7 +137,13 @@
 
 <script>
 (() => {
-  const post = (o) => { try { window.ipc.postMessage(JSON.stringify(o)); } catch (_) {} };
+  const post = (o) => {
+    const said = JSON.stringify(o);
+    try { window.ipc.postMessage(said); } catch (_) {}
+    // On Linux Trek's own script world hears it (`webkitgtk.rs`).
+    document.documentElement.dataset.trekSays = said;
+    document.dispatchEvent(new Event('trek-says'));
+  };
   const go = (q) => post({ t: 'go', q });
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

@@ -365,6 +365,10 @@ fn main_thread_state() -> String {
 /// Linux (`linux`).
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn take_stacks() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if !linux::can_sample() {
+        return None;
+    }
     let dir = crate::log_dir();
     std::fs::create_dir_all(&dir).ok()?;
     prune_freeze_files(&dir, KEEP_FREEZE_FILES.saturating_sub(1));

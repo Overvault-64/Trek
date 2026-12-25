@@ -2565,7 +2565,7 @@ impl BrowserPanel {
         history: Option<Vec<u8>>,
         profile: Option<&str>,
     ) -> Option<wry::WebView> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let is_popup = popup.is_some();
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let popup_vars = vars.clone();
@@ -2657,7 +2657,8 @@ impl BrowserPanel {
                     use wry::WebViewBuilderExtUnix as _;
                     builder.with_related_view(opener)
                 }
-                None => builder.with_url(to_view(url)),
+                // Its first page loads once Trek has hooked the view (below).
+                None => builder,
             };
             #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             let _ = popup;
@@ -2683,8 +2684,6 @@ impl BrowserPanel {
                 };
                 #[cfg(not(target_os = "linux"))]
                 let (t5, t6) = (tx.clone(), tx.clone());
-                // Linux: which tab a download came from isn't said; the panel works it out.
-                let id = if cfg!(target_os = "linux") { 0 } else { id };
                 builder
                     .with_download_started_handler(move |url, path| {
                         // An isolated run (tests, the capture build) keeps what it downloads in
@@ -2705,6 +2704,9 @@ impl BrowserPanel {
                         let Some(dir) = dir else { return false };
                         let _ = std::fs::create_dir_all(&dir);
                         *path = download_destination(&dir, path);
+                        // Any tab's on the context, not only the one this was hooked with.
+                        #[cfg(target_os = "linux")]
+                        let id = webkitgtk::download_from(&url);
                         let _ = t5.try_send(Msg::Download {
                             tab: id,
                             url,
@@ -2867,7 +2869,10 @@ impl BrowserPanel {
                     )
                 })
             };
-            webkitgtk::hook(&built, id, tx, make);
+            webkitgtk::hook(&built, id, tx, (!site).then_some(INIT_JS), make);
+            if !is_popup {
+                let _ = built.load_url(&to_view(url));
+            }
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         let _ = dark;
@@ -3196,6 +3201,12 @@ impl BrowserPanel {
                 .find(|t| t.id == opener)
                 .and_then(|t| t.profile.clone())
         });
+        // Linux: a popup shows its opener's blank document until its own page comes, and is on
+        // that site meanwhile.
+        #[cfg(target_os = "linux")]
+        let shown = popup.map(|_| from_view(webkitgtk::address(id)));
+        #[cfg(target_os = "linux")]
+        let url = shown.as_deref().unwrap_or(url);
         self.tabs.insert(
             at,
             Tab {
@@ -3666,6 +3677,28 @@ impl BrowserPanel {
         });
     }
 
+    /// Tab `id` shows another page, at `url`: what the last one asked is answered "no"
+    /// (`Ask::ends_on`).
+    fn page_changed(&mut self, id: u64, url: &str) {
+        let site = host_of(url).unwrap_or_default();
+        self.asks.retain(|a| {
+            let over = a.tab == id && a.ends_on(&site);
+            if over {
+                reply_to_page(a.id, &Reply::No);
+            }
+            !over
+        });
+    }
+
+    /// The address of the page tab `tab`'s view shows, for what Trek says of it in its own words.
+    /// Linux: as WebKitGTK put it there (`webkitgtk::address`); elsewhere the tab's.
+    fn shown_address(tab: &Tab) -> String {
+        #[cfg(target_os = "linux")]
+        return from_view(webkitgtk::address(tab.id));
+        #[cfg(not(target_os = "linux"))]
+        tab.page.url.clone()
+    }
+
     /// The user answered the ask at `ix` (`self.asks`).
     fn answer_ask(&mut self, ix: usize, reply: Reply, cx: &mut Context<Self>) {
         if ix >= self.asks.len() {
@@ -3839,9 +3872,14 @@ impl BrowserPanel {
                 finished,
                 url,
             } => {
+                #[cfg(target_os = "linux")]
+                let url = webkitgtk::loaded_address(id, url);
                 let Some(tab) = self.tab_mut(id) else { return };
                 tab.page.loaded(finished, from_view(url));
                 let at = tab.page.url.clone();
+                if !finished {
+                    self.page_changed(id, &at);
+                }
                 self.checkout_went(id, &at, cx);
                 if !finished && self.active == id {
                     self.picking = false;
@@ -3959,7 +3997,7 @@ impl BrowserPanel {
                 if tab.page.loading && tab.page.committed_seq < tab.page.nav_seq {
                     tab.page.stopped();
                 }
-                let site = host_of(&tab.page.url).unwrap_or_default();
+                let site = host_of(&Self::shown_address(tab)).unwrap_or_default();
                 #[cfg(target_os = "macos")]
                 let app = webkit::app_for(&url);
                 #[cfg(windows)]
@@ -3984,7 +4022,7 @@ impl BrowserPanel {
                 if tab.page.loading && tab.page.committed_seq < tab.page.nav_seq {
                     tab.page.stopped();
                 }
-                let site = host_of(&tab.page.url).unwrap_or_default();
+                let site = host_of(&Self::shown_address(tab)).unwrap_or_default();
                 tracing::info!("browser: tab {id}'s page tried to open a local file; asking");
                 if self.agent.acting() {
                     self.agent.dismissed(format!(
@@ -4059,19 +4097,6 @@ impl BrowserPanel {
                 }
             }
             Msg::Download { tab: id, url, path } => {
-                // Linux doesn't say which tab (`gtk_context::Downloads`): the one whose load
-                // hasn't shown anything yet became the download, the one in front first.
-                #[cfg(target_os = "linux")]
-                let id = if id != 0 {
-                    id
-                } else {
-                    let waiting =
-                        |t: &&Tab| t.page.loading && t.page.committed_seq < t.page.nav_seq;
-                    self.active_tab()
-                        .filter(waiting)
-                        .or_else(|| self.tabs.iter().find(waiting))
-                        .map_or(0, |t| t.id)
-                };
                 let name = asks::file_name(&path);
                 self.downloads.entry(url).or_default().push_back((path, id));
                 let mut close = false;
@@ -5941,7 +5966,11 @@ impl BrowserPanel {
                 )
                 .into_any_element()
         } else {
-            let secure = address.starts_with("https://");
+            // Of the page on show: not of an address still on its way.
+            let secure = address.starts_with("https://")
+                && tab.is_some_and(|t| {
+                    !cfg!(target_os = "linux") || same_origin(&address, &Self::shown_address(t))
+                });
             let failed = tab.is_some_and(|t| t.page.failed.is_some());
             let (host, rest) = match address.split_once("://") {
                 Some((_, after)) => match after.find(['/', '?', '#']) {

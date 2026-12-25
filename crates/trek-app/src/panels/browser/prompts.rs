@@ -145,8 +145,9 @@ impl BrowserPanel {
         };
         let (w, h) = asks::sheet_size(size, area);
         let id = tab.id;
-        let secure = tab.page.url.starts_with("https://");
-        let site = host_of(&tab.page.url).unwrap_or_default();
+        let shown = Self::shown_address(tab);
+        let secure = shown.starts_with("https://");
+        let site = host_of(&shown).unwrap_or_default();
         let title = tab.page.label();
         div()
             .size_full()

@@ -6,13 +6,15 @@
 //! announces again when Avahi restarts or gives the computer another name on the network, takes
 //! the name Avahi offers where another service has this one's (a phone goes by the record's id,
 //! not its name), and starts announcing when Avahi appears later. Without a system bus or Avahi
-//! nothing is announced, which is said once in the log: a phone then knows only the addresses it
-//! was given.
+//! nothing is announced, which the log says once and the phone's settings say meanwhile
+//! (`Registration::unheard`): a phone then knows only the addresses it was given.
 
 use super::SERVICE;
 use futures::StreamExt as _;
 use futures::future::{Either, select};
 use std::pin::pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::{Connection, MatchRule, Message, MessageStream};
@@ -44,6 +46,8 @@ const NAMES_MAX: u32 = 32;
 pub struct Registration {
     /// Closed as it's dropped, which the thread waits for.
     _stop: async_channel::Sender<()>,
+    /// Avahi doesn't answer.
+    unheard: Arc<AtomicBool>,
 }
 
 /// What is announced.
@@ -68,19 +72,32 @@ impl Registration {
             renamed: 0,
         };
         let (stop, stopped) = async_channel::bounded(1);
+        let unheard = Arc::new(AtomicBool::new(false));
+        let says = unheard.clone();
         std::thread::Builder::new()
             .name("trek-mdns".into())
             .spawn(move || {
                 futures::executor::block_on(async move {
                     match system_bus(CALL_WITHIN).await {
-                        Ok(bus) => announce(&bus, service, stopped).await,
-                        Err(e) => not_announced(&e),
+                        Ok(bus) => announce(&bus, service, stopped, &says).await,
+                        Err(e) => {
+                            says.store(true, Ordering::Relaxed);
+                            not_announced(&e);
+                        }
                     }
                 });
             })
             .inspect_err(|e| tracing::warn!("phone server: no thread to announce it with: {e}"))
             .ok()?;
-        Some(Self { _stop: stop })
+        Some(Self {
+            _stop: stop,
+            unheard,
+        })
+    }
+
+    /// Whether Avahi doesn't answer, so nothing is announced (until it does).
+    pub fn unheard(&self) -> bool {
+        self.unheard.load(Ordering::Relaxed)
     }
 }
 
@@ -121,11 +138,20 @@ enum Change {
     Rename,
 }
 
-/// Announce `service` on `bus` until `stopped` closes, then take it back.
-async fn announce(bus: &Connection, mut service: Service, stopped: async_channel::Receiver<()>) {
+/// Announce `service` on `bus` until `stopped` closes, then take it back. `unheard`: whether Avahi
+/// doesn't answer meanwhile.
+async fn announce(
+    bus: &Connection,
+    mut service: Service,
+    stopped: async_channel::Receiver<()>,
+    unheard: &AtomicBool,
+) {
     let mut signals = match signals(bus).await {
         Ok(signals) => signals,
-        Err(e) => return not_announced(&e),
+        Err(e) => {
+            unheard.store(true, Ordering::Relaxed);
+            return not_announced(&e);
+        }
     };
     let mut stopped = pin!(stopped.recv());
     let mut said = false;
@@ -140,6 +166,7 @@ async fn announce(bus: &Connection, mut service: Service, stopped: async_channel
                 None
             }
         };
+        unheard.store(group.is_none(), Ordering::Relaxed);
         let change = loop {
             match select(stopped.as_mut(), signals.next()).await {
                 Either::Left(_) | Either::Right((None, _)) => break None,
@@ -457,13 +484,40 @@ mod tests {
     }
 
     /// `announce` on a thread of its own, as `Registration` runs it; dropping what's returned ends
-    /// it.
-    fn announcing(client: Connection) -> (async_channel::Sender<()>, std::thread::JoinHandle<()>) {
+    /// it, and gives whether Avahi didn't answer at the last.
+    fn announcing(
+        client: Connection,
+    ) -> (async_channel::Sender<()>, std::thread::JoinHandle<bool>) {
         let (stop, stopped) = async_channel::bounded(1);
         let thread = std::thread::spawn(move || {
-            futures::executor::block_on(announce(&client, studio(), stopped))
+            let unheard = AtomicBool::new(false);
+            futures::executor::block_on(announce(&client, studio(), stopped, &unheard));
+            unheard.into_inner()
         });
         (stop, thread)
+    }
+
+    #[test]
+    fn a_computer_without_avahi_says_so() {
+        futures::executor::block_on(async {
+            let (ours, theirs) = zbus::connection::socket::Channel::pair();
+            let bus =
+                zbus::connection::Builder::authenticated_socket(theirs, zbus::Guid::generate())
+                    .expect("a socket")
+                    .p2p()
+                    .build();
+            let client =
+                zbus::connection::Builder::authenticated_socket(ours, zbus::Guid::generate())
+                    .expect("a socket")
+                    .p2p()
+                    .method_timeout(Duration::from_millis(200))
+                    .build();
+            let (_bus, client) = futures::try_join!(bus, client).expect("a bus");
+            let (stop, thread) = announcing(client);
+            std::thread::sleep(Duration::from_millis(600));
+            drop(stop);
+            assert!(thread.join().expect("the thread ends"));
+        });
     }
 
     #[test]
@@ -508,8 +562,9 @@ mod tests {
         );
 
         drop(stop);
-        thread.join().expect("the thread ends");
+        let unheard = thread.join().expect("the thread ends");
         assert_eq!(logged(&log, 9)[8..], ["3 free"]);
+        assert!(!unheard, "Avahi answered");
     }
 
     #[test]

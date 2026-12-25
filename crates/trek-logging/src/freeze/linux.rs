@@ -194,6 +194,11 @@ fn done_within(time: Duration) -> bool {
     }
 }
 
+/// Whether the main thread's stacks can be taken here.
+pub(super) fn can_sample() -> bool {
+    MAIN.load(Ordering::SeqCst) != 0
+}
+
 /// Sample the main thread `SAMPLES` times into `path`; log its most frequent stack.
 pub(super) fn sample_into(path: &Path) {
     let id = MAIN.load(Ordering::SeqCst);

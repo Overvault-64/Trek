@@ -47,6 +47,13 @@ pub enum AskKind {
     },
 }
 
+impl AskKind {
+    /// An address the page wanted opened elsewhere: Trek stopped it, and the page waits for nothing.
+    pub fn is_link(&self) -> bool {
+        matches!(self, Self::OpenApp { .. } | Self::OpenFile { .. })
+    }
+}
+
 /// The user's answer: the bar's main button (OK, Allow, Open), the other one (Cancel, Don't
 /// Allow, or the bar dismissed), or a `prompt`'s text.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +64,13 @@ pub enum Reply {
 }
 
 impl Ask {
+    /// Whether the question is over once its tab shows another page, on `site`. An address
+    /// handed elsewhere stays the user's to answer while the tab is on the site that asked (a page
+    /// often goes on by itself behind that question).
+    pub fn ends_on(&self, site: &str) -> bool {
+        !self.kind.is_link() || site.is_empty() || self.site != site
+    }
+
     /// The bar's line.
     pub fn headline(&self) -> String {
         let site = if self.site.is_empty() {
@@ -535,6 +549,27 @@ mod tests {
         ] {
             assert_eq!(link_kind(url), LinkKind::App, "{url}");
         }
+    }
+
+    #[test]
+    fn a_question_ends_with_the_page_that_asked() {
+        let asked = |kind| Ask {
+            id: 1,
+            tab: 1,
+            site: "example.com".into(),
+            kind,
+        };
+        let page = asked(AskKind::Microphone);
+        assert!(page.ends_on("example.org") && page.ends_on("example.com"));
+        // The page goes on behind an app's question; another site ends it.
+        let mut app = asked(AskKind::OpenApp {
+            url: "zoommtg://x".into(),
+            app: None,
+        });
+        assert!(!app.ends_on("example.com"));
+        assert!(app.ends_on("example.org") && app.ends_on(""));
+        app.site.clear();
+        assert!(app.ends_on(""), "a page without a site is any page");
     }
 
     #[test]
