@@ -127,12 +127,6 @@ pub const MAX_LIST: usize = 96 << 20;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const FIRST_DOWNLOAD_MB: usize = 46;
 
-/// Whether any list has been fetched into `base`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn any(base: &Path) -> bool {
-    DEFAULTS.iter().any(|list| path(base, list).is_file())
-}
-
 /// Read `response`'s body, at most `max` bytes: a body that runs past it is refused as it
 /// arrives (it is never held whole).
 pub async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {

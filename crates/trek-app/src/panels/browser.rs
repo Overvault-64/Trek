@@ -4740,7 +4740,7 @@ impl BrowserPanel {
             // Trek's own blocker (uBlock Origin's lists), on unless turned off.
             self.adblock.update(cx, |a, cx| {
                 a.run_blocker(
-                    !browser.blocker_off && browser_adblock::agreed(),
+                    browser_adblock::blocker_on(&browser),
                     browser.ad_allow.clone(),
                     browser.my_filters.clone(),
                     false,
@@ -4878,10 +4878,11 @@ impl BrowserPanel {
     #[cfg(not(windows))]
     fn set_blocker(&mut self, on: bool, cx: &mut Context<Self>) {
         if on {
-            browser_adblock::agree();
+            self.adblock.update(cx, |a, _| a.retry_failed());
         }
         self.workspace.update(cx, |ws, cx| {
             ws.settings.browser.blocker_off = !on;
+            ws.settings.browser.blocker_agreed |= on && cfg!(target_os = "linux");
             ws.save_settings(cx);
         });
         self.compile_adblock(cx);
@@ -5000,7 +5001,9 @@ impl BrowserPanel {
         let settings = &self.workspace.read(cx).settings.browser;
         let (on, allowed) = (settings.ad_blocker, settings.ad_allow.clone());
         #[cfg(not(windows))]
-        let trek_on = !settings.blocker_off && browser_adblock::agreed();
+        let trek_on = browser_adblock::blocker_on(settings);
+        #[cfg(target_os = "linux")]
+        let agreed = settings.blocker_agreed;
         #[cfg(windows)]
         let trek_on = false;
         let mut rows = vec![];
@@ -5073,7 +5076,7 @@ impl BrowserPanel {
                         .into_any_element(),
                 ),
                 #[cfg(target_os = "linux")]
-                (None, _, _) if !trek_on && !browser_adblock::agreed() => Some(
+                (None, _, _) if !trek_on && !agreed => Some(
                     div()
                         .child(format!(
                             "Downloads the lists first, about {} MB",
@@ -6099,7 +6102,7 @@ impl BrowserPanel {
                 let mine = self.workspace.read(cx).settings.browser.clone();
                 self.adblock.update(cx, |a, cx| {
                     a.run_blocker(
-                        !mine.blocker_off && browser_adblock::agreed(),
+                        browser_adblock::blocker_on(&mine),
                         mine.ad_allow,
                         mine.my_filters,
                         true,
@@ -6364,8 +6367,7 @@ impl BrowserPanel {
         {
             let b = &self.adblock.read(cx).blocker;
             serde_json::json!({
-                "on": !self.workspace.read(cx).settings.browser.blocker_off
-                    && browser_adblock::agreed(),
+                "on": browser_adblock::blocker_on(&self.workspace.read(cx).settings.browser),
                 "ready": browser_adblock::page::ready(),
                 "busy": b.busy,
                 "error": b.error,

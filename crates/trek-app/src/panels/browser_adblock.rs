@@ -730,6 +730,14 @@ impl AdBlocker {
 
 #[cfg(not(windows))]
 impl AdBlocker {
+    /// The user turned the blocker on: a build that failed is tried again now, not at the next
+    /// check hours from now.
+    pub fn retry_failed(&mut self) {
+        if self.blocker.error.is_some() {
+            self.blocker.built = None;
+        }
+    }
+
     /// Run Trek's own blocker as the settings say: `on`, with `allowed` sites let through and the
     /// user's own filters `mine`. The first time (and when its lists are due, or `refresh`), it
     /// fetches uBlock Origin's lists and release, reads its scriptlets, builds the engine and
@@ -745,6 +753,10 @@ impl AdBlocker {
     ) {
         self.blocker.last = Some((on, allowed.clone(), mine.clone()));
         if !on {
+            // A build under way ends here: its lists would go on views that are to have none.
+            self.blocker_task = None;
+            self.blocker.busy = None;
+            self.blocker.wanted = None;
             page::set(false, allowed, None, self.blocker_lists.clone());
             cx.notify();
             return;
@@ -831,6 +843,17 @@ impl AdBlocker {
     }
 }
 
+/// Stops what runs on Trek's runtime when it goes.
+#[cfg(not(windows))]
+struct StopOnDrop(tokio::task::AbortHandle);
+
+#[cfg(not(windows))]
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The menu's line on Trek's blocker: "9 lists · 312,000 network filters → 140,000 WebKit rules ·
 /// 160 scriptlets (uBlock Origin 1.77.2)".
 #[cfg(not(windows))]
@@ -878,17 +901,19 @@ async fn build_blocker(
             cx.notify();
         });
     };
-    // The lists and uBlock Origin's release, from the web, on Trek's runtime.
+    // The lists and uBlock Origin's release, from the web, on Trek's runtime. Turned off
+    // meanwhile, this is dropped, and the downloads stop with it.
     let (tx, rx) = async_channel::bounded(1);
-    {
+    let _fetching = {
         let base = base.clone();
-        trek_core::runtime().spawn(async move {
+        let fetching = trek_core::runtime().spawn(async move {
             let (fetched, failed) = lists::refresh(&base, refresh).await;
             // The pinned release (fetched once, checked against its hash).
             let release = scriptlets::fetch(&base).await;
             let _ = tx.send((fetched, failed, release)).await;
         });
-    }
+        StopOnDrop(fetching.abort_handle())
+    };
     let (_fetched, failed, release) = rx
         .recv()
         .await
@@ -1011,26 +1036,12 @@ fn blocks(on: bool, allowed: &[String], url: &str) -> bool {
     on && site_of(url).is_some_and(|site| !allowed.contains(&site))
 }
 
-/// Whether Trek's own blocker may run. On Linux nothing is downloaded before the user has said
-/// yes to it, by turning the blocker on where the menu says what it downloads (`agree`); lists
-/// kept from before are that yes.
+/// Whether Trek's own blocker is on: on a Mac unless turned off; on Linux once the user has turned
+/// it on, where the menu says what that downloads. Nothing is fetched before.
 #[cfg(not(windows))]
-pub fn agreed() -> bool {
-    #[cfg(target_os = "linux")]
-    return AGREED.load(std::sync::atomic::Ordering::Relaxed) || lists::any(&dir());
-    #[cfg(target_os = "macos")]
-    true
+pub fn blocker_on(settings: &trek_core::settings::Browser) -> bool {
+    !settings.blocker_off && (settings.blocker_agreed || !cfg!(target_os = "linux"))
 }
-
-/// The user turned Trek's own blocker on, having been told what it downloads.
-#[cfg(not(windows))]
-pub fn agree() {
-    #[cfg(target_os = "linux")]
-    AGREED.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-#[cfg(target_os = "linux")]
-static AGREED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Turn the ad blocker on or off for every Browser (the setting, then each Browser's views).
 pub fn set_enabled(ws: &Entity<Workspace>, on: bool, cx: &mut App) {
@@ -1307,6 +1318,17 @@ mod tests {
     use serde_json::Value;
     use std::io::Write as _;
     use std::path::{Path, PathBuf};
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_blocks_only_once_turned_on() {
+        let mut b = trek_core::settings::Browser::default();
+        assert_eq!(super::blocker_on(&b), cfg!(target_os = "macos"));
+        b.blocker_agreed = true;
+        assert!(super::blocker_on(&b));
+        b.blocker_off = true;
+        assert!(!super::blocker_on(&b));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir =

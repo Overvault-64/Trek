@@ -10,8 +10,9 @@
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Which voice, and how fast. None: the system's own choice.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -66,7 +67,7 @@ const VOICE_ENV: &str = "TREK_SPEECH_VOICE";
 const SPD_LINE: usize = 4000;
 
 /// How long a new reading waits for the last one to have been told to stop.
-const QUIET_WAIT: Duration = Duration::from_secs(1);
+const QUIET_WAIT: Duration = Duration::from_secs(3);
 
 impl Engine {
     /// The programs looked for, in order, on this system.
@@ -248,8 +249,10 @@ pub fn available() -> bool {
 #[derive(Default)]
 pub struct Speaker {
     current: Mutex<Option<Current>>,
-    /// Hears when the last reading's server has been told to stop (`Engine::quiet`).
-    quieting: Mutex<Option<mpsc::Receiver<()>>>,
+    /// Set once the last reading's server has been told to stop (`Engine::quiet`).
+    quieting: Mutex<Option<Arc<AtomicBool>>>,
+    /// Counts the stops: a reading asked for before the last one never starts (`turn`).
+    turn: AtomicU64,
 }
 
 /// What's being read, and by what.
@@ -266,13 +269,21 @@ impl Speaker {
         Speaker {
             current: Mutex::new(None),
             quieting: Mutex::new(None),
+            turn: AtomicU64::new(0),
         }
     }
 
-    /// Speak `markdown` (made [`speakable`] first) with the system's voice. Stops what's being
-    /// said. Nothing to say, or no voice: an error saying so.
-    pub fn speak(&self, markdown: &str, voice: &Voice) -> std::io::Result<()> {
+    /// Stop what's being said, for the next reading: the turn to give `speak`.
+    pub fn turn(&self) -> u64 {
         self.stop();
+        self.turn.load(Ordering::SeqCst)
+    }
+
+    /// Speak `markdown` (made [`speakable`] first) with the system's voice, unless there has been
+    /// a stop since `turn`. Nothing to say, or no voice: an error saying so.
+    ///
+    /// Not for the main thread: it waits for the last reading to have gone quiet.
+    pub fn speak(&self, turn: u64, markdown: &str, voice: &Voice) -> std::io::Result<()> {
         let text = speakable(markdown);
         if text.trim().is_empty() {
             return Err(std::io::Error::other("There's nothing to read aloud."));
@@ -282,24 +293,34 @@ impl Speaker {
                 "This computer has no voice to read with.",
             ));
         };
-        self.start(engine, &program, &text, voice)
+        self.start(turn, engine, &program, &text, voice)
     }
 
     /// Speak `text` with `engine`, found at `program`.
     fn start(
         &self,
+        turn: u64,
         engine: Engine,
         program: &Path,
         text: &str,
         voice: &Voice,
     ) -> std::io::Result<()> {
         // The stop before this one mustn't reach what's said now.
-        if let Some(told) = lock(&self.quieting).take() {
-            let _ = told.recv_timeout(QUIET_WAIT);
+        let told = lock(&self.quieting).clone();
+        if let Some(told) = told {
+            let until = Instant::now() + QUIET_WAIT;
+            while !told.load(Ordering::SeqCst) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // Held until it's in place, so a stop comes either before it starts or after.
+        let mut current = lock(&self.current);
+        if self.turn.load(Ordering::SeqCst) != turn {
+            return Ok(());
         }
         let (child, said) = spawn(&engine.plan(program, text, voice))
             .map_err(|e| std::io::Error::new(e.kind(), engine.failure(&e.to_string())))?;
-        *lock(&self.current) = Some(Current {
+        *current = Some(Current {
             child,
             engine,
             program: program.to_path_buf(),
@@ -310,7 +331,12 @@ impl Speaker {
 
     /// Stop speaking, if it is.
     pub fn stop(&self) {
-        let Some(mut now) = lock(&self.current).take() else {
+        let now = {
+            let mut current = lock(&self.current);
+            self.turn.fetch_add(1, Ordering::SeqCst);
+            current.take()
+        };
+        let Some(mut now) = now else {
             return;
         };
         let over = matches!(now.child.try_wait(), Ok(Some(_)));
@@ -326,11 +352,11 @@ impl Speaker {
                 .stderr(Stdio::null());
             // Started here, so a quit right after still sends it; waited for on a thread.
             if let Ok(mut child) = command.spawn() {
-                let (tell, told) = mpsc::channel();
-                *lock(&self.quieting) = Some(told);
+                let told = Arc::new(AtomicBool::new(false));
+                *lock(&self.quieting) = Some(told.clone());
                 std::thread::spawn(move || {
                     let _ = child.wait();
-                    let _ = tell.send(());
+                    told.store(true, Ordering::SeqCst);
                 });
             }
         }
@@ -1160,7 +1186,6 @@ mod tests {
     mod with_a_script {
         use super::*;
         use std::os::unix::fs::PermissionsExt as _;
-        use std::time::Instant;
 
         /// A folder of the test's own, gone with it.
         struct Dir(PathBuf);
@@ -1197,7 +1222,7 @@ mod tests {
         fn start(s: &Speaker, engine: Engine, program: &Path, text: &str) {
             let until = Instant::now() + Duration::from_secs(10);
             loop {
-                match s.start(engine, program, text, &Voice::default()) {
+                match s.start(s.turn(), engine, program, text, &Voice::default()) {
                     Err(e)
                         if e.kind() == std::io::ErrorKind::ExecutableFileBusy
                             && Instant::now() < until =>
@@ -1244,6 +1269,19 @@ mod tests {
         }
 
         #[test]
+        fn a_reading_stopped_before_it_starts_never_does() {
+            let dir = Dir::new();
+            let voice = script(&dir.0, "echo spoke >> log; exec sleep 60");
+            let s = Speaker::new();
+            let turn = s.turn();
+            s.stop();
+            s.start(turn, Engine::EspeakNg, &voice, "Hello.", &Voice::default())
+                .unwrap();
+            assert_eq!(s.poll(), Reading::Over);
+            assert!(!dir.0.join("log").exists());
+        }
+
+        #[test]
         fn a_voice_that_fails_is_said_once_and_one_that_ends_is_over() {
             let dir = Dir::new();
             let voice = script(
@@ -1279,6 +1317,7 @@ mod tests {
             let s = Speaker::new();
             let e = s
                 .start(
+                    s.turn(),
                     Engine::Espeak,
                     &dir.0.join("gone"),
                     "Hello.",
@@ -1309,8 +1348,12 @@ mod tests {
     #[test]
     fn nothing_to_say_is_an_error_and_starts_nothing() {
         let s = Speaker::new();
-        assert!(s.speak("   ", &Voice::default()).is_err());
-        assert!(s.speak("![a picture](y.png)", &Voice::default()).is_err());
+        let turn = s.turn();
+        assert!(s.speak(turn, "   ", &Voice::default()).is_err());
+        assert!(
+            s.speak(turn, "![a picture](y.png)", &Voice::default())
+                .is_err()
+        );
         assert_eq!(s.poll(), Reading::Over);
     }
 }

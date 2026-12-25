@@ -7367,6 +7367,7 @@ fn update_demo(ws: &Entity<Workspace>, arg: &str, cx: &mut App) -> anyhow::Resul
                 };
             }
             "clear" => {
+                ws.blocked = None;
                 ws.updater.later = None;
                 ws.updater.status = UpdateStatus::Idle;
             }
