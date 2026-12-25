@@ -12,6 +12,7 @@ use super::manifest::{self, Manifest};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use trek_i18n::t;
 
 /// How often the store is asked.
 pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -172,10 +173,16 @@ fn changes_in_words(keys: &[String], old: &Manifest, new: &Manifest) -> Vec<Stri
         })
         .collect();
     if !rest.is_empty() {
-        words.push(format!("its manifest changes: {}", rest.join(", ")));
+        words.push(t!(
+            "browser-extension-manifest-changes",
+            keys = rest.join(", ")
+        ));
     }
     if words.is_empty() {
-        words.push(format!("its manifest changes: {}", keys.join(", ")));
+        words.push(t!(
+            "browser-extension-manifest-changes",
+            keys = keys.join(", ")
+        ));
     }
     words
 }
@@ -239,12 +246,12 @@ pub const MAX_PACKAGE: usize = 64 << 20;
 /// `response`'s body, at most `max` bytes, refused as it arrives past that.
 pub async fn read_capped(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
     if response.content_length().is_some_and(|n| n > max as u64) {
-        return Err("it is too large".into());
+        return Err(t!("browser-store-too-large"));
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
         if body.len() + chunk.len() > max {
-            return Err("it is too large".into());
+            return Err(t!("browser-store-too-large"));
         }
         body.extend_from_slice(&chunk);
     }

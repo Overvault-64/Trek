@@ -7,6 +7,7 @@ use base64::Engine as _;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
+use trek_i18n::t;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Manifest {
@@ -28,11 +29,10 @@ pub struct Manifest {
 
 /// The extension in `folder`, from its manifest (and its default locale's messages).
 pub fn read(folder: &Path) -> Result<Manifest, String> {
-    let text = std::fs::read_to_string(folder.join("manifest.json")).map_err(|_| {
-        "There's no manifest.json in it: it isn't an unpacked extension.".to_string()
-    })?;
+    let text = std::fs::read_to_string(folder.join("manifest.json"))
+        .map_err(|_| t!("browser-extension-no-manifest"))?;
     let json: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("Its manifest.json doesn't parse ({e})."))?;
+        .map_err(|e| t!("browser-extension-bad-manifest", error = e.to_string()))?;
     let messages = locale_messages(folder, json["default_locale"].as_str());
     let text = |v: &Value| localize(v.as_str().unwrap_or(""), &messages);
     let strings = |v: &Value| -> Vec<String> {
@@ -185,7 +185,7 @@ pub fn describe(manifest: &Manifest) -> Vec<String> {
         .iter()
         .any(|h| h == "<all_urls>" || h.starts_with("*://*/") || h.contains("://*/*"));
     if all_sites {
-        out.push("Read and change everything on every website".to_string());
+        out.push(t!("browser-can-all-sites"));
     } else if !manifest.hosts.is_empty() {
         let mut sites: Vec<String> = manifest
             .hosts
@@ -196,36 +196,36 @@ pub fn describe(manifest: &Manifest) -> Vec<String> {
         let shown = sites.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
         let more = sites.len().saturating_sub(3);
         out.push(if more > 0 {
-            format!("Read and change your data on {shown} and {more} more")
+            t!("browser-can-sites-more", sites = shown, count = more)
         } else {
-            format!("Read and change your data on {shown}")
+            t!("browser-can-sites", sites = shown)
         });
     }
     for p in &manifest.permissions {
         let said = match p.as_str() {
-            "tabs" => "See your open tabs and their addresses",
-            "history" => "Read and change your browsing history",
-            "bookmarks" => "Read and change your bookmarks",
-            "cookies" => "Read and change cookies",
-            "clipboardRead" => "Read what you copy",
-            "clipboardWrite" => "Change what's on the clipboard",
-            "downloads" => "Manage your downloads",
-            "nativeMessaging" => "Talk to other apps you have installed",
-            "webNavigation" => "See where your pages go",
-            "webRequest" | "webRequestBlocking" => "See the requests pages make",
+            "tabs" => t!("browser-can-tabs"),
+            "history" => t!("browser-can-history"),
+            "bookmarks" => t!("browser-can-bookmarks"),
+            "cookies" => t!("browser-can-cookies"),
+            "clipboardRead" => t!("browser-can-read-clipboard"),
+            "clipboardWrite" => t!("browser-can-write-clipboard"),
+            "downloads" => t!("browser-can-downloads"),
+            "nativeMessaging" => t!("browser-can-other-apps"),
+            "webNavigation" => t!("browser-can-navigation"),
+            "webRequest" | "webRequestBlocking" => t!("browser-can-requests"),
             "declarativeNetRequest" | "declarativeNetRequestWithHostAccess" => {
-                "Block content on any page"
+                t!("browser-can-block")
             }
-            "scripting" | "userScripts" => "Run its scripts in pages",
-            "notifications" => "Show notifications",
-            "privacy" => "Change privacy settings",
-            "management" => "Manage your other extensions",
-            "identity" => "Know who you are signed in as",
-            "geolocation" => "Know your location",
+            "scripting" | "userScripts" => t!("browser-can-script"),
+            "notifications" => t!("browser-can-notify"),
+            "privacy" => t!("browser-can-privacy"),
+            "management" => t!("browser-can-manage"),
+            "identity" => t!("browser-can-identity"),
+            "geolocation" => t!("browser-can-location"),
             _ => continue,
         };
-        if !out.iter().any(|o| o == said) {
-            out.push(said.to_string());
+        if !out.contains(&said) {
+            out.push(said);
         }
     }
     out
