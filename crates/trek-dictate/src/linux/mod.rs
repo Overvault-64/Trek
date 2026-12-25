@@ -21,9 +21,6 @@ use std::sync::Arc;
 pub use engine::Take as Dictation;
 pub use engine::{abandon, agree, getting_ready, remove_model, warm};
 
-/// The model's download waits for the user's yes.
-pub(crate) const ASKS_FIRST: bool = true;
-
 /// What the composer says of a problem here.
 pub(crate) fn say(problem: &Problem) -> String {
     problem.sentence_on_linux()

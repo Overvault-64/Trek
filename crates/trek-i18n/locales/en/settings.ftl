@@ -57,6 +57,7 @@ settings-blurb-passwords = Where your passwords and keys are kept. Agents use th
 settings-blurb-mobile = Keep your threads going from your phone: see what every agent is doing, answer approvals and questions, and steer or start work. The agents keep running on { -this-computer }.
 settings-blurb-import = Trek reads, and never changes, the threads other agents keep on { -this-computer }, so you can browse and continue them here.
 settings-blurb-updates = Trek checks for signed updates, gets them ready in the background, and installs them when you restart or quit.
+settings-blurb-updates-by-hand = Trek says when a new version is out. You download and install it yourself.
 settings-blurb-privacy = What Trek shares with its developer, if you let it, and what it never does.
 
 ## General
@@ -132,8 +133,8 @@ settings-general-usage-up-to-three = Up to 3 at a time
 settings-general-usage-up-to-three-full = Up to 3 at a time — uncheck one first
 settings-general-dictation = Dictation
 settings-general-dictation-downloading-note = Speech turns into text on { -this-computer } with { $model }. Its speech model is downloading: { $progress }.
-settings-general-dictation-on-disk-note = Speech turns into text on { -this-computer } with { $model }, so what you say stays on it. Its speech model takes { $size }; removed, it downloads again the next time you click the mic.
-settings-general-dictation-not-downloaded-note = Speech turns into text on { -this-computer } with { $model }, so what you say stays on it. Its speech model ({ $size }) downloads the first time you click the mic.
+settings-general-dictation-on-disk-note = Speech turns into text on { -this-computer } with { $model }, so what you say stays on it. Its speech model takes { $size }; removed, the mic asks before it downloads it again.
+settings-general-dictation-not-downloaded-note = Speech turns into text on { -this-computer } with { $model }, so what you say stays on it. The first click of the mic asks before it downloads the speech model ({ $size }).
 settings-general-dictation-downloading = Downloading
 settings-general-dictation-not-downloaded = Not downloaded
 

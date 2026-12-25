@@ -1924,8 +1924,8 @@ fn a_take_waiting_for_its_speech_model_shows_the_download() {
     });
 }
 
-/// Where dictation needs a download the user has to say yes to (Linux), the first click of the mic
-/// asks in the voice row, with its size: no leaves everything as it was, yes downloads and listens.
+/// Where dictation needs a download the user has to say yes to (Windows, Linux), the first click of
+/// the mic asks in the voice row, with its size: no leaves everything as it was, yes downloads and listens.
 #[test]
 fn a_speech_model_is_asked_about_before_it_downloads() {
     use trek_app::composer::voice::Phase;
