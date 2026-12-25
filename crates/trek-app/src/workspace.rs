@@ -2419,6 +2419,9 @@ enum Next {
 pub struct Workspace {
     /// The message being sent is the user's own typing (`send_typed`), for `send_as` to take.
     typed_reply: bool,
+    /// The message being sent is from a phone, for `deliver` to take: it may show no row for one
+    /// that waits (`steers`).
+    pub(crate) from_phone: bool,
     /// The message being sent is a retry's, for `deliver` to take: it adds no row.
     quiet_prompt: Option<recover::Quiet>,
     pub store: Store,
@@ -3150,6 +3153,7 @@ impl Workspace {
         let store_for_loads = store.clone();
         let mut this = Self {
             typed_reply: false,
+            from_phone: false,
             quiet_prompt: None,
             store,
             settings,
@@ -6568,6 +6572,7 @@ impl Workspace {
         } = message;
         // The user's own typing, not a message Trek or another agent is sending (`send_typed`).
         let typed = std::mem::take(&mut self.typed_reply);
+        let from_phone = std::mem::take(&mut self.from_phone);
         // A retry: the agent gets it, and the transcript gets nothing new.
         let quiet = std::mem::take(&mut self.quiet_prompt);
         // What agents were given in secret stays out of every message, whoever sends it (an
@@ -6772,9 +6777,23 @@ impl Workspace {
         if gone.is_none() {
             self.ensure_session(&id, cx);
         }
+        // Only the user's own words get a row, should they have to wait: sent into the running
+        // turn, they go in the transcript once the agent has read them (`steers`).
+        let users = quiet.is_none() && sender.is_none();
+        let steer = (running && users)
+            .then(|| self.steer(&id, &text, &images, resume.clone(), from_phone, cx))
+            .flatten();
+        let waits = steer.as_ref().is_some_and(|s| !s.listed);
         let live = self.live.entry(id.clone()).or_default();
         live.drop_after_turn();
-        let ix = quiet.is_none().then(|| {
+        // What was sent into the turn before and wasn't read goes ahead of this one.
+        if !running
+            && live.steers_turn_begins()
+            && let Some(ipc) = &self.ipc
+        {
+            ipc.user_wrote(&id, false);
+        }
+        let ix = (quiet.is_none() && !waits).then(|| {
             live.items.push(Item::User {
                 text: text.clone(),
                 images: images.iter().map(|p| p.display().to_string()).collect(),
@@ -6813,11 +6832,6 @@ impl Workspace {
         let mut was_stopped = false;
         if !running {
             live.turn_started = Some(Instant::now());
-            if live.steers_turn_begins()
-                && let Some(ipc) = &self.ipc
-            {
-                ipc.user_wrote(&id, false);
-            }
             live.turn_error = false;
             live.wrap_up = None;
             live.stopped_out = None;
@@ -6890,12 +6904,10 @@ impl Workspace {
             _ => prompt,
         };
         let sent = Unheard::new(said, Queued::new(prompt.clone(), images.clone()));
-        // Only the user's own words get a row, should they have to wait.
-        let users = quiet.is_none() && sender.is_none();
         if running {
             // Whatever the agent is waiting on, it reads the user's own words within seconds.
-            if users {
-                self.steer_sent(&id, &text, &sent.sent, cx);
+            if let Some(steer) = steer {
+                self.steer_sent(&id, steer, &sent.sent, cx);
             }
             if let Some(l) = self.live.get_mut(&id) {
                 l.sent_into.push(sent);
@@ -7623,7 +7635,7 @@ impl Workspace {
                         continue;
                     }
                     AgentEvent::Read(text) => {
-                        live.steer_read(&text, cx.background_executor().now());
+                        appended &= !live.steer_read(&text);
                         steers_moved = true;
                         continue;
                     }

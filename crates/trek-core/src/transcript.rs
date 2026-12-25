@@ -186,6 +186,30 @@ impl Transcript {
         self.items.len() - 1
     }
 
+    /// Put an item at `ix`, ahead of the ones there. A new row is saved behind the stored ones, so
+    /// those it goes ahead of become new rows too.
+    pub fn insert(&mut self, ix: usize, item: Item) {
+        self.settle();
+        self.edited(ix);
+        let later = self.ids.split_off(ix);
+        let id = new_id();
+        self.unsaved.insert(id.clone());
+        self.ids.push(id);
+        for id in later {
+            let id = match self.unsaved.contains(&id) {
+                true => id,
+                false => {
+                    self.forget(id);
+                    new_id()
+                }
+            };
+            self.unsaved.insert(id.clone());
+            self.ids.push(id);
+        }
+        self.items.insert(ix, item);
+        self.own = own_of(&self.items);
+    }
+
     fn edited(&mut self, ix: usize) {
         self.edited_from = Some(self.edited_from.map_or(ix, |e| e.min(ix)));
     }
@@ -363,6 +387,24 @@ mod tests {
         let mut back: Vec<_> = t.own_rows().rev().collect();
         back.reverse();
         assert_eq!(back, all);
+    }
+
+    #[test]
+    fn an_item_put_ahead_of_stored_ones_is_saved_ahead_of_them() {
+        let mut t = Transcript::stored(vec![
+            ("a".into(), text("first")),
+            ("b".into(), tool("trek-pr:1")),
+        ]);
+        t.push(text("last"));
+        t.take_edited_from();
+        t.insert(1, text("between"));
+        let between = [text("between"), tool("trek-pr:1"), text("last")];
+        assert_eq!(t.iter().skip(1).cloned().collect::<Vec<_>>(), between);
+        assert_eq!(appended(&t), between);
+        assert_eq!(t.take_edited_from(), Some(1));
+        own_rows_agree(&t);
+        // The row it went ahead of leaves the store: it's a new one now.
+        assert_eq!(t.changes().removed, ["b"]);
     }
 
     #[test]

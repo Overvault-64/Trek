@@ -978,12 +978,13 @@ row: "queued":[{"text":"then write the docs"},{"text":"","images":1},{"text":"le
 {"type":"queue_action","id":"3","thread_id":"t","index":0,"reset":true,"text":"carry on","action":{"kind":"edit","text":"carry on, then stop"}}  → ack
 ```
 
-What was sent *into* a running turn is in the transcript already, and rides in the row's `steers`
-while it waits there to be read: from two seconds after it was sent, until a moment after the
-agent has read it (`read: true`). `says` is what to show, in words ("Waiting for gh run watch 4711
-to finish", "Read at its next step", "Read"). With `send_now`, `queue_action` `read_now` (by `text`;
-`index` says nothing) stops the step it waits behind if that can't be left running, so that it's
-read now; `conflict` if it's been read already. A computer on an older Trek sends none.
+What was sent *into* a running turn rides in the row's `steers` until its agent has read it, and
+only then is in the transcript; one its turn ended on unread goes in the transcript there. Sent from
+a phone, or in a side chat, the editor's chat or a bot's, it's in the transcript at once, and in
+`steers` from two seconds after. `says` is what to show, in words ("Waiting for gh run watch 4711 to
+finish", "Read at its next step"); an older Trek also sends one just read, with `read: true`. With
+`send_now`, `queue_action` `read_now` (by `text`; `index` says nothing) stops the step it waits
+behind if that can't be left running, so that it's read now; `conflict` if it's been read already. A computer on an older Trek sends none.
 
 ```json
 row: "steers":[{"text":"use the staging key instead","says":"Waiting for linear wait_for_issue to finish","send_now":true}]
