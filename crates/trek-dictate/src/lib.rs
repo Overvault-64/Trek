@@ -12,13 +12,13 @@
 //! processes that ask without declaring).
 //!
 //! On Windows it's Whisper on the PC itself (whisper.cpp over the microphone as WASAPI records
-//! it), its speech model downloaded the first time dictation is used; a Trek with package
-//! identity uses Windows' own online speech recognition instead, which Windows answers only
-//! there (`windows`). Where neither can run, the mic offers Windows' voice typing (Win+H).
+//! it); a Trek with package identity uses Windows' own online speech recognition instead, which
+//! Windows answers only there (`windows`). Where neither can run, the mic offers Windows' voice
+//! typing (Win+H).
 //!
 //! On Linux it's the same Whisper on the computer itself (`local`), over the desktop's default
-//! microphone as PipeWire or PulseAudio records it (`linux`). Its speech model is downloaded only
-//! once the user has said yes to that (`offer`, `agree`).
+//! microphone as PipeWire or PulseAudio records it (`linux`). On both, its speech model is
+//! downloaded only once the user has said yes to that (`offer`, `agree`).
 //!
 //! What any of them hears is the raw words. `written` makes of them what the speaker would have
 //! typed, with the project's `names`.
@@ -172,8 +172,8 @@ pub fn model() -> Option<Model> {
     backend!(model())
 }
 
-/// The speech model the user has to say yes to before a take can start: dictation here asks before
-/// it downloads one (Linux), and it isn't on disk. `None` where nothing has to be asked. Until
+/// The speech model the user has to say yes to before a take can start: dictation here needs one
+/// (Windows, Linux), and it isn't on disk. `None` where nothing has to be asked. Until
 /// [`agree`], an ask ([`ensure_permission`]) is answered with what's missing and downloads nothing.
 pub fn offer() -> Option<Model> {
     backend!(offer())
@@ -1275,7 +1275,8 @@ mod tests {
             assert_eq!(backend::speech_access(), Access::Granted);
             let model = backend::model().expect("the engine's model");
             assert_eq!(model.bytes, crate::local::model::BASE.bytes);
-            assert_eq!(backend::offer(), None, "a click of the mic is the yes here");
+            // Until the model is there it's asked about, unless the microphone's switch is off.
+            assert!(backend::offer().is_none_or(|m| m.bytes == model.bytes));
         }
     }
 

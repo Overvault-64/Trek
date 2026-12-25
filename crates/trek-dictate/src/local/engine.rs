@@ -61,10 +61,10 @@ pub fn getting_ready() -> Option<Progress> {
 /// turns out not to be needed: a yes is to one download, and the next is asked about again.
 static AGREED: AtomicBool = AtomicBool::new(false);
 
-/// The model, where downloading it waits for the user's yes: this platform asks first
-/// (`crate::host::ASKS_FIRST`), it isn't on disk, and nobody has said yes yet.
+/// The model, while downloading it waits for the user's yes: it isn't on disk, and nobody has said
+/// yes yet.
 pub fn offer() -> Option<crate::Model> {
-    if !crate::host::ASKS_FIRST || AGREED.load(Ordering::Relaxed) {
+    if AGREED.load(Ordering::Relaxed) {
         return None;
     }
     Some(model()).filter(|m| !m.on_disk)
@@ -293,7 +293,7 @@ pub fn ready(models: &Path) -> Result<PathBuf, String> {
     }
     model::present(&BASE, models).ok_or_else(|| {
         format!(
-            "Trek's speech model isn't on {here} yet: clicking the mic in Trek's composer once downloads it ({})",
+            "Trek's speech model isn't on {here} yet: the mic in Trek's composer offers to download it ({})",
             model::size(&BASE)
         )
     })
@@ -1029,7 +1029,7 @@ mod tests {
             assert_eq!(
                 why,
                 format!(
-                    "Trek's speech model isn't on {} yet: clicking the mic in Trek's composer once downloads it (141 MB)",
+                    "Trek's speech model isn't on {} yet: the mic in Trek's composer offers to download it (141 MB)",
                     trek_words::words().this_computer
                 )
             );

@@ -311,7 +311,10 @@ def withheld(package):
 
 # A second non-starter that asks for `scripting` only as an optional permission, kept in its own
 # folder (never a starter from a store): the same answer is the user's to give.
-OPT = "Optional Fixture"
+OPT = "OptionalFixture"
+# Its id, as Trek reads it from the manifest key (sha-256 of the key's bytes, Chromium's letters).
+OPT_KEY_BYTES = b"trek-optional-scripting-fixture"
+OID = "".join(chr(97 + int(c, 16)) for c in hashlib.sha256(OPT_KEY_BYTES).hexdigest()[:32])
 OPT_BG = (
     "let last = 'none';\n"
     "chrome.runtime.onMessage.addListener((m, s, send) => {\n"
@@ -327,12 +330,19 @@ OPT_BG = (
 def opt_row():
     control("ext-list")
     with open(os.path.join(SHOT, "browser-extensions.json")) as f:
-        return next((e for e in json.load(f) if e["name"] == OPT), {})
+        return next((e for e in json.load(f) if e["id"] == OID), {})
 
 
-def has_scripting():
-    """`typeof chrome.scripting`, as the background sees it."""
-    return ext(f"chrome.runtime.sendMessage({json.dumps('has')})", OPT).get("ok", {}).get("scripting")
+def has_scripting(seconds=30):
+    """`typeof chrome.scripting`, as the background sees it (waited for until its page is ready)."""
+    for _ in range(seconds):
+        try:
+            got = ext(f"chrome.runtime.sendMessage({json.dumps('has')})", OID).get("ok")
+        except RuntimeError:  # Its page isn't loaded yet.
+            time.sleep(1)
+            continue
+        return got.get("scripting") if isinstance(got, dict) else got
+    return "unavailable"
 
 
 def optional_and_row(scratch):
@@ -358,29 +368,37 @@ def optional_and_row(scratch):
     check("an optional scripting permission is withheld too", row.get("scripting_withheld") is True, row)
     check("and there is no chrome.scripting to start", has_scripting() == "undefined", row)
 
-    # The ordinary permission request can't grant it: no prompt, and it comes back refused.
-    ext(f"chrome.runtime.sendMessage({json.dumps('ask')})", OPT)
-    got = None
+    # The ordinary permission request isn't the way to it: whatever WebKit reports, the permission
+    # stays withheld natively, so the extension gets no chrome.scripting from asking.
+    ext(f"chrome.runtime.sendMessage({json.dumps('ask')})", OID)
     for _ in range(20):
-        got = ext(f"chrome.runtime.sendMessage({json.dumps('result')})", OPT).get("ok")
+        try:
+            got = ext(f"chrome.runtime.sendMessage({json.dumps('result')})", OID).get("ok")
+        except RuntimeError:
+            got = None
         if got not in (None, "none"):
             break
         time.sleep(0.5)
-    check("the ordinary request can't grant scripting", got == {"granted": False}, got)
-    check("so there's still no chrome.scripting", has_scripting() == "undefined", opt_row())
+    check("asking the ordinary way leaves no chrome.scripting", has_scripting() == "undefined", got)
+    # And a reload doesn't turn it on either: the row is the only way (below).
+    control("ext-off", OID)
+    time.sleep(2)
+    control("ext-on", OID)
+    time.sleep(3)
+    check("a reload still withholds it", has_scripting() == "undefined" and opt_row().get("scripting_withheld") is True, opt_row())
 
     # The row allows it; it reads other extensions, and the user can take that back.
-    control("ext-permit", OPT)
+    control("ext-permit", OID)
     time.sleep(5)
     row = opt_row()
     check("the row lets it read other extensions", has_scripting() == "object" and not row.get("scripting_withheld"), row)
     check("and offers the way back", row.get("scripting_revocable") is True, row)
-    control("ext-forbid", OPT)
+    control("ext-forbid", OID)
     time.sleep(5)
     row = opt_row()
     check("the row takes it back again", has_scripting() == "undefined" and row.get("scripting_withheld") is True, row)
     check("and no longer offers the way back", not row.get("scripting_revocable"), row)
-    control("ext-remove", row.get("id", OPT))
+    control("ext-remove", OID)
     time.sleep(2)
 
 

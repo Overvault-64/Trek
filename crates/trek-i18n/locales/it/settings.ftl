@@ -55,6 +55,7 @@ settings-blurb-passwords = Dove conservi password e chiavi. Gli agenti possono u
 settings-blurb-mobile = Segui i thread dal telefono, controlla il lavoro degli agenti, rispondi alle richieste e dai nuove istruzioni. Gli agenti continuano a lavorare su { -this-computer }.
 settings-blurb-import = Trek legge i thread salvati dagli altri agenti su { -this-computer } senza modificarli. Puoi consultarli e continuarli qui.
 settings-blurb-updates = Trek cerca aggiornamenti firmati, li prepara in background e li installa quando riavvii o chiudi l’app.
+settings-blurb-updates-by-hand = Trek ti avvisa quando esce una nuova versione. La scarichi e la installi tu.
 settings-blurb-privacy = Cosa condivide Trek con il suo sviluppatore se lo consenti e cosa non condivide mai.
 
 ## General
@@ -130,8 +131,8 @@ settings-general-usage-up-to-three = Fino a 3 alla volta
 settings-general-usage-up-to-three-full = Fino a 3 alla volta. Prima deselezionane uno
 settings-general-dictation = Dettatura
 settings-general-dictation-downloading-note = { $model } trascrive la voce su { -this-computer }. Download del modello vocale in corso ({ $progress }).
-settings-general-dictation-on-disk-note = { $model } trascrive la voce su { -this-computer }. L’audio resta qui. Il modello vocale occupa { $size }. Se lo rimuovi, Trek lo scaricherà di nuovo al prossimo clic sul microfono.
-settings-general-dictation-not-downloaded-note = { $model } trascrive la voce su { -this-computer }. L’audio resta qui. Trek scarica il modello vocale ({ $size }) al primo clic sul microfono.
+settings-general-dictation-on-disk-note = { $model } trascrive la voce su { -this-computer }. L’audio resta qui. Il modello vocale occupa { $size }. Se lo rimuovi, al prossimo clic sul microfono Trek chiede prima di scaricarlo di nuovo.
+settings-general-dictation-not-downloaded-note = { $model } trascrive la voce su { -this-computer }. L’audio resta qui. Al primo clic sul microfono Trek chiede prima di scaricare il modello vocale ({ $size }).
 settings-general-dictation-downloading = Download in corso
 settings-general-dictation-not-downloaded = Da scaricare
 
@@ -160,7 +161,7 @@ settings-general-open-links-default-option = Browser predefinito
 
 settings-general-system = Sistema
 settings-general-keep-awake = Mantieni attivo { -the-computer } mentre gli agenti lavorano
-settings-general-keep-awake-note = Impedisce la sospensione per inattività finché tutti i turni in corso non sono finiti. Lo schermo può comunque spegnersi.
+settings-general-keep-awake-note = Impedisce la sospensione per inattività finché non sono finiti tutti i turni in corso, e fino a 4 ore per una build o un test lasciati in esecuzione da un agente. Lo schermo può comunque spegnersi.
 settings-general-stay-in-tray = Mantieni Trek nell’area di notifica quando chiudi la finestra
 settings-general-stay-in-tray-note = { -os.kind ->
     [linux] Gli agenti continuano a lavorare e ricevi ancora le notifiche. Per tornare alla finestra, fai clic sull’icona nell’area di notifica o riapri Trek. Se disattivi l’opzione o manca l’area di notifica, chiudendo la finestra esci da Trek appena termina il lavoro in corso.

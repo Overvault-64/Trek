@@ -114,7 +114,8 @@ impl Fake {
         s.refusal = Some(why.into());
     }
 
-    /// Dictation needs a speech model of `bytes` that has to be said yes to first, as on Linux.
+    /// Dictation needs a speech model of `bytes` that has to be said yes to first, as on
+    /// Windows and Linux.
     pub fn offer_model(&self, bytes: u64) {
         self.0.borrow_mut().offer = Some(crate::Model {
             name: "Whisper base (multilingual)",

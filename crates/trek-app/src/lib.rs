@@ -453,6 +453,8 @@ pub fn run() {
         // installing an update) may hold the main thread, and that's no freeze.
         cx.on_app_quit(|cx| {
             logging::freeze::stop();
+            // Linux's speech server would read an answer on after Trek has gone.
+            trek_core::speech::speaker().stop();
             // An orderly exit ends Sentry's session as one (a crash has ended it already).
             trek_telemetry::crashes::finish();
             // Today's counts go while the rest of the quit is done.

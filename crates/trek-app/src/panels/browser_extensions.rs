@@ -1055,7 +1055,11 @@ pub async fn scripting_for_driver(
     let id = items
         .iter()
         .find(|e| e.id == spec)
-        .or_else(|| items.iter().find(|e| e.name.to_lowercase().contains(&needle)))
+        .or_else(|| {
+            items
+                .iter()
+                .find(|e| e.name.to_lowercase().contains(&needle))
+        })
         .ok_or_else(|| format!("No extension {spec:?} is installed."))?
         .id
         .clone();
@@ -1712,15 +1716,11 @@ impl ExtensionsPage {
                             )
                         })
                         .when(ext.scripting_withheld, |el| {
-                            el.child(
-                                div()
-                                    .pt(px(4.))
-                                    .child(
-                                        "It can't read your other extensions. That's off so it \
+                            el.child(div().pt(px(4.)).child(
+                                "It can't read your other extensions. That's off so it \
                                          can't see your password manager and the like; it still \
                                          works on websites. Some of its features may need it.",
-                                    ),
-                            )
+                            ))
                             .child(
                                 Button::new(("browser-extension-allow-scripting", ix))
                                     .small()
@@ -1733,15 +1733,11 @@ impl ExtensionsPage {
                             )
                         })
                         .when(ext.scripting_revocable, |el| {
-                            el.child(
-                                div()
-                                    .pt(px(4.))
-                                    .child(
-                                        "It can read your other extensions, which you allowed. \
+                            el.child(div().pt(px(4.)).child(
+                                "It can read your other extensions, which you allowed. \
                                          Stop it if you'd rather it couldn't see your password \
                                          manager and the like.",
-                                    ),
-                            )
+                            ))
                             .child(
                                 Button::new(("browser-extension-forbid-scripting", ix))
                                     .small()
@@ -2256,7 +2252,7 @@ const TRACKERS: &[&str] = &[
 
 /// The tracker list as WebKit's content rules: one block rule per entry, for loads from it on
 /// another site's page (third-party), so the networks' own sites still open.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Only WebKit takes it; tested everywhere.
+#[cfg_attr(windows, allow(dead_code))] // Only WebKit takes it; tested everywhere.
 fn content_rules() -> String {
     let rules: Vec<serde_json::Value> = TRACKERS
         .iter()
@@ -2289,6 +2285,75 @@ fn regex_escape(s: &str) -> String {
                 .chain(std::iter::once(c))
         })
         .collect()
+}
+
+/// The built-in ad and tracker blocker on Linux: the same rules, as one of WebKitGTK's content
+/// filters (`browser_adblock::webkit`), compiled once. They apply from the next load on.
+#[cfg(target_os = "linux")]
+pub mod blocker {
+    use crate::panels::browser_adblock::webkit::{self, List};
+    use gtk::glib;
+    use gtk::glib::prelude::ObjectExt as _;
+    use std::cell::RefCell;
+
+    /// The compiled list once WebKit has it, and the views (with on/off) waiting for it.
+    #[derive(Default)]
+    struct State {
+        list: Option<List>,
+        compiling: bool,
+        waiting: Vec<(glib::WeakRef<webkit2gtk::WebView>, bool)>,
+    }
+
+    thread_local! {
+        static STATE: RefCell<State> = RefCell::default();
+    }
+
+    fn apply(view: &webkit2gtk::WebView, list: &List, on: bool) {
+        let list = std::slice::from_ref(list);
+        webkit::apply_to(view, list, if on { list } else { &[] });
+    }
+
+    /// Block trackers in `wv`'s pages from its next load (`on`), or stop.
+    pub fn set(wv: &wry::WebView, on: bool) {
+        use wry::WebViewExtUnix as _;
+        let view = wv.webview();
+        if let Some(list) = STATE.with_borrow(|s| s.list.clone()) {
+            apply(&view, &list, on);
+            return;
+        }
+        let compile = STATE.with_borrow_mut(|s| {
+            s.waiting
+                .retain(|(v, _)| v.upgrade().is_some_and(|v| v != view));
+            s.waiting.push((view.downgrade(), on));
+            !std::mem::replace(&mut s.compiling, true)
+        });
+        if !compile {
+            return;
+        }
+        let rules = vec![("trek-trackers-1".to_string(), super::content_rules())];
+        let loading = webkit::load_in(rules, "trek-trackers-");
+        glib::MainContext::default().spawn_local(async move {
+            let list = match loading.recv().await {
+                Ok(Ok(loaded)) => loaded.lists.into_iter().next(),
+                Ok(Err(e)) => {
+                    tracing::warn!("browser: the tracker list didn't compile: {e}");
+                    None
+                }
+                Err(_) => None,
+            };
+            let waiting = STATE.with_borrow_mut(|s| {
+                s.compiling = false;
+                s.list = list.clone();
+                std::mem::take(&mut s.waiting)
+            });
+            let Some(list) = list else { return };
+            for (view, on) in waiting {
+                if let Some(view) = view.upgrade() {
+                    apply(&view, &list, on);
+                }
+            }
+        });
+    }
 }
 
 /// The built-in ad and tracker blocker (macOS): WKWebView runs no extensions, but takes content

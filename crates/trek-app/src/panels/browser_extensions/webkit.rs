@@ -2231,7 +2231,12 @@ pub fn answer(id: u64, allow: bool) {
         Reply::Permissions(done, asked) => {
             let given = if allow { asked } else { NSSet::new() };
             // `scripting` is kept in `script_ok`, never in `allowed` (see `may_script`).
-            allowed.extend(given.iter().map(|p| p.to_string()).filter(|p| p != SCRIPTING));
+            allowed.extend(
+                given
+                    .iter()
+                    .map(|p| p.to_string())
+                    .filter(|p| p != SCRIPTING),
+            );
             done.pay()
                 .call((NonNull::from(&*given), std::ptr::null_mut()));
         }
@@ -3174,6 +3179,9 @@ mod tests {
             script_ok: true,
             ..hand
         };
-        assert!(super::may_script(&allowed), "the user's own yes still holds");
+        assert!(
+            super::may_script(&allowed),
+            "the user's own yes still holds"
+        );
     }
 }
