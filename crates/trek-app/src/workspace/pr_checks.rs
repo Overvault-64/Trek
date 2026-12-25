@@ -423,10 +423,15 @@ impl PrChecks {
                     Some(Pause::Offline { wait_ms, .. }) => (wait_ms * 2).min(30 * MINUTE_MS),
                     _ => 2 * MINUTE_MS,
                 };
+                // Still offline, said by no card: it's the same host that isn't reached.
+                let host = match (&self.pause, url) {
+                    (Some(Pause::Offline { host, .. }), None) => host.clone(),
+                    _ => api_host(url.unwrap_or_default()),
+                };
                 self.pause = Some(Pause::Offline {
                     until: now + wait_ms,
                     wait_ms,
-                    host: api_host(url.unwrap_or_default()),
+                    host,
                 });
             }
             GhFailure::RateLimited => {
@@ -1593,6 +1598,27 @@ mod tests {
         // After a look that worked, losing the login again is news again.
         p.gh_fine();
         assert!(p.gh_news(GhFailure::NoGh).is_some());
+    }
+
+    #[test]
+    fn a_look_that_still_fails_keeps_the_host_it_was_for() {
+        let host = |p: &PrChecks| match &p.pause {
+            Some(Pause::Offline { host, .. }) => host.clone(),
+            _ => panic!("not offline"),
+        };
+        let mut p = PrChecks::default();
+        let url = "https://github.example.com/a/b/pull/7";
+        p.gh_failed(GhFailure::Offline, Some(url), 0);
+        assert_eq!(host(&p), api_host(url));
+        p.gh_failed(GhFailure::Offline, None, 60_000);
+        assert_eq!(host(&p), api_host(url), "not GitHub's own");
+        // Another card's look says which host it couldn't reach.
+        p.gh_failed(
+            GhFailure::Offline,
+            Some("https://github.com/a/b/pull/7"),
+            120_000,
+        );
+        assert_eq!(host(&p), "api.github.com");
     }
 
     fn card(oid: &str, checks: Vec<Check>) -> Card {
