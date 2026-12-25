@@ -722,7 +722,7 @@ impl Sidebar {
             .why
             .get(&t.id)
             .filter(|w| !(listed && matches!(w, Why::SubAgent)))
-            .map(|w| w.words().shown().into_owned());
+            .map(Why::shown);
         Card::new(why, self.runs(t, cx), work)
     }
 
