@@ -12,7 +12,7 @@ use super::manifest::{self, Manifest};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use trek_i18n::t;
+use trek_i18n::{Said, said, t};
 
 /// How often the store is asked.
 pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -32,7 +32,7 @@ pub struct State {
 pub struct Waiting {
     pub id: String,
     pub version: String,
-    pub asks: Vec<String>,
+    pub asks: Vec<Said>,
 }
 
 fn file(dir: &Path) -> PathBuf {
@@ -160,7 +160,7 @@ pub fn manifest_changes(old: &serde_json::Value, new: &serde_json::Value) -> Vec
 }
 
 /// What an update waiting for the user changes, in words.
-fn changes_in_words(keys: &[String], old: &Manifest, new: &Manifest) -> Vec<String> {
+fn changes_in_words(keys: &[String], old: &Manifest, new: &Manifest) -> Vec<Said> {
     let mut words = asks_more(old, new);
     let rest: Vec<&str> = keys
         .iter()
@@ -173,13 +173,13 @@ fn changes_in_words(keys: &[String], old: &Manifest, new: &Manifest) -> Vec<Stri
         })
         .collect();
     if !rest.is_empty() {
-        words.push(t!(
+        words.push(said!(
             "browser-extension-manifest-changes",
             keys = rest.join(", ")
         ));
     }
     if words.is_empty() {
-        words.push(t!(
+        words.push(said!(
             "browser-extension-manifest-changes",
             keys = keys.join(", ")
         ));
@@ -224,7 +224,7 @@ pub fn newer(a: &str, b: &str) -> bool {
 
 /// What `new` asks for that `old` didn't (permissions and sites, in words): an update that asks
 /// for any of it waits for the user.
-pub fn asks_more(old: &Manifest, new: &Manifest) -> Vec<String> {
+pub fn asks_more(old: &Manifest, new: &Manifest) -> Vec<Said> {
     let more = Manifest {
         permissions: new
             .permissions
@@ -245,7 +245,9 @@ pub fn asks_more(old: &Manifest, new: &Manifest) -> Vec<String> {
     }
     let words = manifest::describe(&more);
     if words.is_empty() {
-        more.permissions.into_iter().chain(more.hosts).collect()
+        (more.permissions.into_iter().chain(more.hosts))
+            .map(Said::from)
+            .collect()
     } else {
         words
     }
@@ -468,6 +470,31 @@ mod tests {
         };
         assert!(asks_more(&everywhere, &site).is_empty());
         assert!(!asks_more(&old, &everywhere).is_empty());
+    }
+
+    /// `updates.json` is read again in whatever language Trek is in by then.
+    #[test]
+    fn what_a_waiting_update_asks_is_kept_as_messages() {
+        let more = Manifest {
+            permissions: vec!["history".into()],
+            ..Default::default()
+        };
+        let keys = ["background".to_string(), "permissions".to_string()];
+        let state = State {
+            waiting: vec![Waiting {
+                asks: changes_in_words(&keys, &Manifest::default(), &more),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let read: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(
+            read.waiting[0].asks,
+            [
+                said!("browser-can-history"),
+                said!("browser-extension-manifest-changes", keys = "background"),
+            ]
+        );
     }
 
     #[test]

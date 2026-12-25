@@ -7,7 +7,7 @@ use base64::Engine as _;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
-use trek_i18n::t;
+use trek_i18n::{Said, said, t};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Manifest {
@@ -188,14 +188,14 @@ pub fn folder_id(folder: &Path, manifest: &Manifest) -> String {
 
 /// The permissions in words, the way the prompt before installing lists them: the sites first,
 /// then what the APIs let it do (ones that say nothing to a person are left out).
-pub fn describe(manifest: &Manifest) -> Vec<String> {
+pub fn describe(manifest: &Manifest) -> Vec<Said> {
     let mut out = Vec::new();
     let all_sites = manifest
         .hosts
         .iter()
         .any(|h| h == "<all_urls>" || h.starts_with("*://*/") || h.contains("://*/*"));
     if all_sites {
-        out.push(t!("browser-can-all-sites"));
+        out.push(said!("browser-can-all-sites"));
     } else if !manifest.hosts.is_empty() {
         let mut sites: Vec<String> = manifest
             .hosts
@@ -206,32 +206,32 @@ pub fn describe(manifest: &Manifest) -> Vec<String> {
         let shown = sites.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
         let more = sites.len().saturating_sub(3);
         out.push(if more > 0 {
-            t!("browser-can-sites-more", sites = shown, count = more)
+            said!("browser-can-sites-more", sites = shown, count = more)
         } else {
-            t!("browser-can-sites", sites = shown)
+            said!("browser-can-sites", sites = shown)
         });
     }
     for p in &manifest.permissions {
         let said = match p.as_str() {
-            "tabs" => t!("browser-can-tabs"),
-            "history" => t!("browser-can-history"),
-            "bookmarks" => t!("browser-can-bookmarks"),
-            "cookies" => t!("browser-can-cookies"),
-            "clipboardRead" => t!("browser-can-read-clipboard"),
-            "clipboardWrite" => t!("browser-can-write-clipboard"),
-            "downloads" => t!("browser-can-downloads"),
-            "nativeMessaging" => t!("browser-can-other-apps"),
-            "webNavigation" => t!("browser-can-navigation"),
-            "webRequest" | "webRequestBlocking" => t!("browser-can-requests"),
+            "tabs" => said!("browser-can-tabs"),
+            "history" => said!("browser-can-history"),
+            "bookmarks" => said!("browser-can-bookmarks"),
+            "cookies" => said!("browser-can-cookies"),
+            "clipboardRead" => said!("browser-can-read-clipboard"),
+            "clipboardWrite" => said!("browser-can-write-clipboard"),
+            "downloads" => said!("browser-can-downloads"),
+            "nativeMessaging" => said!("browser-can-other-apps"),
+            "webNavigation" => said!("browser-can-navigation"),
+            "webRequest" | "webRequestBlocking" => said!("browser-can-requests"),
             "declarativeNetRequest" | "declarativeNetRequestWithHostAccess" => {
-                t!("browser-can-block")
+                said!("browser-can-block")
             }
-            "scripting" | "userScripts" => t!("browser-can-script"),
-            "notifications" => t!("browser-can-notify"),
-            "privacy" => t!("browser-can-privacy"),
-            "management" => t!("browser-can-manage"),
-            "identity" => t!("browser-can-identity"),
-            "geolocation" => t!("browser-can-location"),
+            "scripting" | "userScripts" => said!("browser-can-script"),
+            "notifications" => said!("browser-can-notify"),
+            "privacy" => said!("browser-can-privacy"),
+            "management" => said!("browser-can-manage"),
+            "identity" => said!("browser-can-identity"),
+            "geolocation" => said!("browser-can-location"),
             _ => continue,
         };
         if !out.contains(&said) {
