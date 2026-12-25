@@ -5136,9 +5136,9 @@ impl BrowserPanel {
                 #[cfg(target_os = "linux")]
                 (None, _, _) if !trek_on && !agreed => Some(
                     div()
-                        .child(format!(
-                            "Downloads the lists first, about {} MB",
-                            browser_adblock::lists::FIRST_DOWNLOAD_MB
+                        .child(t!(
+                            "browser-blocker-first-download",
+                            size = browser_adblock::lists::FIRST_DOWNLOAD_MB
                         ))
                         .into_any_element(),
                 ),
