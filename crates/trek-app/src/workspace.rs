@@ -5434,8 +5434,12 @@ impl Workspace {
         {
             return self.machine_set_prefs(&id, prefs, cx);
         }
-        // Back on its agent's default (a bot's, say): for OpenCode that's a model to name.
-        let prefs = self.with_opencode_model(prefs);
+        // Back on its agent's default (a bot's, say): for OpenCode that's a model to name. Not for a
+        // draft: it may start on another machine, where this one's default would pass for a pick.
+        let prefs = match self.thread_id_in(scope) {
+            Some(_) => self.with_opencode_model(prefs),
+            None => prefs,
+        };
         match self.thread_id_in(scope).map(str::to_string) {
             Some(id) => {
                 let before = self.thread(&id).cloned();
@@ -5779,6 +5783,9 @@ impl Workspace {
         }
         let there = machine.agents.iter().find(|a| a.key == agent.key())?;
         let id = there.default_model.as_deref()?;
+        if models.is_empty() {
+            return Some(ModelInfo::new(id, id, 0, &[]));
+        }
         models.into_iter().find(|m| m.id == id)
     }
 

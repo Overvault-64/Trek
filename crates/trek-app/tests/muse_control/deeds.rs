@@ -319,6 +319,18 @@ fn a_model_muse_picks_isnt_the_users_choice_for_opencode() {
             assert_eq!(ws.thread(&id).unwrap().model.as_deref(), Some(paid));
             assert_eq!(ws.settings.general.opencode_model, None);
         });
+        // Nor is the model it sets for new threads, which goes with the setting when it's undone.
+        trek.update(cx, |ws, _| {
+            ws.settings.general.default_agent = AgentId::OpenCode.key();
+        });
+        let to = json!({ "setting": "default_model", "to": paid });
+        want(&trek, cx, "change_settings", to).await.unwrap();
+        let general = |cx: &TestAppContext| trek.read(cx, |ws, _| ws.settings.general.clone());
+        assert_eq!(general(cx).default_model.as_deref(), Some(paid));
+        assert_eq!(general(cx).opencode_model, None);
+        undo(&trek, cx);
+        assert_eq!(general(cx).default_model, None);
+        assert_eq!(general(cx).opencode_model, None);
     });
 }
 

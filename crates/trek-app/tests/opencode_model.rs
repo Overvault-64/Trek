@@ -362,6 +362,76 @@ fn back_on_the_default_a_thread_is_given_that_model() {
     });
 }
 
+/// A new thread's model stays unnamed until it starts, whatever else is set for it: it may go to
+/// another machine, where this one's default (a paid one, say) would pass for the user's pick.
+#[test]
+fn a_draft_nobody_named_a_model_for_carries_none_to_another_machine() {
+    let own = OwnConfig::none();
+    run(async |cx| {
+        let trek = open(cx);
+        opencode_lists(&trek, cx, ALL);
+        own.names(CONFIGURED);
+        let set = |cx: &mut TestAppContext, model: Option<&str>| {
+            trek.update(cx, |ws, cx| {
+                ws.navigate(
+                    Route::Draft {
+                        project: Some(trek.project.clone()),
+                    },
+                    cx,
+                );
+                let mut prefs = ws.prefs_in(&Scope::Main);
+                (prefs.agent, prefs.model) = (AgentId::OpenCode, model.map(str::to_string));
+                prefs.effort = Effort::High;
+                ws.set_prefs_in(&Scope::Main, prefs, cx);
+                ws.prefs_in(&Scope::Main).model
+            })
+        };
+        assert_eq!(set(cx, None), None);
+        assert_eq!(new_thread(&trek, cx).as_deref(), Some(CONFIGURED));
+        assert_eq!(set(cx, Some(PICKED)).as_deref(), Some(PICKED));
+    });
+}
+
+/// Another computer's agent that sends work to OpenCode here is told to ask the user too, when
+/// there's nothing to start on, and nothing is started.
+#[test]
+fn another_computers_agent_is_told_to_ask_as_well() {
+    let _own = OwnConfig::none();
+    run(async |cx| {
+        let trek = open(cx);
+        trek.update(cx, |ws, _| ws.settings.mobile.agent_threads = true);
+        let start = |cx: &mut TestAppContext| {
+            let req = tr::AgentThreadRequest {
+                thread: tr::NewThreadRequest {
+                    project_id: String::new(),
+                    agent: AgentId::OpenCode.key(),
+                    model: None,
+                    text: "Look around".into(),
+                    worktree: false,
+                    effort: None,
+                    access: None,
+                    plan: false,
+                    images: vec![],
+                    files: vec![],
+                    study: None,
+                },
+                title: None,
+                from: tr::AgentFrom::default(),
+                rules: vec![],
+            };
+            trek.update(cx, |ws, cx| ws.agent_thread_from_machine(req, None, cx))
+        };
+        opencode_lists(&trek, cx, NONE_CHECKED);
+        let before = trek.read(cx, |ws, _| ws.threads.len());
+        let told = start(cx).unwrap_err();
+        assert_eq!(told.message, trek_core::orchestrate::ASK_WHICH_MODEL);
+        assert_eq!(trek.read(cx, |ws, _| ws.threads.len()), before);
+        opencode_lists(&trek, cx, ALL);
+        let id = start(cx).unwrap();
+        assert_eq!(thread(&trek, cx, &id).model.as_deref(), Some(CHECKED));
+    });
+}
+
 /// An arena Trek fills by itself takes of OpenCode's models only the one it starts on, and those
 /// the user picked for it.
 #[test]

@@ -1337,7 +1337,6 @@ pub fn free_help(
     cx: &App,
 ) -> AnyElement {
     let limited = why == FreeHelp::Limited;
-    let listed = ws.read(cx).free_models.clone();
     let (current, asks) = (current.map(str::to_string), ws.clone());
     let another = Button::new(("free-another", ix))
         .small()
@@ -1347,6 +1346,8 @@ pub fn free_help(
             _ => "Try another free model",
         })
         .dropdown_menu(move |mut menu, _, cx| {
+            // Read as it opens: the list may have come since the row was drawn.
+            let listed = asks.read(cx).free_models.clone();
             let others: Vec<_> = match &listed {
                 FreeList::Listed(free) => (free.iter())
                     .filter(|m| Some(&m.id) != current.as_ref())

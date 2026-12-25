@@ -349,17 +349,19 @@ fn project_sources(cwd: &Path) -> Vec<PathBuf> {
 }
 
 /// The folder an administrator's config goes in: `%ProgramData%\opencode` on Windows,
-/// `/Library/Application Support/opencode` on macOS. The global config and the data folder are
-/// `~/.config/opencode` and `~/.local/share/opencode` on Windows too: OpenCode finds them from the
-/// home folder, not from `%APPDATA%`.
+/// `/Library/Application Support/opencode` on macOS, `/etc/opencode` on Linux. The global config
+/// and the data folder are `~/.config/opencode` and `~/.local/share/opencode` on Windows too:
+/// OpenCode finds them from the home folder, not from `%APPDATA%`.
 fn managed_dir(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
     if cfg!(windows) {
         env("ProgramData")
             .filter(|p| !p.is_empty())
             .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
             .join("opencode")
-    } else {
+    } else if cfg!(target_os = "macos") {
         PathBuf::from("/Library/Application Support/opencode")
+    } else {
+        PathBuf::from("/etc/opencode")
     }
 }
 
@@ -457,9 +459,8 @@ fn model_of_file(path: &Path) -> Option<String> {
     {
         return model.clone();
     }
-    let model = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| model_in(&t));
+    // One that can't be read now may be later, with nothing about it changed: not kept.
+    let model = model_in(&std::fs::read_to_string(path).ok()?);
     read.insert(path.to_path_buf(), (changed, len, model.clone()));
     model
 }
@@ -1247,11 +1248,13 @@ mod tests {
                 managed_dir(&blank),
                 PathBuf::from(r"C:\ProgramData\opencode")
             );
-        } else {
+        } else if cfg!(target_os = "macos") {
             assert_eq!(
                 managed_dir(&set),
                 PathBuf::from("/Library/Application Support/opencode")
             );
+        } else {
+            assert_eq!(managed_dir(&set), PathBuf::from("/etc/opencode"));
         }
         let (files, _) = config_sources(Path::new("/Users/me/app"), &unset);
         assert!(files.contains(&managed_dir(&unset).join("opencode.json")));

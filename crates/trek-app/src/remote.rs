@@ -1462,7 +1462,17 @@ impl Workspace {
                 let _ = reply.send(Ok(self.remote_settings()));
             }
             tr::HostRequest::SetSettings { change, reply } => {
-                let _ = reply.send(self.remote_set_settings(change, cx));
+                let model = change.default_model.clone().filter(|m| !m.is_empty());
+                let done = self.remote_set_settings(change, cx);
+                // The user's choice for OpenCode, as in Settings here: kept for when another agent
+                // is the default.
+                if done.is_ok()
+                    && let Some(model) = model
+                {
+                    let agent = AgentId::from_key(&self.settings.general.default_agent);
+                    self.chose_model(&agent, &model, cx);
+                }
+                let _ = reply.send(done);
             }
             // Parity with the Mac (`tr::feature`).
             tr::HostRequest::UseReset { credit_id, reply } => {
