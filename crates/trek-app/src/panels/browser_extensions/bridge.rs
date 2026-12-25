@@ -33,6 +33,16 @@ pub const APP: &str = "dev.trek.browser";
 pub const MAX_FROM_HOST: usize = 1024 * 1024;
 pub const MAX_TO_HOST: usize = 64 * 1024 * 1024;
 
+/// Whether `url` (or an origin, or a pattern) is an extension's (`chrome-extension://…`,
+/// `webkit-extension://…`), or just the scheme is.
+pub fn of_an_extension(url: &str) -> bool {
+    let scheme = url.split_once(':').map_or(url, |(scheme, _)| scheme);
+    scheme.trim().to_ascii_lowercase().ends_with("-extension")
+}
+
+/// The most kept of the cookies an extension's background last saw (some forty thousand).
+pub const MAX_COOKIES_SEEN: usize = 8 * 1024 * 1024;
+
 /// A call from the shim: `{method, args}`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Call {
@@ -135,6 +145,36 @@ pub fn button_index(id: &str) -> Option<usize> {
     id.strip_prefix("button-")?.parse().ok()
 }
 
+/// `url` as WebKit reads one: without the blanks and control characters it drops.
+fn as_read(url: &str) -> String {
+    url.chars()
+        .filter(|c| !c.is_ascii_control() && !c.is_ascii_whitespace())
+        .collect()
+}
+
+/// `url`'s site: its scheme, host and port, in small letters.
+pub fn site_of(url: &str) -> Option<String> {
+    let url = as_read(url);
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    Some(format!("{scheme}://{host}").to_ascii_lowercase())
+}
+
+/// Whether extension `id` may open `url` in a tab, or send a tab there. Not a script (it would
+/// run in whatever page the tab shows), not a file of this computer's (that's the user's to
+/// allow), and of extensions' pages only its own.
+pub fn may_open(url: &str, id: &str) -> bool {
+    let url = as_read(url);
+    let scheme = url.split(':').next().unwrap_or("").to_ascii_lowercase();
+    match scheme.as_str() {
+        "javascript" | "file" => false,
+        s if s == SCHEME || s.ends_with("-extension") => {
+            site_of(&url).is_some_and(|site| site == format!("{SCHEME}://{id}"))
+        }
+        _ => true,
+    }
+}
+
 /// The permission an extension must have asked for itself (its manifest, or granted when it
 /// asked later) before Trek answers `method` for it, as Chrome gates these APIs.
 pub fn required_permission(method: &str) -> Option<&'static str> {
@@ -146,6 +186,7 @@ pub fn required_permission(method: &str) -> Option<&'static str> {
         "sidePanel" => Some("sidePanel"),
         "offscreen" => Some("offscreen"),
         "idle" => Some("idle"),
+        "cookies" => Some("cookies"),
         _ => None,
     }
 }
@@ -534,6 +575,64 @@ pub fn is_auth_redirect(url: &str, id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_extension_opens_sites_and_its_own_pages_only() {
+        let (own, other) = ("a".repeat(32), "b".repeat(32));
+        for url in [
+            "https://example.com/".to_string(),
+            "http://127.0.0.1:8080/x".to_string(),
+            "about:blank".to_string(),
+            format!("chrome-extension://{own}/options.html#x"),
+            format!("Chrome-Extension://{own}"),
+        ] {
+            assert!(may_open(&url, &own), "{url}");
+        }
+        for url in [
+            format!("chrome-extension://{other}/options.html"),
+            format!("webkit-extension://{other}/options.html"),
+            format!("chrome-extension://{own}@{other}/"),
+            format!("chrome-extension://{own}.{other}/"),
+            format!("chrome-extension:{other}/options.html"),
+            format!("chrome-\nextension://{other}/"),
+            "javascript:void(0)".to_string(),
+            " Java\tscript:void(0)".to_string(),
+            "file:///etc/hosts".to_string(),
+        ] {
+            assert!(!may_open(&url, &own), "{url}");
+        }
+    }
+
+    /// A password manager's list of logins is a frame of an extension's in a site's page.
+    #[test]
+    fn an_extensions_address_is_known_by_its_scheme() {
+        for url in [
+            "chrome-extension://*/*",
+            "Webkit-Extension://abc",
+            "chrome-extension",
+        ] {
+            assert!(of_an_extension(url), "{url}");
+        }
+        for url in [
+            "https://example.com",
+            "http://chrome-extension",
+            "<all_urls>",
+            "*://*/*",
+            "",
+            "null",
+        ] {
+            assert!(!of_an_extension(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_site_is_its_scheme_host_and_port() {
+        let site = |url: &str| site_of(url).unwrap();
+        assert_eq!(site("https://Example.com/a?b#c"), "https://example.com");
+        assert_eq!(site("http://example.com:81"), "http://example.com:81");
+        assert_ne!(site("http://example.com"), site("https://example.com"));
+        assert_eq!(site_of("about:blank"), None);
+    }
 
     #[test]
     fn a_notice_reads_chrome_s_options() {

@@ -91,6 +91,9 @@ struct State {
     offscreen: HashMap<String, Retained<WKWebView>>,
     /// Each extension's page for its background's WebSockets (`compat::SOCKETS_FILE`).
     sockets: HashMap<String, Retained<WKWebView>>,
+    /// The cookies each extension's background last saw (`trek-shim.js`, `cookies.onChanged`),
+    /// for its next run: kept here, where no web page's process could read them.
+    cookies: HashMap<String, String>,
     /// Open sign-in windows (`identity.launchWebAuthFlow`).
     auth: Vec<Retained<AuthWindow>>,
     /// `sendNativeMessage` calls waiting for their host's answer.
@@ -131,7 +134,7 @@ pub fn notices() -> Vec<Notice> {
 
 // ---- Foundation objects as JSON -----------------------------------------------------------
 
-fn to_json(object: &AnyObject) -> Value {
+pub(super) fn to_json(object: &AnyObject) -> Value {
     // NSJSONWritingFragmentsAllowed: a message may be a bare string or number.
     let data: Option<Retained<NSData>> = unsafe {
         msg_send![NSJSONSerialization::class(), dataWithJSONObject: object, options: 4usize, error: std::ptr::null_mut::<*mut NSError>()]
@@ -721,6 +724,15 @@ fn answer_call(ctx: &WKWebExtensionContext, message: Value, reply: Box<dyn FnOnc
                 _ => reply(bridge::err("It has no side panel page.")),
             }
         }
+        "cookies.keep" => {
+            let seen = text("seen");
+            with(|s| match seen.len() <= bridge::MAX_COOKIES_SEEN {
+                true => s.cookies.insert(id, seen),
+                false => s.cookies.remove(&id),
+            });
+            reply(bridge::ok(Value::Null))
+        }
+        "cookies.kept" => reply(bridge::ok(json!(with(|s| s.cookies.get(&id).cloned())))),
         "background.up" => {
             webkit::background_up(ctx);
             reply(bridge::ok(Value::Null))
@@ -821,10 +833,11 @@ pub fn closed(ext: &str, id: &str) {
 
 /// Extension `ext` stopped (off or removed): its ports, pages and windows go.
 pub fn unloaded(ext: &str) {
+    // (Let go of outside: what WebKit then says would find the state taken.)
+    let _pages = with(|s| (s.offscreen.remove(ext), s.sockets.remove(ext)));
     let ports: Vec<u64> = with(|s| {
-        s.offscreen.remove(ext);
-        s.sockets.remove(ext);
         s.queued.remove(ext);
+        s.cookies.remove(ext);
         s.ports
             .iter()
             .filter(|p| p.ext == ext)

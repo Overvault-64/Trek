@@ -387,14 +387,13 @@
   // cookies.onChanged: WebKit says that a cookie changed, not which, and a listener that reads
   // Chrome's details throws (Grammarly's, which hears of a sign-in that way). What changed is
   // told by comparing with the cookies there were, looked at from the first listener on. A worker
-  // that WebKit put to sleep is woken by a change: what it saw last is kept for its next run
-  // (`storage.session`: which cookies, and a number told from each's value, not the value).
+  // that WebKit put to sleep is woken by a change: Trek keeps what it saw last for its next run
+  // (which cookies, and a number told from each's value, not the value).
   patchers.cookies = (cookies) => {
     const source = cookies.onChanged;
     if (!source || typeof cookies.getAll !== 'function') return;
     const changed = event();
-    const KEPT = 'trek:cookies';
-    const kept = typeof window === 'undefined' && api.storage && api.storage.session;
+    const kept = typeof window === 'undefined' && native;
     const key = (c) => JSON.stringify([c.storeId, c.domain, c.path, c.name]);
     const print = (c) => {
       const text = JSON.stringify([c.value, c.expirationDate, c.secure, c.httpOnly, c.sameSite]);
@@ -409,9 +408,9 @@
     let looking = false;
     let again = false;
     const last = async () => {
-      const prints = kept && (await kept.get(KEPT).catch(() => ({})))[KEPT];
+      const prints = kept && (await call('cookies.kept').catch(() => null));
       if (!prints) return null;
-      return new Map(Object.entries(prints).map(([k, seen]) => {
+      return new Map(Object.entries(JSON.parse(prints)).map(([k, seen]) => {
         const [storeId, domain, path, name] = JSON.parse(k);
         return [k, { print: seen, cookie: { storeId, domain, path, name, value: '' } }];
       }));
@@ -431,7 +430,8 @@
         if (was && (!old || old.print !== seen)) news.push({ cookie, removed: false, cause: 'explicit' });
       }
       if (kept && (!was || news.length)) {
-        await kept.set({ [KEPT]: Object.fromEntries([...now].map(([k, c]) => [k, c.print])) }).catch(() => {});
+        const seen = JSON.stringify(Object.fromEntries([...now].map(([k, c]) => [k, c.print])));
+        await call('cookies.keep', { seen }).catch(() => {});
       }
       for (const details of news) changed.dispatch(details);
     };

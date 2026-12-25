@@ -55,8 +55,9 @@ pub fn read(folder: &Path) -> Result<Manifest, String> {
     }
     permissions.dedup();
     // What Trek added for its own channel (`compat`) isn't the extension's to answer for.
+    // That's the one permission: any other in the package's own list is the extension's.
     let added = strings(&json[super::compat::ADDED_KEY]);
-    permissions.retain(|p| !added.contains(p));
+    permissions.retain(|p| p != super::compat::BRIDGE_PERMISSION || !added.contains(p));
     let mut seen = std::collections::HashSet::new();
     hosts.retain(|h| seen.insert(h.clone()));
     let action = if json["action"].is_object() {

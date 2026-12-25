@@ -5,7 +5,8 @@ extension on at most (it clicks its toolbar button, and the toolbar has room for
 
     python3 crates/trek-app/src/panels/browser_extensions/fixtures/check.py
 
-It installs `api/` (a small extension that calls each API from its background), puts a native
+It installs `api/` (a small extension that calls each API from its background) and, for a while,
+`other/` (one that must not reach `api/`'s pages), puts a native
 messaging host for it in the test profile's own `NativeMessagingHosts` (never the user's), drives
 it through the driver's `control browser ext-*` commands, and ends with
 "Extension APIs: all N checks passed." or the ones that failed (exit 1).
@@ -32,6 +33,8 @@ ROOT = subprocess.run(
 DEV = [os.path.join(ROOT, ".agents/skills/verify-trek/scripts/trek-dev")]
 # The fixture's id, from its manifest's `key`.
 ID = "mlckmdcniommikmhhhiodejcljnoifmh"
+# The other one's, which must stay out of its pages (`apart`).
+OTHER = "pcamhohpncpceajnjlajidgdbcjiggcj"
 HOST = "com.trek.fixture_echo"
 
 results = []
@@ -53,12 +56,12 @@ def control(*args):
     dev("control", "--timeout", "240", "browser", *args)
 
 
-def ext(js):
+def ext(js, which=ID):
     """`js` in the fixture's own page: its answer (`{ok}` or `{error}`)."""
     path = os.path.join(SHOT, "browser-ext-eval.txt")
     if os.path.exists(path):
         os.remove(path)
-    control("ext-eval", ID, js)
+    control("ext-eval", which, js)
     with open(path) as f:
         return json.load(f)
 
@@ -208,6 +211,88 @@ class Site(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def pack(folder, scratch):
+    """The fixture in `folder` as a .zip, as from the store: Trek unpacks it and adds its shim."""
+    package = os.path.join(scratch, f"{folder}.zip")
+    with zipfile.ZipFile(package, "w") as z:
+        for name in os.listdir(os.path.join(HERE, folder)):
+            z.write(os.path.join(HERE, folder, name), name)
+    return package
+
+
+def apart(package, site):
+    """A second extension with every site: it works on sites, and what it's told of tabs, windows
+    and frames leaves the first one's out."""
+    def other(command, arg=None):
+        got = ext(f"run({json.dumps(command)}, {json.dumps(arg)})", OTHER).get("ok")
+        return got if isinstance(got, dict) else {"error": got}
+
+    def tabs():
+        return [t for t in other("tabs").get("ok") or [] if t[1] != "about:blank"]
+
+    control("ext-install", package)
+    time.sleep(3)
+    control("go", site)
+    page_says("frame", f"chrome-extension://{ID}")
+    seen = tabs()
+    here = next((t[0] for t in seen if t[1] == site), None)
+    got = other("script", {"id": here, "all": False})
+    check("another extension runs a script in a site's page", got.get("ok") == [site], (seen, got))
+    got = other("script", {"id": here, "all": True})
+    # A frame it was kept from answers nothing.
+    check("and in none of an extension's frames there", [u for u in got.get("ok") or [] if u] == [site], got)
+
+    other("style", {"id": here})
+    got = other("register", "http://127.0.0.1/*")
+    check("it registers a script for a site", got.get("ok") == [["http://127.0.0.1/*"]], got)
+    got = other("register", "chrome-extension://*/*")
+    check("it registers no script for an extension's pages", "error" in got, got)
+    page("(addEventListener('message', (e) => { if (String(e.data).startsWith('fixture seen'))"
+         " document.documentElement.dataset.seen = e.data; }),"
+         " [...Array(frames.length)].forEach((_, i) => frames[i].postMessage('fixture look', '*')), '1')")
+    got = page_says("seen", "fixture seen nothing none")
+    check("and leaves nothing on that frame", got == "fixture seen nothing none", got)
+
+    got = other("create", f"chrome-extension://{ID}/options.html")
+    time.sleep(2)
+    check("it opens no page of another's", "error" in got and len(tabs()) == len(seen), (got, tabs()))
+    ext("chrome.runtime.openOptionsPage().then(() => 'opened')")
+    time.sleep(2)
+    check("nor sees one that's open", tabs() == seen, tabs())
+    its = ext(f"chrome.tabs.query({{}}).then((all) => all.filter((t) => t.url && t.url.includes('{ID}')).map((t) => t.id))")["ok"]
+    ran = [other("script", {"id": tab, "all": True}) for tab in its]
+    check("nor runs a script in it", ran and all("error" in r for r in ran), (its, ran))
+    control("ext-remove", OTHER)
+
+
+KEEP = ("chrome.storage.local.set({kept: 1}).then(() => new Promise((done) => { localStorage.kept = 1;"
+        " const o = indexedDB.open('kept', 1); o.onupgradeneeded = () => o.result.createObjectStore('s');"
+        " o.onsuccess = () => { o.result.close(); done('kept'); }; }))")
+KEPT = ("Promise.all([chrome.storage.local.get('kept'), indexedDB.databases()])"
+        ".then(([s, d]) => [s.kept || 0, Number(localStorage.kept || 0), d.length])")
+
+
+def leaves_nothing(package):
+    """What an extension stored stays while it's off, and goes with it, on or off."""
+    ext(KEEP)
+    control("ext-off", ID)
+    time.sleep(3)
+    control("ext-on", ID)
+    runs_again()
+    got = ext(KEPT).get("ok")
+    check("turned off and on, it has what it stored", got == [1, 1, 1], got)
+    for off in (False, True):
+        ext(KEEP)
+        if off:
+            control("ext-off", ID)
+        control("ext-remove", ID)
+        time.sleep(1)
+        control("ext-install", package)
+        got = runs_again()
+        got = ext(KEPT).get("ok") if isinstance(got, int) else got
+        check(f"removed while {'off' if off else 'on'}, it leaves nothing", got == [0, 0, 0], got)
+
+
 def main():
     # A free port of the system's choosing (other checks may hold fixed ones).
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
@@ -225,11 +310,7 @@ def main():
         json.dump({"name": HOST, "description": "Trek fixture echo", "path": program, "type": "stdio",
                    "allowed_origins": [f"chrome-extension://{ID}/"]}, f)
 
-    # Installed from a .zip, as from the store: Trek unpacks it and adds its shim.
-    package = os.path.join(scratch, "api.zip")
-    with zipfile.ZipFile(package, "w") as z:
-        for name in os.listdir(os.path.join(HERE, "api")):
-            z.write(os.path.join(HERE, "api", name), name)
+    package = pack("api", scratch)
     control("ext-install", package)
     time.sleep(3)
 
@@ -328,6 +409,7 @@ def main():
              f"s.src = 'chrome-extension://{ID}/{name}.js'; document.body.append(s); return '1'; }})()")
         got.append(page_says(f"{name}file", {"frame": "loaded", "bg": "refused"}[name]))
     check("a page loads the files it offers to pages, and no other", got == ["loaded", "refused"], got)
+    apart(pack("other", scratch), f"http://127.0.0.1:{port}/page")
     # With a frame of its own still in a page, whose policy doesn't let that go just anywhere.
     control("go", f"http://127.0.0.1:{port}/framed")
     page_says("frame", f"chrome-extension://{ID}")
@@ -359,6 +441,7 @@ def main():
     time.sleep(2)
     check("its popup shows, and closes itself", got == "#/next" and popup("1") is None, got)
 
+    leaves_nothing(package)
     control("ext-remove", ID)
     server.shutdown()
     shutil.rmtree(scratch, ignore_errors=True)

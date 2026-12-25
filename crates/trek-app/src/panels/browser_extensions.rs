@@ -189,9 +189,17 @@ pub fn unpack_crx(bytes: &[u8], dest: &Path) -> Result<(), String> {
         return Err(e);
     }
     let _ = std::fs::remove_dir_all(staging.join("_metadata"));
+    // What only Trek writes: a package's own would say it's from the store, or keep a permission
+    // from the user.
+    let _ = std::fs::remove_file(staging.join(updates::STORE_MARK));
     if !staging.join("manifest.json").is_file() {
         let _ = std::fs::remove_dir_all(&staging);
         return Err("The package has no manifest.json.".into());
+    }
+    // Before the user is asked about it, or it goes in place of an earlier version.
+    if let Err(e) = compat::allowed(&staging).and_then(|()| compat::forget_added(&staging)) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
     }
     let _ = std::fs::remove_dir_all(dest);
     std::fs::rename(&staging, dest).map_err(|e| e.to_string())
@@ -224,9 +232,7 @@ fn download(store: Store, id: String) -> async_channel::Receiver<Result<PathBuf,
             let dest = incoming_dir().join(&id);
             unpack_crx(zip, &dest)?;
             // From the Chrome Web Store: Trek keeps it up to date.
-            if store == Store::Chrome {
-                let _ = std::fs::write(dest.join(updates::STORE_MARK), "");
-            }
+            updates::mark(&dest, store == Store::Chrome);
             Ok(dest)
         }
         .await;
@@ -1016,16 +1022,26 @@ pub fn options_for_driver(spec: &str) -> Result<(), String> {
 /// in `incoming_dir` moves to its own folder by id; a folder of the user's stays where it is
 /// (Chromium's id for it, from its path or its key).
 fn settle(folder: &Path, m: &manifest::Manifest) -> Result<(PathBuf, String), String> {
-    if folder.starts_with(incoming_dir()) {
-        let id = folder
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let dest = extensions_dir().join(&id);
+    let incoming = folder.starts_with(incoming_dir());
+    let id = match folder.file_name().filter(|_| incoming) {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => manifest::folder_id(folder, m),
+    };
+    let dest = extensions_dir().join(&id);
+    // Anyone can give a package another's id (its `key` is public), and with it what that one
+    // stored: only a store, whose packages are checked for who signed them, puts one in place
+    // of a store's.
+    if updates::from_a_store(&dest) && !(incoming && updates::from_a_store(folder)) {
+        return Err(format!(
+            "{} is installed from an extension store. Remove it first to install it from here.",
+            manifest::read(&dest).map(|m| m.name).unwrap_or(id)
+        ));
+    }
+    if incoming {
         registry::replace_dir(folder, &dest)?;
         Ok((dest, id))
     } else {
-        Ok((folder.to_path_buf(), manifest::folder_id(folder, m)))
+        Ok((folder.to_path_buf(), id))
     }
 }
 
