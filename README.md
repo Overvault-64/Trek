@@ -2,12 +2,14 @@
 
 <img src="docs/assets/trek-icon.png" width="112" height="112" alt="Trek app icon">
 
-<h1>Trek</h1>
+<h1>Trek ADE</h1>
 
 <p><b>Every agent. One trail.</b></p>
 
-<p>Trek ADE is a free, open-source native desktop app that runs your coding agents from one inbox.<br>
-Claude Code, Codex, OpenCode, Cursor, Copilot, API and local models. On macOS, Windows and Linux (a preview), with an iPhone companion and a remote for an Android phone’s browser.</p>
+<p>Run Claude Code and Codex in parallel, each in its own git worktree if you choose.<br>
+An open-source alternative to Conductor that also runs on Windows, and on Linux as a preview.</p>
+
+<p>Trek ADE is a free native desktop app that runs your coding agents from one inbox: Claude Code, Codex, OpenCode, Cursor, Copilot, API and local models. It runs on macOS, Windows and Linux (a preview), with an iPhone companion and a remote for an Android phone’s browser.</p>
 
 <p>
   <a href="https://github.com/dokyit/Trek/releases/latest"><img src="https://img.shields.io/github/v/release/dokyit/Trek?label=release&color=EE5A24" alt="Latest release"></a>
@@ -250,6 +252,20 @@ Trek drives each vendor's own CLI, so your subscriptions work as they do in the 
 
 <sub>API and local models get Trek's own tools (read, edit, write, run) behind the same approval gates. A gateway, LiteLLM, vLLM or a model server on another computer is one more provider: add its address in Settings › Models ([docs/CUSTOM_ENDPOINTS.md](docs/CUSTOM_ENDPOINTS.md)).</sub>
 
+## How it compares
+
+Trek is one of several apps that run coding agents in parallel. The pages linked below take their facts from each maker's own pages, and each comparison says what the other app does better.
+
+| | Runs on | Licence | A git worktree per task |
+| --- | --- | --- | --- |
+| **Trek** | macOS, Windows 11, Linux (preview) | Apache-2.0 | When you choose |
+| [Conductor](https://trekdesktop.com/compare/conductor/) | macOS | Proprietary | Yes |
+| [Orca](https://trekdesktop.com/compare/orca/) | macOS, Windows, Linux | MIT | Yes |
+| [T3 Code](https://trekdesktop.com/compare/t3-code/) | macOS, Windows, Linux | MIT | When you choose |
+| [Paradev](https://trekdesktop.com/compare/superset/) (formerly Superset) | macOS, Linux (experimental) | MIT | Yes |
+
+More: [open-source Conductor alternatives](https://trekdesktop.com/guides/conductor-alternatives/), [Claude Code and Codex on Windows and Linux](https://trekdesktop.com/guides/run-claude-code-and-codex-on-windows-and-linux/), and [every comparison](https://trekdesktop.com/compare/).
+
 ## Built with
 
 <table>
@@ -341,7 +357,7 @@ macOS needs full Xcode (GPUI compiles Metal shaders); Windows needs Visual Studi
 ```sh
 git clone https://github.com/dokyit/Trek && cd Trek
 cargo run -p trek-app        # debug build
-cargo test --workspace       # what CI runs
+cargo test --workspace       # every test (CI runs them with cargo-nextest)
 git config core.hooksPath script/hooks   # pre-push: rustfmt and the site's stamps (TREK_PRE_PUSH_FULL=1 adds what compiles)
 ```
 

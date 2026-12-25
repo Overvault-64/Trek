@@ -38,6 +38,7 @@ mod selection;
 use permission_cards::{AlwaysAllow, CardKeys, key_cap};
 pub use permission_cards::{CardKey, CardReach, CardRead, CardShown, KEY_GUARD};
 pub(crate) use said::first_part;
+use trek_i18n::t;
 
 /// How long a message a search result led to stays tinted (it holds, then fades).
 const FLASH: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -5726,8 +5727,8 @@ fn toggle_row(
 
 /// A notice the user can act on from its row: the button's label and what it runs in Trek's
 /// terminal. Codex's Windows sandbox is set up by Codex itself, which asks once when it's run.
-fn notice_fix(text: &str) -> Option<(&'static str, &'static str)> {
-    (text == trek_agents::CODEX_SANDBOX_SETUP_NOTICE).then_some(("Set up in Terminal", "codex"))
+fn notice_fix(text: &str) -> Option<(String, &'static str)> {
+    (text == trek_agents::CODEX_SANDBOX_SETUP_NOTICE).then(|| (t!("notice-codex-set-up"), "codex"))
 }
 
 /// The tallest a failed turn's error grows before it scrolls.
@@ -6879,7 +6880,7 @@ mod tests {
     fn the_sandbox_notice_offers_to_run_codex() {
         assert_eq!(
             notice_fix(trek_agents::CODEX_SANDBOX_SETUP_NOTICE),
-            Some(("Set up in Terminal", "codex"))
+            Some(("Set up in Terminal".to_string(), "codex"))
         );
         assert!(trek_agents::CODEX_SANDBOX_SETUP_NOTICE.contains("Set up in Terminal"));
         assert_eq!(notice_fix("Interrupted."), None);

@@ -1569,13 +1569,19 @@ async fn artifacts(
                     .timer(Duration::from_millis(250))
                     .await;
             }
+            // The page's own error, so a failed run says what failed in it.
+            let details = main
+                .update(cx, |_, window, cx| {
+                    crate::artifact::page_details(window, cx)
+                })?
+                .unwrap_or_default();
             anyhow::ensure!(
                 if want == "nothing" {
                     got == (true, "")
                 } else {
                     got.1.contains(want)
                 },
-                "artifacts says {want}: loaded {}, and the line under it is {:?}",
+                "artifacts says {want}: loaded {}, and the line under it is {:?}; the page said {details:?}",
                 got.0,
                 got.1
             );
