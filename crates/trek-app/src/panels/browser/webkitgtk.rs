@@ -11,9 +11,10 @@
 //!   (GIO's, the resolver's, WebKit's own) given as the Mac's codes they mean, so `asks::load_failure`
 //!   words them once for both.
 //! - A page whose web process ends says so (`Msg::Crashed`).
-//! - Camera, microphone and location ask on the bar too, for that request only. WebKitGTK refuses
-//!   a request nobody takes, without a word; the ones the bar has no question for (notifications,
-//!   the screen) are still left to it.
+//! - Camera, microphone and location ask on the bar too, and Trek keeps no answer. WebKit does:
+//!   a camera or microphone allowed stays so for that site in that tab until the tab leaves it,
+//!   without another question. WebKitGTK refuses a request nobody takes, without a word; the ones
+//!   the bar has no question for (notifications, the screen) are still left to it.
 //! - `window.open` and `target=_blank` get a real view, made inside WebKitGTK's `create` signal and
 //!   related to the page that asked (`MakePopup`), so the popup keeps `window.opener` and a sign-in
 //!   can post its answer back. `window.close()` closes the tab. The popup's page runs on its
