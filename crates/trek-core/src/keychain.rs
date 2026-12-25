@@ -178,7 +178,7 @@ pub trait Store {
     /// store that can't list (or couldn't), where a secret is only ever its own account.
     fn accounts(&self) -> Option<BTreeSet<String>>;
     fn read(&self, account: &str, access: Access) -> Read;
-    /// Save a new item, owned by this app.
+    /// Save a new item, owned by this app. A store that can't list replaces one that's there.
     fn add(&self, account: &str, value: &str) -> anyhow::Result<()>;
     /// Delete an item; fails for one this app may not delete (another build's).
     fn delete(&self, account: &str) -> anyhow::Result<()>;
@@ -233,19 +233,44 @@ pub fn read_in(store: &dyn Store, account: &str, access: Access) -> Lookup {
     Lookup::Locked
 }
 
-/// Save `value` as `account`: every slot this app may delete goes (one it may not gets `value`
-/// as its data, so it can't hold on to an old key should it ever be allowed), then the value is
-/// saved, new, in the first free slot (the account's own name unless a locked item holds it).
+/// Save `value` as `account`. What was saved before stays until the new value is in: a slot that
+/// reads quietly has its data replaced in one step, else the value is added in the first free
+/// slot (the account's own name unless a locked item holds it). So a save that fails (no file
+/// can be opened just then, say) loses nothing. Only then do the other slots go (one this app
+/// may not delete gets `value` as its data, so it can't hold on to an old key should it ever be
+/// allowed).
 pub fn write_in(store: &dyn Store, account: &str, value: &str) -> anyhow::Result<()> {
-    let target = clear_slots(store, account, value)
-        .into_iter()
-        .next()
-        .ok_or_else(|| {
+    let Some(present) = store.accounts() else {
+        // Nothing to step around: `add` replaces the account's own item in place.
+        return store.add(account, value);
+    };
+    let (taken, free): (Vec<String>, Vec<String>) = (0..SLOTS)
+        .map(|n| slot_account(account, n))
+        .partition(|a| present.contains(a));
+    let reads =
+        |a: &&String| matches!(store.read(a, Access::Quiet), Read::Value(v) if !v.is_empty());
+    let target = if let Some(own) = taken.iter().find(reads) {
+        store.overwrite(own, value)?;
+        own.clone()
+    } else if let Some(free) = free.into_iter().next() {
+        store.add(&free, value)?;
+        free
+    } else {
+        // Every slot is taken and none reads: nothing here is Trek's to lose.
+        let freed = clear_slots(store, account, value).into_iter().next();
+        let target = freed.ok_or_else(|| {
             anyhow::anyhow!(
                 "{SLOTS} locked items named {account} are in the way: remove them in Keychain Access"
             )
         })?;
-    store.add(&target, value)
+        return store.add(&target, value);
+    };
+    for other in taken.iter().filter(|a| **a != target) {
+        if store.delete(other).is_err() {
+            let _ = store.overwrite(other, value);
+        }
+    }
+    Ok(())
 }
 
 /// Delete `account`'s slots that can be deleted, emptying those that can't. A locked one stays
@@ -1116,6 +1141,18 @@ mod memory {
     }
 
     static ITEMS: Mutex<Option<BTreeMap<String, Item>>> = Mutex::new(None);
+    /// Accounts nothing can be saved as just now (`refuse_saves`).
+    #[cfg(test)]
+    pub(super) static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+    fn refused(_account: &str) -> anyhow::Result<()> {
+        #[cfg(test)]
+        anyhow::ensure!(
+            !(REFUSED.lock().unwrap_or_else(PoisonError::into_inner)).contains(_account),
+            "Too many open files"
+        );
+        Ok(())
+    }
     /// What stands for the older store (`SHARED_SERVICE`).
     static SHARED: Mutex<Option<BTreeMap<String, Item>>> = Mutex::new(None);
 
@@ -1183,6 +1220,7 @@ mod memory {
         fn add(&self, account: &str, value: &str) -> anyhow::Result<()> {
             // The older store takes nothing new.
             anyhow::ensure!(!self.shared, "{account} goes in Trek's own store");
+            refused(account)?;
             let mut items = self.items();
             let items = items.get_or_insert_default();
             // As SecItemAdd does.
@@ -1205,6 +1243,7 @@ mod memory {
 
         fn overwrite(&self, account: &str, value: &str) -> anyhow::Result<()> {
             anyhow::ensure!(!self.shared, "{account} goes in Trek's own store");
+            refused(account)?;
             let mut items = self.items();
             match items.get_or_insert_default().get_mut(account) {
                 Some(Item::Ours(v) | Item::Theirs(v)) => *v = value.to_string(),
@@ -1262,6 +1301,16 @@ pub(crate) fn in_older_store(account: &str) -> bool {
     memory::Memory::SHARED
         .accounts()
         .is_some_and(|a| a.contains(account))
+}
+
+/// In a test, whether saving `account` fails from now on, as it does while Trek can open no file.
+#[cfg(test)]
+pub(crate) fn refuse_saves(account: &str, refuse: bool) {
+    let mut refused = (memory::REFUSED.lock()).unwrap_or_else(PoisonError::into_inner);
+    match refuse {
+        true => refused.insert(account.to_string()),
+        false => refused.remove(account),
+    };
 }
 
 /// In an isolated process, let Trek read `account` from now on, without telling it: what allowing
@@ -1630,14 +1679,15 @@ mod platform {
 /// What a Security.framework status means for a read. errSecItemNotFound: nothing saved.
 /// errSecAuthFailed (a quiet read of an item another build saved), errSecInteractionNotAllowed
 /// (the same, or the keychain itself locked) and errSecUserCanceled (Deny at the prompt): saved
-/// but not readable now. Anything else is treated as nothing to read.
+/// but not readable now. So is anything else: only errSecItemNotFound says there's nothing (a read that
+/// failed for want of a file must not pass for a sign-out).
 pub fn classify(status: i32) -> Read {
     match status {
         -25300 => Read::Missing,
         -25293 | -25308 | -128 => Read::Locked,
         other => {
             tracing::warn!("keychain read failed with status {other}");
-            Read::Missing
+            Read::Locked
         }
     }
 }
@@ -1886,6 +1936,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A save that fails leaves what was saved, whatever the store: it was deleted first once, and
+    /// a sign-in renewed while no file could be opened was gone for good.
+    #[test]
+    fn a_save_that_fails_keeps_what_was_saved() {
+        /// Saves nothing, and deletes as ever.
+        struct Full(Fake);
+        impl Store for Full {
+            fn accounts(&self) -> Option<BTreeSet<String>> {
+                self.0.accounts()
+            }
+            fn read(&self, a: &str, how: Access) -> Read {
+                self.0.read(a, how)
+            }
+            fn add(&self, _: &str, _: &str) -> anyhow::Result<()> {
+                anyhow::bail!("Too many open files")
+            }
+            fn delete(&self, a: &str) -> anyhow::Result<()> {
+                self.0.delete(a)
+            }
+            fn overwrite(&self, a: &str, v: &str) -> anyhow::Result<()> {
+                self.add(a, v)
+            }
+        }
+        for cannot_list in [false, true] {
+            let fake = Fake {
+                cannot_list,
+                ..Fake::default()
+            };
+            let kc = Full(fake.ours("renewed", "old"));
+            assert!(write_in(&kc, "renewed", "new").is_err());
+            assert_eq!(
+                read_in(&kc, "renewed", Access::Quiet),
+                Lookup::Found("old".into())
+            );
+        }
+        // Beside another build's, too, where Trek's own is in the second slot.
+        let fake = Fake::default().theirs("renewed", "before");
+        let kc = Full(fake.ours("renewed (2)", "old"));
+        assert!(write_in(&kc, "renewed", "new").is_err());
+        assert_eq!(
+            read_in(&kc, "renewed", Access::Quiet),
+            Lookup::Found("old".into())
+        );
     }
 
     #[test]
@@ -2575,7 +2670,7 @@ mod tests {
             "errSecInteractionNotAllowed"
         );
         assert_eq!(classify(-128), Read::Locked, "errSecUserCanceled");
-        assert_eq!(classify(-50), Read::Missing);
+        assert_eq!(classify(-50), Read::Locked, "a failure isn't a no");
     }
 
     /// The real login keychain, under a service of the test's own (never Trek's): an item
