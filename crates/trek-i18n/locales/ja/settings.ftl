@@ -160,7 +160,7 @@ settings-general-open-links-default-option = デフォルトのブラウザ
 
 settings-general-system = システム
 settings-general-keep-awake = エージェントの作業中は{ -the-computer }をスリープさせない
-settings-general-keep-awake-note = 実行中のターンがすべて終わるまでスリープを防ぎます。ディスプレイはスリープできます。
+settings-general-keep-awake-note = 実行中のターンがすべて終わるまでスリープを防ぎます。エージェントが実行したままにしたビルドやテストは、最長4時間まで対象です。ディスプレイはスリープできます。
 settings-general-stay-in-tray = ウインドウを閉じてもTrekをトレイに残す
 settings-general-stay-in-tray-note = { -os.kind ->
     [linux] エージェントは作業を続け、バナーも届きます。トレイアイコンかTrekを開くと、ウインドウが戻ります。オフのとき、またはデスクトップにトレイがないときは、閉じると、作業がすべて終わった時点でTrekが終了します。

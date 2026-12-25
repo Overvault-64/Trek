@@ -66,7 +66,7 @@ trek-core.workspace = true
 [target.'cfg(windows)'.dependencies]
 # `trek-mcp win-update`: Trek's own updater, for the Trek beside it while it's closed.
 trek-core.workspace = true
-# Input (SendInput), the window list (EnumWindows, DWM), screenshots (GDI) and app launch (ShellExecuteW).
+# Input (SendInput), the window list (EnumWindows, DWM), screenshots (GDI) and app launch (ShellExecuteExW).
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
