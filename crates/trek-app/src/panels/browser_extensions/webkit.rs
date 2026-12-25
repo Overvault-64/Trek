@@ -31,8 +31,8 @@ use objc2_web_kit::{
     WKWebExtensionWindowType, WKWebView, WKWebViewConfiguration,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -75,6 +75,8 @@ struct State {
     new_tabs: Vec<(NewTab, Instant)>,
     /// Extensions' DevTools windows (`open_devtools`), for the shots driver.
     devtools: HashMap<String, Retained<WKWebView>>,
+    /// Extensions whose background isn't let go to sleep any more (`stay_awake`).
+    awake: BTreeSet<String>,
 }
 
 /// A `tabs.create` waiting for its tab: let go of first (Trek exiting), it gets none.
@@ -186,6 +188,7 @@ pub fn ensure() -> bool {
                 next_prompt: 1,
                 new_tabs: vec![],
                 devtools: HashMap::new(),
+                awake: BTreeSet::new(),
             });
         }
         true
@@ -416,6 +419,65 @@ pub(super) fn ask_host(
 /// Something to tell the user (in the log: there's no window to toast here).
 pub(super) fn say(text: String) {
     tracing::info!("browser extensions: {text}");
+}
+
+/// How often `stay_awake` looks. WebKit puts a background to sleep 30 seconds after its last event.
+pub const STAY_AWAKE_EVERY: Duration = Duration::from_secs(20);
+/// How often one of an extension's databases may be left open before its background stays awake.
+const LEFT_OPEN: usize = 20;
+
+/// Whether any extension runs.
+pub fn any_loaded() -> bool {
+    with(|s| !s.contexts.is_empty()) == Some(true)
+}
+
+/// Keep the background running of each extension that leaves files open as it wakes. (`files`:
+/// what this process has open.)
+///
+/// WebKit never closes the database of an extension's registered content scripts, nor the one of
+/// its dynamic blocking rules, once its background has gone to sleep: one that writes to them
+/// as it starts leaves three files open each time it wakes, which can be every minute (measured on
+/// macOS 27.3). Nothing outside WebKit can close them, and a background that never sleeps opens
+/// each once. So one that wakes seldom sleeps as it always did, and one that has left
+/// [`LEFT_OPEN`] behind stays up until Trek quits.
+pub fn stay_awake(files: &[PathBuf]) {
+    let contexts = with(|s| {
+        let found = leaves_open(s.contexts.keys(), files);
+        for id in found {
+            if s.awake.insert(id.clone()) {
+                tracing::info!(
+                    "browser extensions: {id}: its background stays awake (WebKit leaves files open each time it wakes)"
+                );
+            }
+        }
+        (s.awake.iter())
+            .filter_map(|id| s.contexts.get(id).cloned())
+            .collect::<Vec<_>>()
+    });
+    for ctx in contexts.unwrap_or_default() {
+        let done = RcBlock::new(|_: *mut NSError| {});
+        // SAFETY: main thread, no state borrowed; WebKit copies the block. A background that runs
+        // already is only given its 30 seconds again.
+        unsafe { ctx.loadBackgroundContentWithCompletionHandler(&done) };
+    }
+}
+
+/// Which of the extensions `ids` have one of their databases open [`LEFT_OPEN`] times or more:
+/// WebKit keeps each extension's in a folder named by its id.
+fn leaves_open<'a>(ids: impl Iterator<Item = &'a String>, files: &[PathBuf]) -> Vec<String> {
+    let mut open = BTreeMap::<(&Path, &std::ffi::OsStr), usize>::new();
+    for file in files {
+        if let (Some(folder), Some(name)) = (file.parent(), file.file_name()) {
+            *open.entry((folder, name)).or_default() += 1;
+        }
+    }
+    let left: BTreeSet<_> = (open.into_iter())
+        .filter(|(_, n)| *n >= LEFT_OPEN)
+        .filter_map(|((folder, _), _)| folder.file_name())
+        .collect();
+    ids.filter(|id| left.contains(std::ffi::OsStr::new(id.as_str())))
+        .cloned()
+        .collect()
 }
 
 /// How long WebKit takes to let go of an unloaded extension: one loaded again sooner (turned
@@ -1827,6 +1889,27 @@ fn open_url(controller: &WKWebExtensionController, url: Option<&NSURL>) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// One database open over and over is what WebKit leaves behind; one open once is in use.
+    #[test]
+    fn an_extension_that_leaves_its_databases_open_is_found() {
+        let at = |id: &str, name: &str| {
+            PathBuf::from(format!(
+                "/Users/me/Library/WebKit/app/WebExtensions/x/{id}/{name}"
+            ))
+        };
+        let ids = ["blocker".to_string(), "notes".to_string()];
+        let mut files = vec![at("notes", "LocalStorage.db"), PathBuf::from("/dev/null")];
+        files.extend((1..LEFT_OPEN).map(|_| at("blocker", "RegisteredContentScripts.db")));
+        assert!(leaves_open(ids.iter(), &files).is_empty(), "not yet");
+        files.push(at("blocker", "RegisteredContentScripts.db"));
+        assert_eq!(leaves_open(ids.iter(), &files), ["blocker"]);
+        // Many files of one's, each open once, aren't left behind.
+        files.extend((0..50).map(|n| at("notes", &format!("{n}.db"))));
+        assert_eq!(leaves_open(ids.iter(), &files), ["blocker"]);
+    }
+
     /// `ws` and `wss` were once registered with WebKit as schemes for extensions' match patterns.
     /// WebKit takes a scheme registered that way for an extension's own and holds no page's
     /// Content-Security-Policy to it, anywhere in the app: a page an agent wrote, served with

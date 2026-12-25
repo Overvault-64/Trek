@@ -590,6 +590,20 @@ fn wake_on_change(cx: &mut App) {
     // Once a day, the store's newer versions of what Trek installed from it.
     drop(webkit::check_updates(false));
     cx.spawn(async move |cx| {
+        loop {
+            (cx.background_executor())
+                .timer(webkit::STAY_AWAKE_EVERY)
+                .await;
+            if !webkit::any_loaded() {
+                continue;
+            }
+            let look = async { trek_core::open_files::held().unwrap_or_default() };
+            let open = cx.background_executor().spawn(look).await;
+            webkit::stay_awake(&open.files);
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
         while rx.recv().await.is_ok() {
             while rx.try_recv().is_ok() {}
             cx.update(|cx| {
