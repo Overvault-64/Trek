@@ -1435,7 +1435,7 @@ pub struct General {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_account: Option<String>,
     /// The four above follow the composer: what's selected there becomes the default
-    /// (`Workspace::note_selected`). Setting one of them elsewhere turns it off (`fix_default`).
+    /// (`Workspace::note_picked`). Setting one of them elsewhere turns it off (`fix_default`).
     pub last_selected: bool,
     pub hand_holding: HandHolding,
     /// What Enter does while the agent is running.

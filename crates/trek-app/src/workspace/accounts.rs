@@ -203,6 +203,11 @@ impl Workspace {
         }
     }
 
+    /// Added account `id` said it's signed out. One that hasn't been asked yet isn't known to be.
+    pub(super) fn account_signed_out(&self, id: &str) -> bool {
+        (self.accounts.status.get(id)).is_some_and(|s| !s.logged_in && s.account.is_none())
+    }
+
     /// `account_choices` for `agent`, the one `scope`'s menus show (a switch waiting included).
     pub fn account_choices_for(&self, scope: &Scope, agent: &AgentId) -> Vec<AccountChoice> {
         if self.on_other_machine(scope) {
@@ -634,6 +639,21 @@ impl Workspace {
                 asked <= l.news_from || !trek_agents::limits::shows_room(said, &l.scope, below)
             });
         }
+    }
+
+    /// "Continue on <account>", pressed by the user: it's a pick of that account, as one in the
+    /// composer is (`note_picked`).
+    pub fn pick_continue_on_account(
+        &mut self,
+        id: &str,
+        account: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let scope = Scope::Thread(id.to_string());
+        let before = self.prefs_in(&scope);
+        self.continue_on_account(id, account, cx);
+        let after = self.prefs_in(&scope);
+        self.note_picked(&before, &after, cx);
     }
 
     /// "Continue on <account>": `id` moves there and carries on now, in a new session started from

@@ -918,7 +918,9 @@ whole change):
 - `default_model: ""` goes back to the agent's default; `default_access: "full-access"` needs the
   Mac's unlock. `full_access` and `session_approvals` are read-only: the Mac alone decides whether threads may run with Full access, and whether a phone may answer a request with `allow_for_session` (off by default; refused then with `bad_request`, and the phone hides the option). Trek can't check from the Mac who is holding the phone, so anything that outlasts one request is the Mac's to grant. Turning `push` on makes a topic the first time.
 - With the Mac's default agent on Last selected, `default_agent`, `default_model` and
-  `default_effort` are what was last picked in its composer; setting any of them fixes the default.
+  `default_effort` are what was last picked in its composer, or on a phone or another
+  computer for one of its threads (`set_prefs`; a `new_thread` doesn't say whether what it names
+  was picked); setting any of them fixes the default.
 - `resume_interrupted` (resume by itself at launch the threads a quit or crash cut off) and
   `continue_on_other_account` (carry on by itself on another account of the agent at a usage
   limit) are booleans in both, missing from an older Mac (the phone then hides them).

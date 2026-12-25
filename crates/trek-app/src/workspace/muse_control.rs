@@ -958,7 +958,9 @@ impl Workspace {
             self.staff_on_word(word, |ws| ws.remote_request(req, cx));
             return Ok(());
         }
+        self.muse_asks = true;
         self.remote_request(req, cx);
+        self.muse_asks = false;
         Ok(())
     }
 

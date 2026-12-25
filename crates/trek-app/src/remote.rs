@@ -1390,7 +1390,13 @@ impl Workspace {
                 let _ = reply.send(Ok(()));
             }
             tr::HostRequest::SetPrefs { req, reply } => {
-                let _ = reply.send(self.remote_set_prefs(req, cx));
+                // A pick for one of this computer's threads, wherever the user made it.
+                let scope = crate::workspace::Scope::Thread(req.thread_id.clone());
+                let before = self.chosen_prefs_in(&scope);
+                let done = self.remote_set_prefs(req, cx);
+                let after = self.chosen_prefs_in(&scope);
+                self.note_picked(&before, &after, cx);
+                let _ = reply.send(done);
             }
             tr::HostRequest::ThreadAction {
                 req:

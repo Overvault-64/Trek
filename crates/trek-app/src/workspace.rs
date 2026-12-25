@@ -373,8 +373,8 @@ pub struct Prefs {
 /// somewhere else.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DraftPicks {
-    /// With its model, which is one of its own.
-    agent: Option<(AgentId, Option<String>)>,
+    /// With its model and account, which are its own.
+    agent: Option<(AgentId, Option<String>, Option<String>)>,
     effort: Option<Effort>,
     hand_holding: Option<HandHolding>,
     worktree: Option<bool>,
@@ -383,8 +383,9 @@ pub struct DraftPicks {
 impl DraftPicks {
     /// The composer's choices went from `before` to `now` by the user's hand.
     fn note(&mut self, before: &Prefs, now: &Prefs) {
-        if (&before.agent, &before.model) != (&now.agent, &now.model) {
-            self.agent = Some((now.agent.clone(), now.model.clone()));
+        let runs_on = |p: &Prefs| (p.agent.clone(), p.model.clone(), p.account.clone());
+        if runs_on(before) != runs_on(now) {
+            self.agent = Some(runs_on(now));
         }
         if before.effort != now.effort {
             self.effort = Some(now.effort);
@@ -2487,6 +2488,8 @@ pub struct Workspace {
     /// The message being sent is from a phone, for `deliver` to take: it may show no row for one
     /// that waits (`steers`).
     pub(crate) from_phone: bool,
+    /// The request under way is Muse's (`muse_through`): what it picks isn't the user's pick.
+    pub(crate) muse_asks: bool,
     /// The message being sent is a retry's, for `deliver` to take: it adds no row.
     quiet_prompt: Option<recover::Quiet>,
     pub store: Store,
@@ -3221,6 +3224,7 @@ impl Workspace {
         let mut this = Self {
             typed_reply: false,
             from_phone: false,
+            muse_asks: false,
             quiet_prompt: None,
             store,
             settings,
@@ -4883,18 +4887,26 @@ impl Workspace {
     }
 
     /// What was picked for the unsent thread in `project`, back over the defaults, as far as it can
-    /// still be had (an agent signed out since, Full access locked again).
+    /// still be had (an agent or account signed out since, Full access locked again).
     fn apply_draft_picks(&mut self, project: &Path) {
         let Some(picks) = self.draft_picks.get(project).cloned() else {
             return;
         };
         let agent_there = |a: &AgentId| self.ready_agents().contains(a);
-        let agent = picks.agent.filter(|(a, _)| agent_there(a));
+        let agent = (picks.agent)
+            .filter(|(a, ..)| agent_there(a))
+            .map(|(a, model, account)| {
+                let account = self
+                    .account_on(&a, account)
+                    .filter(|id| !self.account_signed_out(id));
+                (a, model, account)
+            });
         let unlocked = self.settings.permissions.full_access_unlocked;
         let p = &mut self.draft_prefs;
-        if let Some((agent, model)) = agent {
+        if let Some((agent, model, account)) = agent {
             p.agent = agent;
             p.model = model;
+            p.account = account;
         }
         if let Some(effort) = picks.effort {
             p.effort = effort;
@@ -4948,11 +4960,12 @@ impl Workspace {
         {
             p.hand_holding = HandHolding::Auto;
         }
-        if g.last_selected {
-            // The project's own agent may not be the one the account is of.
-            let account = g.default_account.clone();
-            self.draft_prefs.account = self.account_on(&self.draft_prefs.agent, account);
-        }
+        let account = match g.last_selected {
+            true => g.default_account.clone(),
+            false => p.account.take(),
+        };
+        // The project's own agent may not be the one the account is of.
+        self.draft_prefs.account = self.account_on(&self.draft_prefs.agent, account);
     }
 
     /// Run one of a project's actions in a terminal tab in `dir`: the project's folder (wherever
