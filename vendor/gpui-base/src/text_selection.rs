@@ -2327,6 +2327,137 @@ fn with_text_selection_scope<T>(
 pub struct TextSelection;
 
 impl TextSelection {
+    /// The first selected glyph and the bottom of the last selected line, in
+    /// window coordinates. Use the painted runs, including plain selectable
+    /// text, so reversed drags and endpoints in the margins work alike.
+    pub fn selected_lines(window: &Window, cx: &mut App) -> Option<(Point<Pixels>, Pixels)> {
+        let state = live_text_selection_state(window, cx)?;
+        let state = state.read(cx);
+        if state.is_selecting || state.touch.active {
+            return None;
+        }
+        let mut first: Option<Point<Pixels>> = None;
+        let mut bottom = px(0.);
+        for registration in state.participants.values() {
+            let Some(participant) = registration.participant.upgrade() else {
+                continue;
+            };
+            let participant = participant.read(cx);
+            // Rich text has already resolved its edges while painting, including
+            // a keyboard Select All, which has no mouse endpoints.
+            if let Some((start, end)) = registration.registration.selection_edges {
+                if first.is_none_or(|p| (start.top(), start.left()) < (p.y, p.x)) {
+                    first = Some(start.origin);
+                }
+                bottom = bottom.max(end.bottom());
+                continue;
+            }
+            let Some(points) = participant.snapshot.and_then(|s| s.window_points()) else {
+                continue;
+            };
+            for run in &participant.runs {
+                let Some(range) = selection_range_for_run(run, points.anchor, points.cursor) else {
+                    continue;
+                };
+                let Some(start) = run.layout.position_for_index(range.start) else {
+                    continue;
+                };
+                if first.is_none_or(|p| (start.y, start.x) < (p.y, p.x)) {
+                    first = Some(start);
+                }
+                let last = run.text[..range.end].char_indices().next_back()?.0;
+                bottom =
+                    bottom.max(run.layout.position_for_index(last)?.y + run.layout.line_height());
+            }
+        }
+        Some((first?, bottom))
+    }
+
+    /// The selected bytes of each plain run, with its layout in window coordinates.
+    /// Rich documents report their own source ranges through TextViewState.
+    pub fn selected_plain_ranges(
+        window: &Window,
+        cx: &mut App,
+    ) -> Vec<(Bounds<Pixels>, Range<usize>)> {
+        let mut ranges = Vec::new();
+        let Some(state) = live_text_selection_state(window, cx) else {
+            return ranges;
+        };
+        for registration in state.read(cx).participants.values() {
+            let Some(participant) = registration.participant.upgrade() else {
+                continue;
+            };
+            let participant = participant.read(cx);
+            if participant.copy.is_some() {
+                continue;
+            }
+            let Some(points) = participant.snapshot.and_then(|s| s.window_points()) else {
+                continue;
+            };
+            for run in &participant.runs {
+                if let Some(range) = selection_range_for_run(run, points.anchor, points.cursor)
+                    && !run.text[range.clone()].trim().is_empty()
+                {
+                    ranges.push((run.bounds(), range));
+                }
+            }
+        }
+        ranges
+    }
+
+    /// Move the active end of a desktop selection by a grapheme or a visual
+    /// line. Only a caller that owns the clicked text should handle these keys.
+    pub fn extend_by_key(key: &str, window: &Window, cx: &mut App) -> bool {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let Some(state) = live_text_selection_state(window, cx) else {
+            return false;
+        };
+        let moved = state.update(cx, |state, cx| {
+            if state.is_selecting || !state.did_hit_text || state.touch.active {
+                return None;
+            }
+            let cursor = state.cursor.as_ref()?;
+            let p = cursor.resolve(&state.participants)?;
+            let owner = cursor.participant.as_ref()?.upgrade()?;
+            let run = owner.read(cx).runs.iter().find(|run| {
+                (run.bounds.left()..=run.bounds.right()).contains(&p.x)
+                    && (run.bounds.top()..run.bounds.bottom()).contains(&p.y)
+            })?;
+            let line = run.layout.line_height();
+            let mut i = run.layout.index_for_position(p).unwrap_or_else(|i| i);
+            // Hit testing returns the glyph under the pointer. Selection
+            // uses its midpoint. Snap to the closer caret so rounding a
+            // painted caret back into window coordinates can't strand it
+            // on the preceding glyph on repeated Shift+Right.
+            if let Some(glyph) = run.text.get(i..)?.graphemes(true).next() {
+                let start = run.layout.position_for_index(i)?;
+                let end = run.layout.position_for_index(i + glyph.len())?;
+                if start.y == end.y && (end.x - p.x).abs() < (p.x - start.x).abs() {
+                    i += glyph.len();
+                }
+            }
+            let next = match key {
+                "left" => run
+                    .layout
+                    .position_for_index(run.text.get(..i)?.grapheme_indices(true).next_back()?.0)?,
+                "right" => run
+                    .layout
+                    .position_for_index(i + run.text.get(i..)?.graphemes(true).next()?.len())?,
+                "up" => point(p.x, p.y - line),
+                "down" => point(p.x, p.y + line),
+                _ => return None,
+            };
+            let endpoint = state.endpoint(next, None, cx);
+            state.cursor = Some(endpoint);
+            state.publish_snapshots(cx);
+            Some(())
+        });
+        if moved.is_some() {
+            WindowSelectionState::resolve_content_keys(&state, cx);
+        }
+        moved.is_some()
+    }
+
     /// Returns the currently selected text in logical document order.
     pub fn selected_text(window: &mut Window, cx: &mut App) -> String {
         let Some(state) = live_text_selection_state(window, cx) else {

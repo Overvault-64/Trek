@@ -7,6 +7,11 @@ import Foundation
 nonisolated struct MessageParts: Equatable {
     /// What the user wrote.
     var said: String
+    var quotes: [String] = []
+    var copied: String {
+        (quotes.map { "> " + $0.replacingOccurrences(of: "\n", with: "\n> ") }
+            + (said.isEmpty ? [] : [said])).joined(separator: "\n\n")
+    }
     var consult: Consult?
     /// It asked the agent to restate it first ("Asked to restate it first").
     var restate = false
@@ -14,6 +19,9 @@ nonisolated struct MessageParts: Equatable {
     var ask = false
     /// The context it carried from the editor, as chips' labels ("main.rs", "Terminal").
     var context: [String] = []
+    /// A bot's first message: the computer put who the bot is and its instructions before what
+    /// was asked, and `said` is the ask alone. The bot's name, or empty when it can't be read.
+    var bot: String?
 
     /// One model asked for advice: `codex/gpt-5.6-sol/high`.
     struct Consultant: Equatable {
@@ -68,6 +76,8 @@ nonisolated struct MessageParts: Equatable {
     static let restateClose = "</trek-restate>"
     static let contextOpen = "<trek-context>"
     static let contextClose = "</trek-context>"
+    static let botOpen = "You are "
+    static let botNow = "\n\nNow: "
     static let askOpen = "<trek-ask>"
     static let askClose = "</trek-ask>"
 
@@ -77,7 +87,7 @@ nonisolated struct MessageParts: Equatable {
     /// The parts of `text` (parsed once per text: a transcript redraws its bubbles often).
     static func of(_ text: String) -> MessageParts {
         // Nothing Trek adds: the whole message is what was said (the common case).
-        guard text.contains("\n\n<trek-") else { return MessageParts(said: text) }
+        guard text.contains("\n\n<trek-") || text.hasPrefix(botOpen) || text.hasPrefix("<conversation-quote>\n") else { return MessageParts(said: text) }
         lock.lock()
         defer { lock.unlock() }
         if let hit = cache[text] { return hit }
@@ -90,6 +100,16 @@ nonisolated struct MessageParts: Equatable {
     static func parse(_ text: String) -> MessageParts {
         var parts = MessageParts(said: text)
         var rest = Substring(text)
+        // The Mac ends its instructions with the memory reminder (bots/memory.rs).
+        // Both the instructions and the user's own words can contain another “Now:”.
+        if text.hasPrefix(botOpen), let marker = text.prefix(while: { !$0.isNewline }).range(of: ", a bot the user set up in Trek.") {
+            let body = text[marker.upperBound...]
+            let reminder = "Trek keeps it on this computer and gives it to you next time."
+            if let now = body.range(of: reminder + botNow) ?? body.range(of: botNow) {
+                parts.bot = String(text[..<marker.lowerBound].dropFirst(botOpen.count))
+                rest = text[now.upperBound...]
+            }
+        }
         // In the order the Mac takes them off: the consult, then the restate, then the side bar's.
         if let (before, consult) = splitConsult(rest) {
             rest = before
@@ -107,6 +127,18 @@ nonisolated struct MessageParts: Equatable {
            rest.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(contextClose) {
             parts.context = contextLabels(rest[range.upperBound...])
             rest = rest[..<range.lowerBound]
+        }
+        // Older quotes have only the "> " lines. Source and context have their
+        // own prefixes so even a quoted closing tag stays in the selection.
+        let open = "<conversation-quote>\n", close = "\n</conversation-quote>"
+        while rest.hasPrefix(open), let end = rest.range(of: close) {
+            let tail = rest[end.upperBound...]
+            guard tail.isEmpty || tail.hasPrefix("\n\n") else { break }
+            let lines = rest[..<end.lowerBound].dropFirst(open.count).split(separator: "\n", omittingEmptySubsequences: false)
+            let words = lines.drop(while: { $0.hasPrefix(">From: ") || $0.hasPrefix(">Before: ") || $0.hasPrefix(">After: ") })
+            guard !words.isEmpty, words.allSatisfy({ $0.hasPrefix("> ") }) else { break }
+            parts.quotes.append(words.map { $0.dropFirst(2) }.joined(separator: "\n"))
+            rest = tail.dropFirst(2)
         }
         parts.said = String(rest).trimmingTrailingWhitespace()
         return parts

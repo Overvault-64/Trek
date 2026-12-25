@@ -34,9 +34,11 @@ use trek_core::store::{Item, ToolStatus};
 
 mod permission_cards;
 mod said;
+mod selection;
 use permission_cards::{AlwaysAllow, CardKeys, key_cap};
 pub use permission_cards::{CardKey, CardReach, CardRead, CardShown, KEY_GUARD};
 pub(crate) use said::first_part;
+use trek_i18n::t;
 
 /// How long a message a search result led to stays tinted (it holds, then fades).
 const FLASH: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -487,6 +489,8 @@ fn layout(items: &[Item], live_reasoning: Option<usize>) -> (Vec<Slot>, Vec<usiz
 }
 
 pub struct ThreadView {
+    composer: Entity<crate::composer::Composer>,
+    selection: selection::Selection,
     workspace: Entity<Workspace>,
     /// A study session's trail, and what it was read from: (thread, items, the last item's
     /// length), so it's read again only when the thread changes.
@@ -853,6 +857,7 @@ impl ThreadView {
     }
 
     pub fn new(
+        composer: Entity<crate::composer::Composer>,
         workspace: Entity<Workspace>,
         scope: Scope,
         window: &mut Window,
@@ -903,6 +908,8 @@ impl ThreadView {
         ];
         let scroller_sub = cx.observe(&scroller, |_, _, cx| cx.notify());
         let mut this = Self {
+            composer,
+            selection: Default::default(),
             workspace,
             scope,
             scroller,
@@ -1078,6 +1085,7 @@ impl ThreadView {
         // restored thread's documents diff and re-measure like a thread still on screen.
         let mut restored = false;
         if switched {
+            self.selection = Default::default();
             crate::picture_size::look_again();
             self.park(cx);
             restored = id.as_ref().is_some_and(|id| self.restore(id, cx));
@@ -2921,6 +2929,18 @@ impl ThreadView {
                                     ))
                                 }),
                             })
+                            .when(first && !message.quotes.is_empty(), |el| {
+                                el.child(h_flex().gap(px(6.)).flex_wrap().justify_end().children(
+                                    message.quotes.iter().enumerate().map(|(i, quote)| {
+                                        crate::quotes::chip(
+                                            ("sent-quote", ix * 1000 + i),
+                                            quote,
+                                            None,
+                                            cx,
+                                        )
+                                    }),
+                                ))
+                            })
                             .when(has_text, |el| {
                                 el.child(
                                     v_flex()
@@ -3932,7 +3952,7 @@ impl ThreadView {
                                 .min_w_0()
                                 .max_w_full()
                                 .text_center()
-                                .child(text.replace("**", "").replace('`', "")),
+                                .child(text.shown().replace("**", "").replace('`', "")),
                         )
                         .when_some(setup, |el, button| el.child(button))
                         .when(turn, |el| el.child(turn_actions(ix))),
@@ -3942,7 +3962,7 @@ impl ThreadView {
             (Row::Error { ix }, Item::Error { text }) => {
                 let turn =
                     live.is_some_and(|l| trek_core::rewind::turn_start(&l.items, ix).is_some());
-                let copy_text = text.clone();
+                let copy_text = text.shown().into_owned();
                 // The agent's login is gone: the thread's last word offers its sign-in, in place
                 // of the line that sends the user to Settings for it. Not once it's signed in
                 // again (from Settings, say), nor on an account added beside the normal login,
@@ -3955,7 +3975,7 @@ impl ThreadView {
                 .then(|| at.agent.clone());
                 let text = match &sign_in {
                     Some(agent) => crate::workspace::without_hint(&text, &agent.display_name()),
-                    None => text.to_string(),
+                    None => text.shown().into_owned(),
                 };
                 let sign_in = sign_in.map(|agent| {
                     let ws = at.workspace.clone();
@@ -5677,8 +5697,8 @@ fn toggle_row(
 
 /// A notice the user can act on from its row: the button's label and what it runs in Trek's
 /// terminal. Codex's Windows sandbox is set up by Codex itself, which asks once when it's run.
-fn notice_fix(text: &str) -> Option<(&'static str, &'static str)> {
-    (text == trek_agents::CODEX_SANDBOX_SETUP_NOTICE).then_some(("Set up in Terminal", "codex"))
+fn notice_fix(text: &str) -> Option<(String, &'static str)> {
+    (text == trek_agents::CODEX_SANDBOX_SETUP_NOTICE).then(|| (t!("notice-codex-set-up"), "codex"))
 }
 
 /// The tallest a failed turn's error grows before it scrolls.
@@ -6330,6 +6350,7 @@ impl Render for ThreadView {
         } else {
             None
         };
+        let selection = self.selection_bar(&at.thread, cx);
         let announcer = self.turn_announcer(&at);
         v_flex()
             .size_full()
@@ -6342,6 +6363,12 @@ impl Render for ThreadView {
                 div()
                     .id("transcript-scroll")
                     .test_support()
+                    .capture_action(cx.listener(
+                        |this, _: &gpui_kit::base::input::SelectAll, window, cx| {
+                            this.listen_for_selection_keys(window, cx);
+                            this.selection_finished(cx);
+                        },
+                    ))
                     .relative()
                     .flex_1()
                     .min_h_0()
@@ -6370,6 +6397,9 @@ impl Render for ThreadView {
                             }))
                         })
                     })
+                    // Register before MessageScroller's mask consumes wheel
+                    // events in capture. The menu itself paints deferred.
+                    .children(selection)
                     .child(
                         MessageScroller::new(
                             "transcript",
@@ -6820,7 +6850,7 @@ mod tests {
     fn the_sandbox_notice_offers_to_run_codex() {
         assert_eq!(
             notice_fix(trek_agents::CODEX_SANDBOX_SETUP_NOTICE),
-            Some(("Set up in Terminal", "codex"))
+            Some(("Set up in Terminal".to_string(), "codex"))
         );
         assert!(trek_agents::CODEX_SANDBOX_SETUP_NOTICE.contains("Set up in Terminal"));
         assert_eq!(notice_fix("Interrupted."), None);

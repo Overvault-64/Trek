@@ -36,9 +36,8 @@ fn texts(item: &Item) -> Vec<&str> {
         Item::User { text, .. }
         | Item::Assistant { text, .. }
         | Item::Reasoning { text, .. }
-        | Item::Notice { text, .. }
-        | Item::Error { text, .. }
         | Item::Limit { text, .. } => vec![text],
+        Item::Notice { text, .. } | Item::Error { text, .. } => vec![text],
         Item::Tool {
             title,
             detail,

@@ -1,26 +1,62 @@
 //! Compact relative times for the sidebar ("now", "4m", "3h", "2d", "Sep 12"), and when snoozes end.
 
-use chrono::{DateTime, Duration, TimeZone, Timelike as _};
+use chrono::{DateTime, Datelike as _, Duration, TimeZone, Timelike as _};
+use trek_i18n::{Said, said, t};
 
-pub fn relative(ms: i64) -> String {
+/// How long ago something was, for a sentence that reads differently in each case ("Just now",
+/// "4m ago", "on Sep 12").
+#[derive(Debug, Clone, PartialEq)]
+pub enum Since {
+    Now,
+    /// "4m", "3h", "2d".
+    Ago(Said),
+    /// "Sep 12".
+    On(Said),
+}
+
+impl Since {
+    /// It alone: "now", "4m", "Sep 12".
+    pub fn said(self) -> Said {
+        match self {
+            Since::Now => said!("time-now"),
+            Since::Ago(said) | Since::On(said) => said,
+        }
+    }
+}
+
+pub fn since(ms: i64) -> Since {
     let now = trek_core::store::now_ms();
     let s = ((now - ms) / 1000).max(0);
     match s {
-        0..=44 => "now".into(),
-        45..=3_599 => format!("{}m", (s + 30) / 60),
-        3_600..=86_399 => format!("{}h", s / 3_600),
-        86_400..=604_799 => format!("{}d", s / 86_400),
-        _ => short_date(ms, &chrono::Local),
+        0..=44 => Since::Now,
+        45..=3_599 => Since::Ago(said!("time-minutes", count = (s + 30) / 60)),
+        3_600..=86_399 => Since::Ago(said!("time-hours", count = s / 3_600)),
+        86_400..=604_799 => Since::Ago(said!("time-days", count = s / 86_400)),
+        _ => Since::On(short_date(ms, &chrono::Local)),
+    }
+}
+
+/// How long ago `ms` was, as a row shows it: "now", "4m", "Sep 12".
+pub fn relative(ms: i64) -> String {
+    since(ms).said().shown().into_owned()
+}
+
+/// When `ms` was, in the middle of a sentence: "just now", "4m ago", "on Sep 12".
+pub fn in_a_sentence(ms: i64) -> String {
+    match since(ms) {
+        Since::Now => t!("time-when-now"),
+        Since::Ago(time) => t!("time-ago", time = time.shown()),
+        Since::On(date) => t!("time-when-on", date = date.shown()),
     }
 }
 
 /// "Sep 12" in the given zone (the user's own, not UTC).
-fn short_date<Tz: TimeZone>(ms: i64, tz: &Tz) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
+pub fn short_date<Tz: TimeZone>(ms: i64, tz: &Tz) -> Said {
     DateTime::from_timestamp_millis(ms)
-        .map(|d| d.with_timezone(tz).format("%b %-d").to_string())
+        .map(|d| {
+            let d = d.with_timezone(tz);
+            said!("time-short-date", month = month(d.month()), day = d.day())
+        })
         .unwrap_or_default()
 }
 
@@ -34,25 +70,44 @@ pub fn elapsed(d: std::time::Duration) -> String {
     }
 }
 
-/// "in 2h 14m", "in 3d", "tomorrow 15:00"-style countdown to a unix-ms instant.
-pub fn until(ms: i64) -> String {
+/// "in 14m", "in 2h 14m", "Fri 3:00 PM (in 3d)": how long until a unix-ms instant.
+pub fn until(ms: i64) -> Said {
     let now = trek_core::store::now_ms();
     let s = ((ms - now) / 1000).max(0);
     match s {
-        0..=59 => "in under a minute".into(),
-        60..=3_599 => format!("in {}m", s / 60),
-        3_600..=86_399 => format!("in {}h {}m", s / 3_600, (s % 3_600) / 60),
-        _ => {
-            let d = chrono::DateTime::from_timestamp_millis(ms)
-                .map(|d| {
-                    d.with_timezone(&chrono::Local)
-                        .format("%a %-I:%M %p")
-                        .to_string()
-                })
-                .unwrap_or_default();
-            format!("{d} (in {}d)", s / 86_400)
-        }
+        0..=59 => said!("time-under-a-minute"),
+        60..=3_599 => said!("time-in-minutes", minutes = s / 60),
+        3_600..=86_399 => said!(
+            "time-in-hours",
+            hours = s / 3_600,
+            minutes = (s % 3_600) / 60
+        ),
+        _ => DateTime::from_timestamp_millis(ms)
+            .map(|d| d.with_timezone(&chrono::Local))
+            .map(|at| {
+                said!(
+                    "time-in-days",
+                    weekday = said!("time-weekday", weekday = at.weekday().number_from_monday()),
+                    time = clock_time(&at),
+                    days = s / 86_400
+                )
+            })
+            .unwrap_or_default(),
     }
+}
+
+/// "Oct", of 10.
+pub fn month(month: u32) -> Said {
+    said!("time-month", month = month)
+}
+
+/// "2:10 AM".
+fn clock_time(at: &DateTime<chrono::Local>) -> Said {
+    said!(
+        "time-clock",
+        hour = at.hour(),
+        minute = format!("{:02}", at.minute())
+    )
 }
 
 /// "3:42 PM" today, "Oct 1, 3:42 PM" otherwise.
@@ -71,18 +126,23 @@ pub fn clock(ms: i64) -> String {
 
 /// When a usage limit resets, as of `now` (both unix ms): "2:10 AM" today, "tomorrow 2:10 AM",
 /// "Oct 9, 2:10 AM" further out.
-pub fn reset_clock(ms: i64, now: i64) -> String {
+pub fn reset_clock(ms: i64, now: i64) -> Said {
     let local = |ms: i64| {
         chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local))
     };
     let (Some(at), Some(now)) = (local(ms), local(now)) else {
-        return String::new();
+        return Said::default();
     };
-    let time = at.format("%-I:%M %p");
+    let time = clock_time(&at);
     match (at.date_naive() - now.date_naive()).num_days() {
-        0 => time.to_string(),
-        1 => format!("tomorrow {time}"),
-        _ => at.format("%b %-d, %-I:%M %p").to_string(),
+        0 => time,
+        1 => said!("time-tomorrow", time = time),
+        _ => said!(
+            "time-date",
+            month = month(at.month()),
+            day = at.day(),
+            time = time
+        ),
     }
 }
 
@@ -90,10 +150,18 @@ pub fn reset_clock(ms: i64, now: i64) -> String {
 pub fn countdown(ms: i64, now: i64) -> String {
     let s = ((ms - now) / 1000).max(0);
     match s {
-        0..=59 => "under a minute".into(),
-        60..=3_599 => format!("{}m", (s + 30) / 60),
-        3_600..=86_399 => format!("{}h {}m", s / 3_600, (s % 3_600) / 60),
-        _ => format!("{}d {}h", s / 86_400, (s % 86_400) / 3_600),
+        0..=59 => t!("time-left-under-a-minute"),
+        60..=3_599 => t!("time-minutes", count = (s + 30) / 60),
+        3_600..=86_399 => t!(
+            "time-left-hours",
+            hours = s / 3_600,
+            minutes = (s % 3_600) / 60
+        ),
+        _ => t!(
+            "time-left-days",
+            days = s / 86_400,
+            hours = (s % 86_400) / 3_600
+        ),
     }
 }
 
@@ -131,7 +199,7 @@ pub fn morning<Tz: TimeZone>(now: &DateTime<Tz>, days: i64) -> Option<DateTime<T
 
 #[cfg(test)]
 mod tests {
-    use super::{countdown, morning, reset_clock, short_date};
+    use super::{countdown, in_a_sentence, morning, reset_clock, short_date};
     use chrono::{
         DateTime, FixedOffset, MappedLocalTime, NaiveDate, NaiveDateTime, Offset, TimeZone,
     };
@@ -147,6 +215,15 @@ mod tests {
     fn fmt(t: Option<DateTime<FixedOffset>>) -> String {
         t.map(|t| t.format("%Y-%m-%d %H:%M %:z").to_string())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_time_in_a_sentence_says_how_long_ago_or_the_day() {
+        let ago = |s: i64| in_a_sentence(trek_core::store::now_ms() - s * 1000);
+        assert_eq!(ago(5), "just now");
+        assert_eq!(ago(4 * 60), "4m ago");
+        assert_eq!(ago(3 * 3_600), "3h ago");
+        assert!(ago(30 * 86_400).starts_with("on "));
     }
 
     #[test]

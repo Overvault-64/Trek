@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use trek_core::plugins::{self as core, Manifest, Plugin, Problem, Slot, State};
+use trek_i18n::t;
 
 /// A running plugin's slot tree, with whose it is.
 #[derive(Clone)]
@@ -1404,7 +1405,10 @@ pub fn sidebar_pages(ws: &Entity<Workspace>, cx: &App) -> Vec<AnyElement> {
     }
     let open = open_page_of(ws, cx);
     // Labelled as the sidebar labels its other groups.
-    let mut out = vec![crate::sidebar::look::section_label("Pages", None, cx).into_any_element()];
+    let mut out = vec![
+        crate::sidebar::look::section_label("section-pages", t!("sidebar-plugin-pages"), None, cx)
+            .into_any_element(),
+    ];
     for (plugin, page) in pages {
         let selected = open.as_ref() == Some(&(plugin.clone(), page.id.clone()));
         let ws = ws.clone();

@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// Bots on `link`, from wherever they're opened (Settings, the Bots place): the one spot that
+/// picks their screen by what the computer serves (`HostLink.botChats`). One from before
+/// `bot_chats` gets the page below, and is never asked for a chat or a bot's page.
+struct BotsPlace: View {
+    var link: HostLink
+
+    var body: some View {
+        if link.botChats {
+            BotsHome(link: link).id(link.id)
+        } else {
+            BotsView(link: link)
+        }
+    }
+}
+
 /// The Mac's sidebar › Bots, as Settings has it: every bot with how it stands, each one's page
 /// (on and off, its key again, take over, remove), and Add: one of Trek's own, or one connected
 /// from another platform. Asked of `link`, and asked again while something is under way.

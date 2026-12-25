@@ -32,6 +32,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use trek_core::store::{Item, Section, Thread, ToolStatus, now_ms};
 use trek_core::{AgentId, RunState};
+use trek_i18n::Said;
 use trek_remote as tr;
 
 mod agent_sign_in;
@@ -3538,6 +3539,15 @@ fn clip_text(text: &str) -> String {
     clip_text_to(text, MAX_PHONE_ITEM_TEXT)
 }
 
+/// A notice or an error with the message it came from, which another Trek shows in its own
+/// language, when both fit: else its text alone, cut to fit.
+fn clip_said(said: &Said) -> Said {
+    match serde_json::to_vec(said) {
+        Ok(json) if json.len() <= MAX_PHONE_ITEM_TEXT => said.clone(),
+        _ => clip_text(said).into(),
+    }
+}
+
 /// Keep a string within its JSON budget: escaping quotes, slashes and control characters counts.
 fn clip_text_to(text: &str, limit: usize) -> String {
     let encoded = |c: char| match c {
@@ -3629,7 +3639,7 @@ fn item_body(
                     card: cards::remote_card(key, &card),
                 },
                 _ => tr::ItemBody::Notice {
-                    text: clip_text(&crate::pr_card::summary(detail)),
+                    text: clip_text(&crate::pr_card::summary(detail)).into(),
                     paper: None,
                 },
             }
@@ -3644,7 +3654,8 @@ fn item_body(
                         .as_ref()
                         .map(crate::paper_card::summary)
                         .unwrap_or_else(|| "Worked in Paper".to_string()),
-                ),
+                )
+                .into(),
                 paper: card.as_ref().map(cards::paper_shown),
             }
         }
@@ -3693,11 +3704,11 @@ fn item_body(
             verified: thread_parity::verified(&live.items, ix, probe),
         },
         Item::Notice { text } => tr::ItemBody::Notice {
-            text: clip_text(text),
+            text: clip_said(text),
             paper: None,
         },
         Item::Error { text } => tr::ItemBody::Error {
-            text: clip_text(text),
+            text: clip_said(text),
         },
         Item::Limit {
             text, resets_at, ..
@@ -3731,7 +3742,7 @@ fn thread_link(ws: &Workspace, row_id: &str, detail: &str) -> tr::ItemBody {
     use trek_core::lineage::Link;
     let Some(row) = LineageRow::read(ws, row_id, detail) else {
         return tr::ItemBody::Notice {
-            text: clip_text(detail),
+            text: clip_text(detail).into(),
             paper: None,
         };
     };
@@ -3758,7 +3769,8 @@ fn thread_link(ws: &Workspace, row_id: &str, detail: &str) -> tr::ItemBody {
     }
 }
 
-/// What the phone says about a secret's card: its name, and where to answer it.
+/// What the phone says about a secret's card: its name, and where to answer it. English alone, as
+/// `server_elsewhere` is: `secret_closed`, `server_closed` and `machines` read them by their words.
 fn secret_elsewhere(name: &str) -> String {
     format!(
         "Needs {name}. Enter it on {}.",
@@ -3848,12 +3860,12 @@ fn request_cards(ws: &Workspace, id: &str) -> Vec<(String, tr::ItemBody)> {
                 },
                 // Nothing to answer here: a secret is typed on the computer, into its own card.
                 Some(trek_agents::Prompt::Secret { name, .. }) => tr::ItemBody::Notice {
-                    text: secret_elsewhere(name),
+                    text: secret_elsewhere(name).into(),
                     paper: None,
                 },
                 // Its card comes from the thread's row (`ThreadSummary::server`).
                 Some(trek_agents::Prompt::Server(form)) => tr::ItemBody::Notice {
-                    text: server_elsewhere(form),
+                    text: server_elsewhere(form).into(),
                     paper: None,
                 },
             };
@@ -4088,7 +4100,7 @@ fn resolved(mut body: tr::ItemBody, answer: Option<tr::AnswerResponse>) -> tr::I
         // A secret's card (`secret_elsewhere`): it no longer asks for anything.
         (tr::ItemBody::Notice { text, .. }, _) => {
             if let Some(closed) = secret_closed(text).or_else(|| server_closed(text)) {
-                *text = closed;
+                *text = closed.into();
             }
         }
         _ => {}

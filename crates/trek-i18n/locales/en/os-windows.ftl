@@ -5,3 +5,4 @@
 -this-computer = this PC
 -the-computer = the PC
 -tray-icon = system tray icon
+-credential-store = Windows Credential Manager

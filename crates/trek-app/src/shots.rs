@@ -1569,13 +1569,19 @@ async fn artifacts(
                     .timer(Duration::from_millis(250))
                     .await;
             }
+            // The page's own error, so a failed run says what failed in it.
+            let details = main
+                .update(cx, |_, window, cx| {
+                    crate::artifact::page_details(window, cx)
+                })?
+                .unwrap_or_default();
             anyhow::ensure!(
                 if want == "nothing" {
                     got == (true, "")
                 } else {
                     got.1.contains(want)
                 },
-                "artifacts says {want}: loaded {}, and the line under it is {:?}",
+                "artifacts says {want}: loaded {}, and the line under it is {:?}; the page said {details:?}",
                 got.0,
                 got.1
             );
@@ -2936,11 +2942,10 @@ fn item_bytes(item: &trek_core::store::Item) -> usize {
         Item::User { text, images, .. } => {
             text.len() + images.iter().map(String::len).sum::<usize>()
         }
-        Item::Assistant { text }
-        | Item::Reasoning { text }
-        | Item::Notice { text }
-        | Item::Error { text }
-        | Item::Limit { text, .. } => text.len(),
+        Item::Assistant { text } | Item::Reasoning { text } | Item::Limit { text, .. } => {
+            text.len()
+        }
+        Item::Notice { text } | Item::Error { text } => text.len(),
         Item::Tool {
             id,
             title,

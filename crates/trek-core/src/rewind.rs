@@ -2,7 +2,7 @@
 //! of a transcript a turn covers, how the agent's next session gets back to the right point, and
 //! the recap a session gets when its agent can't.
 
-use crate::store::{INTERRUPTED_BY_QUIT, Item, ResumePoint};
+use crate::store::{INTERRUPTED, INTERRUPTED_BY_QUIT, Item, ResumePoint};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -84,7 +84,7 @@ pub fn turn_start(items: &[Item], end: usize) -> Option<usize> {
 pub fn ends_turn(item: &Item) -> bool {
     match item {
         Item::TurnEnd { .. } | Item::Error { .. } | Item::Limit { .. } => true,
-        Item::Notice { text } => text == "Interrupted" || text == INTERRUPTED_BY_QUIT,
+        Item::Notice { text } => text == INTERRUPTED || text == INTERRUPTED_BY_QUIT,
         _ => false,
     }
 }
@@ -221,7 +221,8 @@ fn user_line(item: &Item, max: usize) -> String {
     let Item::User { text, images, .. } = item else {
         return String::new();
     };
-    let said = crate::bots::muse_control::shortened(text, max);
+    let text = crate::quotes::readable(text);
+    let said = crate::bots::muse_control::shortened(&text, max);
     let mut e = format!("User: {}", said.unwrap_or_else(|| clip(text.trim(), max)));
     if !images.is_empty() {
         e.push_str(&format!(
@@ -448,6 +449,13 @@ mod tests {
         ];
         assert_eq!(turn_start(&items, 3), Some(0));
         assert_eq!(turn_start(&[said("woke up"), end()], 1), None);
+        // The catalog's words for a cut turn are the ones it's told by.
+        for text in [
+            crate::store::interrupted(),
+            crate::store::interrupted_by_quit(),
+        ] {
+            assert!(ends_turn(&Item::Notice { text }));
+        }
     }
 
     #[test]
@@ -576,6 +584,14 @@ mod tests {
                 r
             );
         }
+    }
+
+    #[test]
+    fn recaps_keep_the_selected_words_above_the_question() {
+        let message = "<conversation-quote>\n>From: assistant\n>Before: first\n> selected words\n</conversation-quote>\n\nWhy?";
+        let r = recap(&[user(message)], None);
+        assert!(r.contains("> selected words\n\nWhy?"), "{r}");
+        assert!(!r.contains("conversation-quote"));
     }
 
     #[test]

@@ -206,7 +206,7 @@ struct IntegrationRows: View {
     var body: some View {
         if link.serves(.bots) {
             NavigationLink {
-                BotsView(link: link)
+                BotsPlace(link: link)
             } label: {
                 SettingsLabel(title: onMachine ? "Bots on \(MachineTag.short(link.name))" : "Bots",
                               subtitle: IntegrationKind.bots.summary, symbol: IntegrationKind.bots.symbol)

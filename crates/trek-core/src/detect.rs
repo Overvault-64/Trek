@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
+use trek_i18n::{Said, said};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Availability {
@@ -401,7 +402,7 @@ const CMD_LINE_MAX: usize = 8191;
 pub fn batch_args_problem(
     program: &Path,
     args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
-) -> Option<String> {
+) -> Option<Said> {
     if !runs_through_cmd(program) {
         return None;
     }
@@ -424,20 +425,28 @@ pub fn script_name(program: &Path) -> String {
 pub fn batch_script_problem(
     program: &Path,
     args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
-) -> Option<String> {
+) -> Option<Said> {
     let name = script_name(program);
     let mut len = program.as_os_str().to_string_lossy().encode_utf16().count();
     for (n, arg) in args.into_iter().enumerate() {
         let arg = arg.as_ref().to_string_lossy();
         if arg.contains(['\r', '\n']) {
-            return Some(format!(
-                "{name} is a batch script, which Windows runs through cmd.exe, and cmd.exe can't be given an argument with a line break in it (argument {} has one).",
-                n + 1
+            return Some(said!(
+                "error-batch-line-break",
+                script = name,
+                argument = n + 1
             ));
         }
         len += 1 + arg.encode_utf16().count();
     }
-    (len > CMD_LINE_MAX).then(|| format!("{name} is a batch script, which Windows runs through cmd.exe, and its command line would be {len} characters, over cmd.exe's limit of {CMD_LINE_MAX}."))
+    (len > CMD_LINE_MAX).then(|| {
+        said!(
+            "error-batch-too-long",
+            script = name,
+            length = len,
+            limit = CMD_LINE_MAX
+        )
+    })
 }
 
 /// Whether `command` is a bare name to look up on the PATH (`npx`, `my-agent`), rather than a path
@@ -891,7 +900,7 @@ pub fn added_agent(a: &crate::registry::AddedAgent) -> DetectedAgent {
         } else {
             Availability::NotInstalled
         },
-        install_hint: path.is_none().then(|| a.missing()),
+        install_hint: path.is_none().then(|| a.missing().into()),
         path,
         version: a.version.clone(),
         models: vec![],

@@ -141,6 +141,8 @@ pub struct Composer {
     voice_focus: FocusHandle,
     /// Where the text on screen belongs (`Attaching::target`): a thread, or a new one in a project.
     draft_key: String,
+    quotes: Vec<trek_core::quotes::Quote>,
+    removed_quotes: Vec<RemovedQuote>,
     /// The prompt's placeholder as last set (`placeholder`).
     placeholder: std::borrow::Cow<'static, str>,
     /// The prediction after the caret (`predict`).
@@ -157,10 +159,18 @@ pub struct Composer {
 #[derive(Default)]
 struct Draft {
     history: Option<InputHistory>,
+    removed_quotes: Vec<RemovedQuote>,
     text: String,
     cursor: usize,
     images: Vec<PathBuf>,
     restate: bool,
+}
+
+struct RemovedQuote {
+    at: usize,
+    text: trek_core::quotes::Quote,
+    // Let the textarea undo any later typing before restoring a chip.
+    words: String,
 }
 
 /// A message of yours the composer holds to send again in its place.
@@ -525,6 +535,8 @@ impl Composer {
             voice_tasks: Vec::new(),
             voice_focus: cx.focus_handle(),
             draft_key: String::new(),
+            quotes: vec![],
+            removed_quotes: vec![],
             placeholder: placeholder(None, Prompt::Plain),
             prediction: Default::default(),
             drafts: Default::default(),
@@ -623,7 +635,7 @@ impl Composer {
         }
         // Files on the strip go as `@path` mentions after what's typed, as agents read them.
         let text = with_files(&state.read(cx).value(), &self.outbox.files);
-        if text.trim().is_empty() && self.outbox.paths.is_empty() {
+        if text.trim().is_empty() && self.outbox.paths.is_empty() && self.quotes.is_empty() {
             return;
         }
         // `/consult <models>: <message>` picks consultants (and sends, when there's a message).
@@ -674,6 +686,7 @@ impl Composer {
         };
         // With consultants picked, the agent is told to ask them first. Picks clear once it's
         // sent (unless pinned); a message that isn't sent keeps them, and comes back as written.
+        let text = crate::quotes::prepend(&self.quotes, text);
         let plain = text.clone();
         let restating =
             self.restate && !text.trim().is_empty() && !text.trim_start().starts_with('/');
@@ -758,6 +771,8 @@ impl Composer {
         self.sync_overlay(cx);
         let images = std::mem::take(&mut self.outbox.paths);
         self.outbox.files.clear();
+        self.quotes.clear();
+        self.removed_quotes.clear();
         // A queued follow-up being changed goes back in its place, not out.
         if self.send_queue_edit(&text, &images, window, cx) {
             self.note_unsent(cx);
@@ -975,6 +990,7 @@ impl Composer {
             self.cancel_machine_upload(cx);
         }
         let cursor = self.input.read(cx).cursor();
+        let removed_quotes = std::mem::take(&mut self.removed_quotes);
         let (text, images) = self.take_written(cx);
         let restate = std::mem::take(&mut self.restate);
         let old = std::mem::replace(&mut self.draft_key, key.clone());
@@ -985,10 +1001,11 @@ impl Composer {
                 ws.note_unsent(&scope, &old, &kept, attached, now, cx)
             });
         }
-        if !text.is_empty() || !images.is_empty() || restate {
+        if !text.is_empty() || !images.is_empty() || restate || !removed_quotes.is_empty() {
             self.drafts.borrow_mut().insert(
                 old,
                 Draft {
+                    removed_quotes,
                     history: Some(self.input.update(cx, |input, _| input.take_history())),
                     text,
                     cursor,
@@ -1011,6 +1028,7 @@ impl Composer {
     fn restore_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.restate = draft.restate;
         self.put_back(&draft.text, draft.images, Some(draft.cursor), window, cx);
+        self.removed_quotes = draft.removed_quotes;
         if let Some(history) = draft.history {
             self.input
                 .update(cx, |input, _| input.restore_history(history));
@@ -1038,7 +1056,10 @@ impl Composer {
     /// Bring in what's been put away for the thread on screen, when the prompt is empty: the
     /// thread came here from the pane beside, whose composer put it away as this one looked.
     pub fn take_up_parked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.input.read(cx).value().is_empty() || !self.outbox.is_empty() {
+        if !self.input.read(cx).value().is_empty()
+            || !self.outbox.is_empty()
+            || !self.quotes.is_empty()
+        {
             return;
         }
         let Some(draft) = self.drafts.borrow_mut().remove(&self.draft_key) else {
@@ -1127,7 +1148,11 @@ impl Composer {
         let (title, detail, tint) = match (&offer.state, offer.turn.waiting) {
             (ResumeState::Going, _) => return None,
             (ResumeState::Resuming, _) => ("Resuming…", how, theme.muted_foreground),
-            (ResumeState::Failed(why), _) => ("Couldn't resume", why.clone(), palette::failed(cx)),
+            (ResumeState::Failed(why), _) => (
+                "Couldn't resume",
+                why.shown().into_owned(),
+                palette::failed(cx),
+            ),
             (ResumeState::Offered, true) => (
                 "Waiting for you when Trek closed",
                 offer.turn.asked.clone().unwrap_or_else(|| {
@@ -1877,7 +1902,7 @@ impl Composer {
         let when = |at: i64| {
             let clock = crate::time::reset_clock(at, now);
             if compact || offered {
-                clock
+                clock.into()
             } else {
                 format!("{clock} (in {})", crate::time::countdown(at, now))
             }
@@ -2960,6 +2985,8 @@ impl Composer {
         }
         let (text, restate) = trek_core::restate::split_restate(text);
         self.restate |= restate;
+        let (quotes, text) = crate::quotes::split(text);
+        self.quotes.extend(quotes);
         // Files it went with go back on the strip.
         let (text, files) = trek_core::media::split_attached(text, std::path::Path::exists);
         if !text.is_empty() {
@@ -3060,12 +3087,17 @@ impl Composer {
     /// What's in the prompt as it's kept or sent: what's typed, with the strip's files mentioned
     /// after it, as agents, the transcript, the queue and drafts have them.
     fn written(&self, cx: &App) -> String {
-        with_files(&self.input.read(cx).value(), &self.outbox.files)
+        crate::quotes::prepend(
+            &self.quotes,
+            with_files(&self.input.read(cx).value(), &self.outbox.files),
+        )
     }
 
     /// `written`, and the images, taken out of the strip (what's typed stays).
     pub(crate) fn take_written(&mut self, cx: &App) -> (String, Vec<PathBuf>) {
         let written = self.written(cx);
+        self.quotes.clear();
+        self.removed_quotes.clear();
         self.outbox.files.clear();
         (written, std::mem::take(&mut self.outbox.paths))
     }
@@ -3081,6 +3113,9 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (quotes, text) = crate::quotes::split(text);
+        self.quotes = quotes;
+        self.removed_quotes.clear();
         let (words, files) = trek_core::media::split_attached(text, std::path::Path::exists);
         self.outbox.paths = images;
         self.outbox.files = files;
@@ -3484,6 +3519,55 @@ impl Composer {
             // A new line, which the textarea would make: it carries a list on instead.
             cx.stop_propagation();
         }
+    }
+
+    pub(crate) fn add_quote(
+        &mut self,
+        quote: trek_core::quotes::Quote,
+        consult: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.follow_route(window, cx);
+        self.quotes.push(quote);
+        self.note_unsent(cx);
+        self.focus(window, cx);
+        if consult {
+            self.consult_open = true;
+            self.sync_overlay(cx);
+        }
+        cx.notify();
+    }
+
+    fn quote_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        h_flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .px(px(14.))
+            .pt(px(10.))
+            .children(self.quotes.iter().enumerate().map(|(i, quote)| {
+                let remove = crate::quotes::remove_button(i, cx).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        if i < this.quotes.len() {
+                            this.removed_quotes.push(RemovedQuote {
+                                at: i,
+                                text: this.quotes.remove(i),
+                                words: this.input.read(cx).value().to_string(),
+                            });
+                            this.note_unsent(cx);
+                            this.focus(window, cx);
+                            cx.notify();
+                        }
+                    },
+                ));
+                crate::quotes::chip(
+                    ("draft-quote", i),
+                    quote,
+                    Some(remove.test_support().into_any_element()),
+                    cx,
+                )
+            }))
+            .into_any_element()
     }
 
     fn attachment_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -5323,6 +5407,7 @@ impl Render for Composer {
         let theme = cx.theme().clone();
         let empty = self.input.read(cx).value().trim().is_empty()
             && self.outbox.is_empty()
+            && self.quotes.is_empty()
             && self.outbox.saving == 0;
         // Stop also ends sub-agents still at work after their parent's turn, unless there's a
         // message to send: the parent is free to take it.
@@ -5898,6 +5983,7 @@ impl Render for Composer {
             .when_some(missing, |el, (wt, id)| el.child(self.missing_worktree(&wt, id, cx)))
             .children(self.edit_banner(cx))
             .children(self.attachment_strip(cx))
+            .when(!self.quotes.is_empty(), |el| el.child(self.quote_strip(cx)))
             .child(div().id("composer-text").test_support().when(self.voice.phase == voice::Phase::Sending, |el| el.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.voice_step(voice::Event::Cancel, window, cx)))).px(px(if self.voice.active() { look::PAD } else { look::PAD - look::INPUT_INSET })).pt(px(if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. })).text_size(rems(look::TEXT)).when(self.voice.active(), |el| el.pb(px(6.))).when(self.voice.phase == voice::Phase::Sending, |el| el.pb(px(2.))).map(|el| if self.voice.active() { el.child(self.voice_preview(window, cx)) } else { el.relative().when_some(crate::themes::look(cx).prompt.clone(), |el, mark| el.pl(px(look::PROMPT)).child(look::prompt_mark(mark, if is_draft || session || !self.outbox.is_empty() || self.editing.is_some() { look::PAD - 7. } else { 2. }, cx))).child(Textarea::new(&self.input).aria_label("Message").appearance(false).text_size(rems(look::TEXT)).token(|token, _, cx| {
                 // An accepted `/` command or skill: plain blue text, no pill.
                 div().text_color(crate::palette::token(cx)).child(token.token().label().clone())
@@ -6213,6 +6299,21 @@ impl Render for Composer {
             .pb(px(if is_draft { 0. } else { 12. }))
             .child(measure_height)
             .key_context("Composer")
+            .capture_action(
+                cx.listener(|this, _: &gpui_kit::component::input::Undo, _, cx| {
+                    if this
+                        .removed_quotes
+                        .last()
+                        .is_some_and(|q| q.words == this.input.read(cx).value().as_str())
+                    {
+                        cx.stop_propagation();
+                        let q = this.removed_quotes.pop().unwrap();
+                        this.quotes.insert(q.at.min(this.quotes.len()), q.text);
+                        this.note_unsent(cx);
+                        cx.notify();
+                    }
+                }),
+            )
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // ⌥↩ sends the other way from the default while a turn runs (steer ⇄ queue).
                 let k = &ev.keystroke;
@@ -6500,15 +6601,15 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                     .gap(px(12.))
                     .text_size(to_rems(text::META))
                     .font_medium()
-                    .child(div().flex_1().child(m.name.clone()))
-                    .child(m.amount.clone()),
+                    .child(div().flex_1().child(m.name.shown().into_owned()))
+                    .child(m.amount.shown().into_owned()),
             )
             .children(m.rows.iter().map(|r| {
                 h_flex()
                     .gap(px(8.))
                     .text_size(to_rems(text::META))
                     .text_color(muted)
-                    .child(div().w(px(76.)).child(r.kind))
+                    .child(div().w(px(76.)).child(r.kind.shown().into_owned()))
                     .child(
                         div()
                             .w(px(44.))
@@ -6519,8 +6620,8 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                     .child(
                         div().pl(px(4.)).child(
                             r.rate
-                                .clone()
-                                .map(|r| format!("× {r}"))
+                                .as_ref()
+                                .map(|r| format!("× {}", r.shown()))
                                 .unwrap_or_else(|| "—".into()),
                         ),
                     )
@@ -6538,14 +6639,14 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                     div()
                         .text_size(to_rems(text::LABEL))
                         .font_medium()
-                        .child(b.headline.clone()),
+                        .child(b.headline.shown().into_owned()),
                 )
-                .when_some(b.billing.clone(), |el, l| {
+                .when_some(b.billing.as_ref(), |el, l| {
                     el.child(
                         div()
                             .text_size(to_rems(text::META))
                             .text_color(muted)
-                            .child(l),
+                            .child(l.shown().into_owned()),
                     )
                 }),
         )
@@ -6564,9 +6665,9 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                 v_flex()
                     .gap(px(2.))
                     .text_size(to_rems(text::META))
-                    .when_some(b.subs.clone(), |el, s| el.child(s))
-                    .when_some(b.unpriced.clone(), |el, u| {
-                        el.child(div().text_color(muted).child(u))
+                    .when_some(b.subs.as_ref(), |el, s| el.child(s.shown().into_owned()))
+                    .when_some(b.unpriced.as_ref(), |el, u| {
+                        el.child(div().text_color(muted).child(u.shown().into_owned()))
                     }),
             )
         })
@@ -6579,7 +6680,7 @@ fn cost_breakdown(b: &crate::cost::Breakdown, cx: &App) -> AnyElement {
                     .border_color(rule)
                     .text_size(to_rems(text::META))
                     .text_color(muted)
-                    .children(b.sources.iter().cloned()),
+                    .children(b.sources.iter().map(|s| s.shown().into_owned())),
             )
         })
         .into_any_element()

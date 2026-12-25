@@ -242,7 +242,7 @@ fn turns_a_watcher_wakes_the_agent_for_raise_one_alert_a_while() {
             vec![
                 trek_agents::AgentEvent::TextDelta(text.into()),
                 trek_agents::AgentEvent::TurnComplete {
-                    error: error.map(str::to_string),
+                    error: error.map(Into::into),
                 },
             ]
         };
@@ -1082,7 +1082,7 @@ fn sub_agents_out_in_the_background_when_trek_quit_end_with_it() {
         ] {
             assert!(items.iter().any(|i| matches!(i, Item::Tool { id, status: ToolStatus::Interrupted, .. } if id == "agent-1")), "{items:?}");
             assert!(
-                matches!(items.last(), Some(Item::Notice { text }) if text == trek_app::workspace::ORPHANS_ENDED),
+                matches!(items.last(), Some(Item::Notice { text }) if text == "Work left running in the background stopped when Trek closed"),
                 "{items:?}"
             );
         }

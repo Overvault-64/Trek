@@ -48,6 +48,7 @@ pub mod plugins;
 pub mod pricing;
 pub mod procs;
 pub mod queue;
+pub mod quotes;
 pub mod recover;
 pub mod registry;
 pub mod repo_facts;

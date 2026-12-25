@@ -50,6 +50,7 @@ use trek_core::study::progress::{Day, Strength};
 use trek_core::study::review::{Counts, Memory};
 use trek_core::study::tasks::{self, Column, DayPlan};
 use trek_core::study::{self, Intro, Kind, Session, Source, Topic};
+use trek_i18n::t;
 
 use crate::assets::Lucide as L;
 
@@ -2600,6 +2601,20 @@ fn entry_icon(kind: EntryKind) -> L {
         EntryKind::Podcast => L::Headphones,
         EntryKind::Video => L::Video,
         EntryKind::Book => L::BookOpen,
+    }
+}
+
+/// What a kind of session is called on screen; its titles hold the English one (`Kind::label`).
+pub fn kind_name(kind: Kind) -> String {
+    match kind {
+        Kind::Learn => t!("study-kind-learn"),
+        Kind::Practice => t!("study-kind-practice"),
+        Kind::Quiz => t!("study-kind-quiz"),
+        Kind::Solve => t!("study-kind-solve"),
+        Kind::Research => t!("study-kind-research"),
+        Kind::Read => t!("study-kind-read"),
+        Kind::Book => t!("study-kind-book"),
+        Kind::Lesson => t!("study-kind-lesson"),
     }
 }
 

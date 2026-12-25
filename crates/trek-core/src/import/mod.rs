@@ -517,6 +517,8 @@ const SOURCE_TITLE_MAX: usize = 80;
 /// A thread title from the first thing the user said: injected context dropped, markdown and
 /// image references removed, first line only, cut to about 60 characters on a word boundary.
 pub fn title_from(text: &str) -> String {
+    let topic = crate::quotes::topic(text);
+    let text = topic.as_ref();
     user_text(text)
         .and_then(|t| shorten(&t))
         .or_else(|| shorten(text))

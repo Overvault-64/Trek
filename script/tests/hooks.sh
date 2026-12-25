@@ -25,6 +25,7 @@ cat > "$WORK/bin/cargo" <<'EOF'
 #!/bin/sh
 echo "cargo $*" >> "$CALLS"
 echo "cargo $* jobs=${CARGO_BUILD_JOBS:-unset} incremental=${CARGO_INCREMENTAL:-unset}"
+[ -z "${FAKE_CARGO_SAYS:-}" ] || echo "debug=${CARGO_PROFILE_DEV_DEBUG:-unset} target=${CARGO_TARGET_DIR:-unset}"
 if [ -n "${FAKE_CARGO_UNTIL:-}" ]; then
   while [ ! -e "$FAKE_CARGO_UNTIL" ]; do sleep 0.2; done
 fi
@@ -33,8 +34,11 @@ EOF
 chmod +x "$WORK/bin/cargo"
 export CALLS="$WORK/calls" TREK_CARGO_LOCK="$WORK/build.lock"
 export PATH="$WORK/bin:$PATH"
-unset CI CARGO_BUILD_JOBS CARGO_INCREMENTAL TREK_CARGO_MIN_FREE_GB TREK_CARGO_LOCK_WAIT CARGO_TARGET_DIR TREK_PRE_PUSH_FULL
+unset CI CARGO_BUILD_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG TREK_CARGO_MIN_FREE_GB TREK_CARGO_LOCK_WAIT CARGO_TARGET_DIR TREK_PRE_PUSH_FULL
+export TREK_SHARED_TARGET="$WORK/shared-target"   # never this Mac's own
 locked="$ROOT/script/cargo-locked"
+# A checkout of its own to stand in: own-sources.py notes, and touches, the files of the one it is in.
+mkdir -p "$WORK/plain" && git -C "$WORK/plain" init -q
 if command -v lockf >/dev/null 2>&1 || command -v flock >/dev/null 2>&1; then locks=yes; else locks=no; fi
 echo "      (a lock to take here: $locks)"
 building() { # a build named $1 takes the lock and keeps it until `built`
@@ -47,11 +51,22 @@ building() { # a build named $1 takes the lock and keeps it until `built`
 built() { : > "$WORK/built"; wait "$build"; }
 
 # --- script/cargo-locked
-cd "$ROOT"
+cd "$WORK/plain"
 if [ "$locks" = yes ]; then
   same "cargo gets its arguments and the shared machine's settings" "$("$locked" check -p trek-words)" "cargo check -p trek-words jobs=6 incremental=0"
   same "settings already made are kept" "$(CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=1 "$locked" build)" "cargo build jobs=2 incremental=1"
   same "in CI the jobs are the runner's own" "$(CI=true "$locked" build)" "cargo build jobs=unset incremental=0"
+  says() { FAKE_CARGO_SAYS=1 "$locked" "$@" | tail -1; }
+  if [ "$(uname -s)" = Darwin ]; then into="$TREK_SHARED_TARGET"; else into=unset; fi
+  same "tests go without debug info, into the folder checkouts share on a Mac" "$(says test -p trek-words)" "debug=0 target=$into"
+  same "so do check and clippy, a toolchain named first too" "$(says check; says +nightly clippy)" "debug=0 target=$into
+debug=0 target=$into"
+  same "and a flag's own value isn't taken for the command" "$(says --config a.toml --color never test; says --config=a.toml -Z x check)" "debug=0 target=$into
+debug=0 target=$into"
+  same "a build keeps its line tables" "$(says build)" "debug=unset target=$into"
+  same "a folder and a level already named are kept" "$(CARGO_TARGET_DIR="$WORK/mine" CARGO_PROFILE_DEV_DEBUG=1 says test)" "debug=1 target=$WORK/mine"
+  same "and CI's builds are as they were" "$(CI=true says test)" "debug=unset target=unset"
+  same "a release build keeps its symbols in target" "$(TREK_RELEASE_BUILD=1 "$ROOT/script/lib/target-dir.sh")" target
   has "a full disk is refused, and says how to make room" "$(TREK_CARGO_MIN_FREE_GB=1000000 "$locked" build 2>&1)" "trim first (./bin/agent-cli disk)"
   same "with no build" "$(TREK_CARGO_MIN_FREE_GB=1000000 "$locked" build >/dev/null 2>&1; echo $?)" 1
   same "but not in CI, whose runners are small" "$(CI=true TREK_CARGO_MIN_FREE_GB=1000000 "$locked" build >/dev/null 2>&1; echo $?)" 0
@@ -143,13 +158,25 @@ EOF
   same "and is built next in its own" "$(in_shared a one)" "one=a4 "
   (cd "$WORK/b" && CARGO_TARGET_DIR="$WORK/shared" "$WORK/fresh/cargo" two >/dev/null; echo b2 > crates/two/lib.rs; CARGO_TARGET_DIR="$WORK/shared" "$WORK/fresh/cargo" two >/dev/null)
   same "nor is what cargo built by itself taken for this one's" "$(in_shared a two)" "two=same "
+  cp "$ROOT/script/lib/keep-built.sh" "$WORK/a/script/lib/"
+  # In subshells: sh keeps what is set before a function for what comes after it.
+  (export TREK_BUILT_TO="$WORK/kept" TREK_BUILT=one.text; in_shared a one >/dev/null)
+  (in_shared b one >/dev/null)
+  same "what a build is asked to keep stays its own when the next replaces it" "$(cat "$WORK/kept/one.text" "$WORK/shared/one.text" | tr '\n' ' ')" "a4 b1 "
+  (export TREK_BUILT_TO="$WORK/none" TREK_BUILT=missing; in_shared a one >/dev/null 2>&1)
+  same "and one that isn't there is a failure" "$?" 1
+  same "as a failed build is, which keeps nothing" "$(TREK_BUILT_TO="$WORK/none" TREK_BUILT=one.text FAKE_CARGO_EXIT=101 "$locked" build >/dev/null 2>&1; echo $?; ls "$WORK/none")" 101
   same "cargo's exit is still the script's" "$(CARGO_TARGET_DIR="$WORK/shared" FAKE_CARGO_EXIT=101 "$locked" test >/dev/null 2>&1; echo $?)" 101
 fi
 
 # --- script/hooks/pre-push. Its site check is python3's: a stand-in says yes, the hook's order is
 # what is under test.
 mkdir -p "$WORK/hookbin"
-printf '#!/bin/sh\necho "python3 $*" >> "$CALLS"\n' > "$WORK/hookbin/python3"
+cat > "$WORK/hookbin/python3" <<'EOF'
+#!/bin/sh
+case "$1" in */own-sources.py) shift; exec "$@" ;; esac   # what cargo-locked starts cargo through
+echo "python3 $*" >> "$CALLS"
+EOF
 chmod +x "$WORK/hookbin/python3"
 hook() { (PATH="$WORK/hookbin:$PATH" TREK_CARGO_LOCK_WAIT=1 "$ROOT/script/hooks/pre-push" origin https://example.invalid/trek.git); }
 zeros=0000000000000000000000000000000000000000

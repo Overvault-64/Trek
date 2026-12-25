@@ -1,0 +1,443 @@
+import SwiftUI
+
+/// Bots on a computer that serves them as chats: who needs you first, each with what it's doing
+/// or said last, and a tap opens its chat. With one bot the screen is that bot's chat; with none
+/// it says what a bot is and how to make one.
+struct BotsHome: View {
+    var link: HostLink
+    @Environment(AppModel.self) private var model
+    @State private var open: Opened?
+    /// The bot whose page is up, from a row's menu.
+    @State private var paging: Opened?
+    @State private var adding: Adding?
+    @State private var museOpen = false
+    @State private var removing: BotRow?
+
+    struct Opened: Hashable, Identifiable {
+        var id: String
+    }
+
+    /// Making a bot of Trek's own, or adding one that lives elsewhere already.
+    enum Adding: Hashable, Identifiable {
+        case new, elsewhere
+        var id: Self { self }
+    }
+
+    /// `-TrekBotShows new` opened New bot, once.
+    private static var shown = false
+
+    /// The computer's bots, as every screen that shows one reads them.
+    private var feed: BotsFeed { model.botsFeed(on: link) }
+
+    var body: some View {
+        content
+            .task { await feed.run(model) }
+            .asksAgainOnConnect(link) { feed.ask(model) }
+            .navigationDestination(item: $open) { BotChatScreen(link: link, feed: feed, botId: $0.id) }
+            .sheet(item: $paging) { BotPageSheet(link: link, feed: feed, botId: $0.id) }
+            .navigationDestination(item: $adding) { adding in
+                if let list = feed.list {
+                    switch adding {
+                    case .new: NewBotView(link: link, list: list) { made($0, $1) }
+                    case .elsewhere: AddBotView(link: link, list: list, own: false) { feed.take($0) }
+                    }
+                }
+            }
+            .navigationDestination(isPresented: $museOpen) {
+                MuseView(link: link, list: Binding(get: { feed.list }, set: { if let list = $0 { feed.take(list) } }))
+            }
+            .confirmationDialog(removing.map { "Remove \($0.name)?" } ?? "",
+                                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+                if let bot = removing {
+                    Button("Remove", role: .destructive) { remove(bot) }
+                }
+            } message: {
+                Text(removing?.isTrekOwn == true ? "Its threads stay, as any thread." : "Trek forgets it and its key. It stays where it lives.")
+            }
+            .onAppear {
+                // For a picture of one chat: `-TrekBot <id>` opens it.
+                if open == nil, let id = Launch.bot { open = Opened(id: id) }
+                if adding == nil, Launch.botShows == "new", !Self.shown {
+                    Self.shown = true
+                    adding = .new
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let list = feed.list {
+            let order = feed.order
+            if order.sorted.isEmpty, list.muse == nil {
+                BotsEmpty(link: link, new: { adding = .new }, elsewhere: { adding = .elsewhere })
+            } else if order.sorted.count == 1, list.muse == nil, let only = order.sorted.first {
+                // One bot: its chat is the screen, and "New bot" is in its bar and its page.
+                BotChatScreen(link: link, feed: feed, botId: only.id, add: { adding = .new })
+                    .id(only.id)
+            } else {
+                many(list, order)
+            }
+        } else {
+            MachineAsk(link: link, asking: "Asking \(link.name)…", ask: .bots) { feed.ask(model) }
+                .padding(.horizontal, 32)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Trek.background.ignoresSafeArea())
+                .navigationTitle("Bots")
+                .navigationSubtitle(link.name)
+                .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func many(_ list: BotsList, _ order: BotsOrder) -> some View {
+        List {
+            if let lead = order.lead {
+                row(lead, list) { BotLeadLabel(bot: lead, link: link) }
+            }
+            ForEach(order.rest) { bot in
+                row(bot, list) { BotListLabel(bot: bot, link: link) }
+            }
+            if let muse = list.muse {
+                Button { museOpen = true } label: {
+                    MuseRowLabel(muse: muse, link: link)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .botListRow()
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Trek.background)
+        .readableMargins()
+        .fadesUnderBottomBars()
+        // The computer went out of reach: the bots stay as they were last read, under its banner.
+        .safeAreaBar(edge: .top, spacing: 0) {
+            if link.away {
+                BotsAway(link: link)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .readableWidth(extra: 40)
+            }
+        }
+        .navigationTitle("Bots")
+        .navigationSubtitle(link.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { adding = .new } label: { NewBotLabel() }
+            }
+        }
+    }
+
+    /// A bot's row: a tap opens its chat; a swipe or a long press pauses or removes it.
+    private func row(_ bot: BotRow, _ list: BotsList, @ViewBuilder label: () -> some View) -> some View {
+        Button { open = Opened(id: bot.id) } label: {
+            label().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .botListRow()
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Remove", role: .destructive) { removing = bot }
+                .tint(Trek.failed)
+            if bot.canPause == true {
+                Button(bot.on ? "Pause" : "Resume") { pause(bot) }
+                    .tint(Trek.working)
+            }
+        }
+        .contextMenu {
+            Button("Open chat", systemImage: "bubble.left") { open = Opened(id: bot.id) }
+            Button("Its page", systemImage: "person.crop.square") { paging = Opened(id: bot.id) }
+            if bot.canPause == true {
+                Button(bot.on ? "Pause" : "Resume", systemImage: bot.on ? "pause" : "play") { pause(bot) }
+            }
+            Divider()
+            Button("Remove", systemImage: "trash", role: .destructive) { removing = bot }
+        }
+        .accessibilityHint("Opens its chat")
+    }
+
+    /// A bot was made: its chat is where to go next. With one bot the screen already is that chat.
+    private func made(_ list: BotsList, _ id: String?) {
+        feed.take(list)
+        adding = nil
+        guard let id, list.bots.count > 1 || list.muse != nil else { return }
+        Task {
+            // Once the page that made it has closed.
+            try? await Task.sleep(for: .milliseconds(550))
+            open = Opened(id: id)
+        }
+    }
+
+    private func pause(_ bot: BotRow) {
+        model.botAction(bot.on ? .pause(bot.id) : .resume(bot.id), on: link) { after in
+            if let after {
+                feed.take(after)
+                model.show(bot.on ? "Paused \(bot.name)" : "\(bot.name) is on again")
+            }
+        }
+    }
+
+    private func remove(_ bot: BotRow) {
+        model.botAction(.remove(bot.id), on: link) { after in
+            if let after {
+                feed.take(after)
+                model.show("Removed \(bot.name)")
+            }
+        }
+    }
+}
+
+private extension View {
+    /// A row of the bots' list: no lines, no ground of its own, the page's margins.
+    func botListRow() -> some View {
+        listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 18))
+    }
+}
+
+/// "New bot" in a bar, in words: a plus alone says "add" of anything.
+struct NewBotLabel: View {
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+            Text("New bot").font(.ui(.subheadline).weight(.medium))
+        }
+        .padding(.horizontal, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: Rows
+
+/// A bot's state and what it's at or said last, as one run of text.
+struct BotLineText: View {
+    var line: BotLine
+    /// A paused bot's line is quiet all through.
+    var quiet = false
+
+    private var tint: Color {
+        switch line.tone {
+        case .needs: Trek.needsYou
+        case .working: Trek.working
+        case .stopped: Trek.failed
+        case .quiet: Trek.muted
+        case .plain: quiet ? Trek.muted : Trek.foreground
+        }
+    }
+
+    var body: some View {
+        let rest = Text(verbatim: line.detail ?? "").foregroundStyle(line.fresh && !quiet ? Trek.foreground : Trek.muted)
+        if let state = line.state {
+            let word = Text(verbatim: state).fontWeight(.semibold).foregroundStyle(tint)
+            if line.detail == nil { word } else { Text("\(word)\(Text(verbatim: " · ").foregroundStyle(Trek.muted))\(rest)") }
+        } else {
+            rest
+        }
+    }
+}
+
+/// One bot in the list: its character, its name, when it last said something, and its line.
+struct BotListLabel: View {
+    var bot: BotRow
+    var link: HostLink
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let line = BotLine.of(bot)
+        let paused = bot.state == .paused
+        Group {
+            if typeSize.isAccessibilitySize {
+                // One thing a line: nothing is cut short but the last words.
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center) {
+                        BotCharacter(bot, link: link, size: 72, spoken: false).opacity(paused ? 0.5 : 1)
+                        Spacer(minLength: 8)
+                        if let when = line.when { Text(when).font(.ui(.footnote)).foregroundStyle(Trek.muted) }
+                    }
+                    name(paused)
+                    BotLineText(line: line, quiet: paused).font(.ui(.subheadline)).lineLimit(3)
+                }
+                .padding(.vertical, 10)
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    BotCharacter(bot, link: link, size: 56, spoken: false).opacity(paused ? 0.5 : 1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            name(paused)
+                            Spacer(minLength: 0)
+                            if let when = line.when { Text(when).font(.ui(.footnote)).foregroundStyle(Trek.muted) }
+                        }
+                        BotLineText(line: line, quiet: paused).font(.ui(.subheadline)).lineLimit(2)
+                    }
+                    .padding(.top, 5)
+                }
+                .padding(.vertical, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([bot.name, line.spoken, line.when, line.fresh ? "new" : nil].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func name(_ paused: Bool) -> some View {
+        Text(bot.name)
+            .font(.ui(.body).weight(.semibold))
+            .foregroundStyle(paused ? Trek.muted : Trek.foreground)
+            .lineLimit(1)
+    }
+}
+
+/// The bot at the top of the list, drawn large: the lead, or whoever needs you most.
+struct BotLeadLabel: View {
+    var bot: BotRow
+    var link: HostLink
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let line = BotLine.of(bot)
+        Group {
+            if typeSize.isAccessibilitySize {
+                // One thing a line, from the leading edge, as the rows under it: beside a name
+                // this large there's no room for when.
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center) {
+                        figure(96)
+                        Spacer(minLength: 8)
+                        if let when = line.when { Text(when).font(.ui(.footnote)).foregroundStyle(Trek.muted) }
+                    }
+                    Text(bot.name)
+                        .font(.ui(.title2).weight(.bold))
+                        .foregroundStyle(Trek.foreground)
+                        .lineLimit(2)
+                    BotLineText(line: line).font(.ui(.subheadline)).lineLimit(3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(spacing: 2) {
+                    figure(124)
+                    Text(bot.name)
+                        .font(.ui(.title2).weight(.bold))
+                        .foregroundStyle(Trek.foreground)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 64)
+                        .overlay(alignment: .trailing) {
+                            if let when = line.when { Text(when).font(.ui(.footnote)).foregroundStyle(Trek.muted) }
+                        }
+                        .padding(.top, 4)
+                    BotLineText(line: line)
+                        .font(.ui(.subheadline))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 28)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.top, 2)
+        .padding(.bottom, 14)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([bot.name, line.spoken, line.when].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func figure(_ size: CGFloat) -> some View {
+        BotCharacter(bot, link: link, size: size, spoken: false, lively: true)
+            .opacity(bot.state == .paused ? 0.5 : 1)
+            .background(alignment: .bottom) { BotGround(width: size * 1.1) }
+    }
+}
+
+/// The soft shadow a large character stands on.
+struct BotGround: View {
+    var width: CGFloat
+
+    var body: some View {
+        Circle()
+            .fill(RadialGradient(colors: [Trek.foreground.opacity(0.14), Trek.foreground.opacity(0)], center: .center,
+                                 startRadius: 0, endRadius: width / 2))
+            .frame(width: width, height: width)
+            .scaleEffect(x: 1, y: 0.16)
+            .frame(width: width, height: width * 0.16)
+            .offset(y: width * 0.05)
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: No bots
+
+/// No bot on this computer yet: the characters gathered, what a bot is in two sentences, and the
+/// way to make one.
+struct BotsEmpty: View {
+    var link: HostLink
+    /// Makes one of Trek's own.
+    var new: () -> Void
+    /// Adds one that lives elsewhere already.
+    var elsewhere: () -> Void
+
+    private static let back: [(String, CGFloat)] = [("yeti", 66), ("kitten", 70), ("dragon", 70), ("bunny", 66)]
+    private static let front: [(String, CGFloat)] = [("frog", 84), ("bear", 96), ("fox", 92), ("axolotl", 82)]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ZStack(alignment: .bottom) {
+                    BotGround(width: 320)
+                    line(Self.back, overlap: 2).padding(.bottom, 52)
+                    line(Self.front, overlap: 16)
+                }
+                .accessibilityHidden(true)
+                Text("No bots yet")
+                    .font(.ui(.title).weight(.bold))
+                    .padding(.top, 30)
+                Text("Give one a job. It works on \(link.name), on a schedule or when you ask, and comes here when it needs you.")
+                    .font(.ui(.body))
+                    .foregroundStyle(Trek.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 10)
+                    .frame(maxWidth: 380)
+                    .padding(.horizontal, 34)
+                Button(action: new) {
+                    // Ember's own ink, as on Allow.
+                    HStack(spacing: 7) {
+                        Image(systemName: "plus").font(.system(size: 15, weight: .bold))
+                        Text("New bot").fontWeight(.semibold)
+                    }
+                    .foregroundStyle(Trek.onEmber)
+                    .frame(minWidth: 170)
+                    .accessibilityElement(children: .combine)
+                }
+                .buttonStyle(.contentProminent)
+                .controlSize(.large)
+                .tint(Trek.ember)
+                .padding(.top, 28)
+                Button("Add one you already have", action: elsewhere)
+                    .font(.ui(.subheadline).weight(.medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Trek.foreground)
+                    .frame(minHeight: 44)
+                    .padding(.top, 10)
+            }
+            .padding(.top, 56)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Trek.background)
+        .navigationTitle("Bots")
+        .navigationSubtitle(link.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Each in its own thing, as a bot that's made is.
+    private func line(_ cast: [(String, CGFloat)], overlap: CGFloat) -> some View {
+        HStack(alignment: .bottom, spacing: -overlap) {
+            ForEach(cast.indices, id: \.self) { i in
+                BotFigure(character: cast[i].0, dressed: true, size: cast[i].1, id: "empty-\(cast[i].0)")
+            }
+        }
+    }
+}

@@ -8,6 +8,13 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use trek_i18n::{Said, said};
+
+/// "Gmail asked before “trash thread”": what the transcript says of `server`'s question about its
+/// `tool` once it's over, before what came of it.
+pub fn asked_before(server: &str, tool: &str) -> Said {
+    said!("notice-server-asked", server = server, tool = tool)
+}
 
 /// The longest message a card takes: past it, nobody reads what they say yes to.
 const MESSAGE_MAX: usize = 20_000;
@@ -128,8 +135,8 @@ impl ServerForm {
     }
 
     /// Once it's over: "Gmail asked before “trash thread”".
-    pub fn over(&self) -> String {
-        format!("{} asked before “{}”", self.from, self.label)
+    pub fn over(&self) -> Said {
+        asked_before(&self.from, &self.label)
     }
 
     /// Whether any choice, or any yes, is kept at the server.

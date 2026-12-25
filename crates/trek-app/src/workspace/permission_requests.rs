@@ -17,6 +17,7 @@ use std::sync::{LazyLock, Mutex};
 use trek_agents::{AgentEvent, Command, Decision, Prompt};
 use trek_core::permission_rules::{self, PermissionRule, RuleAction};
 use trek_core::{RunState, session_secrets};
+use trek_i18n::{Said, said};
 
 /// Requests for a secret: their ids start so, which keeps them apart from an agent's own.
 const ASK_PREFIX: &str = "trek-secret-ask-";
@@ -522,7 +523,7 @@ impl Workspace {
                     )));
                 }
                 live.items.push(Item::Notice {
-                    text: format!("{name} saved for this session. The agent has its file's path, not the value."),
+                    text: said!("notice-secret-saved", name = name),
                 });
             }
             Err(e) => {
@@ -552,16 +553,59 @@ impl Workspace {
     }
 }
 
+/// Errors made outside the session event stream, including those from git and paired computers.
+pub(crate) fn error_text(text: impl Into<Said>) -> Said {
+    scrubbed(text.into(), &session_secrets::known())
+}
+
+/// `text` without the secrets' values, in its English and in what its message was given.
+fn scrubbed(text: Said, secrets: &[(String, String)]) -> Said {
+    text.rewritten(|s| session_secrets::scrub(s, secrets).into_owned())
+}
+
 /// `ev` with any of `secrets`' values taken out of what it says: an agent that reads its file and
 /// prints it doesn't get it into the transcript, the store, a recap or the phone.
 pub(super) fn scrub_event(ev: &mut AgentEvent, secrets: &[(String, String)]) {
     use session_secrets::scrub_string as clean;
+    use trek_agents::{Billing, LimitScope, TaskEntry};
+
     match ev {
-        AgentEvent::TextDelta(t)
-        | AgentEvent::TextDone(t)
-        | AgentEvent::ReasoningDelta(t)
-        | AgentEvent::Notice(t)
-        | AgentEvent::Error(t) => clean(t, secrets),
+        AgentEvent::TextDelta(t) | AgentEvent::TextDone(t) | AgentEvent::ReasoningDelta(t) => {
+            clean(t, secrets)
+        }
+        AgentEvent::Notice(t)
+        | AgentEvent::Error(t)
+        | AgentEvent::TurnComplete { error: Some(t) } => {
+            *t = scrubbed(std::mem::take(t), secrets);
+        }
+        AgentEvent::Started { model, .. }
+        | AgentEvent::Usage { model, .. }
+        | AgentEvent::Billing(Billing::Plan(model)) => {
+            if let Some(name) = model {
+                clean(name, secrets);
+            }
+        }
+        AgentEvent::LimitReached { message, scope, .. } => {
+            clean(message, secrets);
+            if let LimitScope::Model(name) = scope {
+                clean(name, secrets);
+            }
+        }
+        AgentEvent::LimitUsed { scope, .. } => {
+            if let LimitScope::Model(name) = scope {
+                clean(name, secrets);
+            }
+        }
+        AgentEvent::Commands(commands) => {
+            // The command name goes back to the agent verbatim. Omit one we can't show.
+            commands.retain_mut(|command| {
+                clean(&mut command.description, secrets);
+                matches!(
+                    session_secrets::scrub(&command.name, secrets),
+                    std::borrow::Cow::Borrowed(_)
+                )
+            });
+        }
         AgentEvent::ToolStarted { title, detail, .. }
         | AgentEvent::TaskStep { title, detail, .. } => {
             clean(title, secrets);
@@ -573,6 +617,7 @@ pub(super) fn scrub_event(ev: &mut AgentEvent, secrets: &[(String, String)]) {
         AgentEvent::PermissionRequest {
             title,
             detail,
+            prompt,
             call,
             ..
         } => {
@@ -580,8 +625,34 @@ pub(super) fn scrub_event(ev: &mut AgentEvent, secrets: &[(String, String)]) {
             clean(detail, secrets);
             if let Some(call) = call {
                 clean(&mut call.target, secrets);
+                if let Some(about) = &mut call.about {
+                    clean(about, secrets);
+                }
+            }
+            match prompt {
+                Some(Prompt::Questions(questions)) => {
+                    for question in questions {
+                        clean(&mut question.header, secrets);
+                        clean(&mut question.question, secrets);
+                        for (label, description) in &mut question.options {
+                            clean(label, secrets);
+                            clean(description, secrets);
+                        }
+                    }
+                }
+                Some(Prompt::Plan(plan)) => clean(plan, secrets),
+                // Trek creates these cards directly, outside the agent event stream.
+                Some(Prompt::Secret { .. } | Prompt::Server(_)) | None => {}
             }
         }
+        AgentEvent::TaskLog { entry, .. } => match entry {
+            TaskEntry::Prompt(t) | TaskEntry::Text(t) => clean(t, secrets),
+            TaskEntry::Call { title, detail, .. } => {
+                clean(title, secrets);
+                clean(detail, secrets);
+            }
+            TaskEntry::Result { output, .. } => clean(output, secrets),
+        },
         AgentEvent::Task {
             description,
             activity,
@@ -599,7 +670,24 @@ pub(super) fn scrub_event(ev: &mut AgentEvent, secrets: &[(String, String)]) {
                 clean(&mut task.title, secrets);
             }
         }
-        _ => {}
+        // Acknowledgments must match the original message. Session, tool and task
+        // identifiers must also round-trip unchanged.
+        AgentEvent::Read(_)
+        | AgentEvent::Waits(_)
+        | AgentEvent::Kept(_)
+        | AgentEvent::Mark(_)
+        | AgentEvent::Efforts { .. }
+        | AgentEvent::Billing(Billing::Local | Billing::Metered)
+        | AgentEvent::ToolLines { .. }
+        | AgentEvent::PermissionResolved { .. }
+        | AgentEvent::DiffStat { .. }
+        | AgentEvent::Context { .. }
+        | AgentEvent::CompactsAt(_)
+        | AgentEvent::Spending { .. }
+        | AgentEvent::TaskResumed { .. }
+        | AgentEvent::TurnBegan
+        | AgentEvent::TurnComplete { error: None }
+        | AgentEvent::Exited => {}
     }
 }
 
@@ -713,55 +801,133 @@ mod tests {
 
     #[test]
     fn a_printed_secret_comes_out_of_everything_an_event_says() {
-        let secrets = vec![("T".to_string(), "s3cret-value".to_string())];
+        use trek_agents::{Billing, CommandKind, LimitScope, Question, SlashCommand, TaskEntry};
+
+        let value = uuid::Uuid::new_v4().to_string();
+        let secrets = vec![("T".to_string(), value.clone())];
         let hidden = "[T hidden]";
+        let mut call = permission_rules::Call::command("b", &value);
+        call.about = Some(value.clone());
         let mut events = vec![
-            AgentEvent::TextDelta("a s3cret-value".into()),
-            AgentEvent::TextDone("b s3cret-value".into()),
-            AgentEvent::ReasoningDelta("c s3cret-value".into()),
-            AgentEvent::Notice("d s3cret-value".into()),
-            AgentEvent::Error("e s3cret-value".into()),
+            AgentEvent::TextDelta(format!("a {value}")),
+            AgentEvent::TextDone(format!("b {value}")),
+            AgentEvent::ReasoningDelta(format!("c {value}")),
+            AgentEvent::Notice(said!("error-session-crashed", why = format!("d {value}"))),
+            AgentEvent::Error(said!("error-session-crashed", why = format!("e {value}"))),
+            AgentEvent::TurnComplete {
+                error: Some(said!("error-session-crashed", why = format!("e {value}"))),
+            },
+            AgentEvent::LimitReached {
+                message: format!("limit {value}"),
+                resets_at: None,
+                scope: LimitScope::Model(value.clone()),
+            },
+            AgentEvent::LimitUsed {
+                scope: LimitScope::Model(value.clone()),
+                percent: 50.,
+                resets_at: None,
+            },
+            AgentEvent::Started {
+                native_id: "session".into(),
+                model: Some(value.clone()),
+            },
+            AgentEvent::Usage {
+                model: Some(value.clone()),
+                tokens: Default::default(),
+                cost: None,
+            },
+            AgentEvent::Billing(Billing::Plan(Some(value.clone()))),
+            AgentEvent::Commands(vec![
+                SlashCommand {
+                    name: "build".into(),
+                    description: value.clone(),
+                    kind: CommandKind::Command,
+                },
+                SlashCommand {
+                    name: value.clone(),
+                    description: String::new(),
+                    kind: CommandKind::Command,
+                },
+            ]),
             AgentEvent::ToolStarted {
                 id: "i".into(),
-                title: "curl s3cret-value".into(),
-                detail: "curl s3cret-value".into(),
+                title: format!("curl {value}"),
+                detail: format!("curl {value}"),
             },
             AgentEvent::ToolFinished {
                 id: "i".into(),
-                output: "out s3cret-value".into(),
+                output: format!("out {value}"),
                 ok: true,
             },
             AgentEvent::TaskOutput {
                 id: "i".into(),
-                output: "out s3cret-value".into(),
+                output: format!("out {value}"),
             },
             AgentEvent::TaskStep {
                 task: "i".into(),
-                title: "s3cret-value".into(),
-                detail: "s3cret-value".into(),
+                title: value.clone(),
+                detail: value.clone(),
             },
             AgentEvent::PermissionRequest {
                 request_id: "r".into(),
-                title: "s3cret-value".into(),
-                detail: "s3cret-value".into(),
+                title: value.clone(),
+                detail: value.clone(),
                 prompt: None,
-                call: Some(trek_core::permission_rules::Call::command(
-                    "b",
-                    "s3cret-value",
-                )),
+                call: Some(call),
             },
             AgentEvent::Task {
                 id: "i".into(),
-                description: Some("s3cret-value".into()),
-                activity: Some("s3cret-value".into()),
+                description: Some(value.clone()),
+                activity: Some(value.clone()),
                 tool_uses: None,
                 done: None,
             },
         ];
+        for entry in [
+            TaskEntry::Prompt(value.clone()),
+            TaskEntry::Text(value.clone()),
+            TaskEntry::Call {
+                id: "i".into(),
+                title: value.clone(),
+                detail: value.clone(),
+            },
+            TaskEntry::Result {
+                id: "i".into(),
+                output: value.clone(),
+                ok: true,
+            },
+        ] {
+            events.push(AgentEvent::TaskLog {
+                task: "task".into(),
+                entry,
+            });
+        }
+        for prompt in [
+            Prompt::Plan(value.clone()),
+            Prompt::Questions(vec![Question {
+                header: value.clone(),
+                question: value.clone(),
+                options: vec![(value.clone(), value.clone())],
+                multi: false,
+                secret: false,
+            }]),
+        ] {
+            events.push(AgentEvent::PermissionRequest {
+                request_id: "r".into(),
+                title: "Review".into(),
+                detail: String::new(),
+                prompt: Some(prompt),
+                call: None,
+            });
+        }
         for ev in &mut events {
             scrub_event(ev, &secrets);
+            if let AgentEvent::Commands(commands) = ev {
+                assert_eq!(commands.len(), 1);
+                assert_eq!(commands[0].name, "build");
+            }
             let shown = format!("{ev:?}");
-            assert!(!shown.contains("s3cret-value"), "{shown}");
+            assert!(!shown.contains(&value), "{shown}");
             assert!(shown.contains(hidden), "{shown}");
         }
     }

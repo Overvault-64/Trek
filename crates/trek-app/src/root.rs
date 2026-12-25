@@ -25,6 +25,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use trek_i18n::t;
 
 pub mod split;
 
@@ -213,7 +214,9 @@ impl TrekWindow {
         window.set_window_title(trek_core::APP_NAME);
         let sidebar = cx.new(|cx| Sidebar::new(workspace.clone(), window, cx));
         let composer = cx.new(|cx| Composer::new(workspace.clone(), Scope::Main, window, cx));
-        let thread_view = cx.new(|cx| ThreadView::new(workspace.clone(), Scope::Main, window, cx));
+        let thread_view = cx.new(|cx| {
+            ThreadView::new(composer.clone(), workspace.clone(), Scope::Main, window, cx)
+        });
         let card = thread_view.read(cx).card_reach();
         composer.update(cx, |c, _| c.reach_card(card));
         let working_bar = cx.new(|cx| WorkingBar::new(workspace.clone(), Scope::Main, window, cx));
@@ -2532,20 +2535,20 @@ fn toast(
 }
 
 /// What the button on a toast says.
-pub fn toast_button_label(action: &UndoAction) -> &'static str {
+pub fn toast_button_label(action: &UndoAction) -> String {
     match action {
-        UndoAction::CancelRestart | UndoAction::CancelMove => "Not now",
-        UndoAction::MaintainVerification(_) => "Maintain",
-        UndoAction::MoveTrek => "Move Trek",
-        UndoAction::RemoveOldCopy(_) => "Remove old copy",
-        UndoAction::OpenThread(_) => "Open thread",
-        UndoAction::OpenPlugins => "Manage",
-        UndoAction::RevealFile(_) => crate::words::words().show_in_file_manager,
-        UndoAction::OpenPrivacy(_) => "Open Settings",
-        UndoAction::SendFeedback => "Send feedback…",
-        UndoAction::RestartToUpdate => "Restart",
-        UndoAction::InstallWhenFree => "When they finish",
-        _ => "Undo",
+        UndoAction::CancelRestart | UndoAction::CancelMove => t!("toast-not-now"),
+        UndoAction::MaintainVerification(_) => t!("toast-maintain"),
+        UndoAction::MoveTrek => t!("toast-move-trek"),
+        UndoAction::RemoveOldCopy(_) => t!("toast-remove-old-copy"),
+        UndoAction::OpenThread(_) => t!("toast-open-thread"),
+        UndoAction::OpenPlugins => t!("toast-manage"),
+        UndoAction::RevealFile(_) => t!("platform-show-in-file-manager"),
+        UndoAction::OpenPrivacy(_) => t!("toast-open-settings"),
+        UndoAction::SendFeedback => t!("palette-feedback"),
+        UndoAction::RestartToUpdate => t!("updater-restart"),
+        UndoAction::InstallWhenFree => t!("toast-when-they-finish"),
+        _ => t!("toast-undo"),
     }
 }
 

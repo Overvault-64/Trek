@@ -228,15 +228,18 @@ class Driver:
         """Base Cargo target directory for this checkout's isolated builds.
 
         An explicit CARGO_TARGET_DIR always wins — the Windows driver honours a shared
-        D:\\trek-target the same way. Otherwise the main checkout keeps its own target/
-        (a symlink to target.nosync) while a linked worktree builds into one shared
-        directory outside the repo, so it reuses the ~1,000 already-compiled dependencies
-        instead of cold-building them for every tree. Path dependencies — the workspace
-        crates — still compile per checkout.
+        D:\\trek-target the same way. Otherwise every checkout on a Mac, the main one too, builds
+        into one shared directory outside the repo (as script/lib/target-dir.sh has it), and
+        so does a linked worktree on Linux: they reuse the ~1,000 already-compiled
+        dependencies. The workspace's own crates compile again where checkouts differ
+        (script/lib/own-sources.py). CI keeps to target/.
         """
         if os.environ.get("CARGO_TARGET_DIR"):
             override = Path(os.environ["CARGO_TARGET_DIR"])
             return override if override.is_absolute() else self.root / override
+        if platform.system() == "Darwin" and not os.environ.get("CI"):
+            shared = os.environ.get("TREK_SHARED_TARGET")
+            return self.root / shared if shared else Path.home() / "Library" / "Caches" / "Trek" / "target.nosync"
         if self.is_worktree():
             if platform.system() == "Linux":
                 return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "trek" / "target"
@@ -397,6 +400,10 @@ class Driver:
         started = time.monotonic()
         env = os.environ.copy()
         env["CARGO_TARGET_DIR"] = str(self.shots_target_dir())
+        # cargo-locked copies the app here before another checkout's build can replace it.
+        kept = self.bin_dir / "built" / "trek"
+        kept.unlink(missing_ok=True)
+        env["TREK_BUILT_TO"], env["TREK_BUILT"] = str(kept.parent), f"{'release' if release else 'debug'}/trek"
         proc = subprocess.run(
             [*cargo_command(self.root), "build", "--locked", "-p", "trek-app", "--features", "shots", *(["--release"] if release else []), "--message-format", "json-render-diagnostics"],
             cwd=self.root,
@@ -421,7 +428,10 @@ class Driver:
         if not os.access(binary, os.X_OK):
             raise CliError("Cargo reported success but its Trek executable is missing or not executable.", details=str(binary))
         self.bin_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(binary, self.shots_binary)
+        if kept.is_file():
+            os.replace(kept, self.shots_binary)
+        else:  # cargo ran by itself, where nothing is shared
+            shutil.copy2(binary, self.shots_binary)
         provenance = {
             "root": str(self.root),
             "binary": str(self.shots_binary),

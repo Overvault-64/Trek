@@ -2027,7 +2027,7 @@ impl Session {
         })
         .await?;
         self.emit(AgentEvent::TurnComplete {
-            error: Some(message),
+            error: Some(message.into()),
         })
         .await
     }
@@ -7134,7 +7134,7 @@ mod tests {
             assert_eq!(
                 events.last(),
                 Some(&AgentEvent::TurnComplete {
-                    error: Some(message.clone())
+                    error: Some(message.into())
                 })
             );
             // Anything else meets the same limit until it resets.

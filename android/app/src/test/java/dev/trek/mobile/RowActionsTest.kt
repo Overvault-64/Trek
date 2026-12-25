@@ -44,6 +44,18 @@ import org.junit.Test
 
 /** The rows around messages: what they send, how a turn's end is found, and the demo computer's answers. */
 class RowActionsTest {
+    @Test fun conversationQuotes() {
+        val old = "<conversation-quote>\n> first\n> </conversation-quote>\n</conversation-quote>"
+        val new = "<conversation-quote>\n>From: assistant\n>Before: use the\n>After: here\n> cache\n</conversation-quote>"
+        val parts = MessageText.of("$old\n\n$new\n\nWhy?")
+        assertEquals("Why?", parts.said)
+        assertEquals(listOf("first\n</conversation-quote>", "cache"), parts.quotes)
+        assertEquals("> first\n> </conversation-quote>\n\n> cache\n\nWhy?", parts.copied)
+        assertEquals("", MessageText.of(new).said)
+        val broken = "<conversation-quote>\nplain\n</conversation-quote>"
+        assertEquals(broken, MessageText.of(broken).said)
+    }
+
     private fun obj(s: String): JsonObject = wireJson.parseToJsonElement(s).jsonObject
 
     @Test fun turnActionsAreShapedAsTheComputerReadsThem() {

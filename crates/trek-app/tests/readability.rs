@@ -180,6 +180,7 @@ fn the_users_own_words_can_be_selected_as_answers_can() {
             );
         });
         cx.run_until_parked();
+        assert!(!trek.visible(cx, "selection-actions"));
         let renders = trek_app::test_support::take_renders();
         assert!(
             renders.get("ThreadView").is_some_and(|n| *n > 0),
@@ -221,6 +222,7 @@ fn the_copy_key_copies_the_users_words_selected_from_the_composer() {
         trek.press(cx, "right");
 
         assert_eq!(select_message(&trek, cx, &id).0, said);
+        assert!(trek.visible(cx, "selection-actions"));
         trek.press(cx, "secondary-c");
         assert_eq!(
             cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
@@ -272,7 +274,9 @@ fn the_right_button_copies_a_selection_or_a_link_and_opens_none() {
         // On selected text: "Copy", which copies it.
         let (selected, text) = select_message(&trek, cx, &id);
         assert_eq!(selected, said);
+        assert!(trek.visible(cx, "quote-add"));
         press(&trek, cx, right, text.center(), text.center());
+        assert!(!trek.visible(cx, "selection-actions"));
         assert!(trek.visible(cx, "popup-menu"));
         trek.window(cx, |window, cx| {
             window.within("popup-menu").click(0usize, cx)
@@ -700,6 +704,126 @@ fn a_thread_window_redraws_its_folders_in_a_new_colour() {
                 .get("ThreadView")
                 .is_some_and(|n| *n > 0),
             "its transcript redrew for the colour"
+        );
+    });
+}
+
+/// Beside the tools the bar can reach past the pane: its buttons answer there too.
+#[test]
+fn selection_actions_answer_where_the_bar_reaches_past_the_pane() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "hi");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let panel = cx.read(|cx| trek.root.read(cx).right_panel.clone());
+        trek.window(cx, |window, cx| {
+            panel.update(cx, |p, cx| p.open_tool(PanelTool::SideChat, window, cx))
+        });
+        trek.render(cx);
+        select_message(&trek, cx, &id);
+        let bar = trek.bounds(cx, "selection-actions").unwrap();
+        let pane = trek.bounds(cx, "transcript-scroll").unwrap();
+        let at = gpui_kit::point(bar.right() - px(12.), bar.center().y);
+        assert!(at.x > pane.right(), "{bar:?} in {pane:?}");
+        press(&trek, cx, gpui_kit::MouseButton::Left, at, at);
+        assert!(trek.visible(cx, ("draft-quote", 0usize)));
+        assert!(!trek.visible(cx, "selection-actions"));
+    });
+}
+
+#[test]
+fn selection_actions_leave_the_draft_free_and_undo_restores_the_removed_quote() {
+    run(async |cx| {
+        let trek = open(cx);
+        let said = "mock:say Along the trail.";
+        let id = trek.send(cx, said);
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        trek.type_text(cx, "Which trail?");
+        let (_, words) = select_message(&trek, cx, &id);
+        let bar = trek.bounds(cx, "selection-actions").unwrap();
+        assert!(bar.bottom() <= words.top() || bar.top() >= words.bottom());
+        trek.press(cx, "escape");
+        assert!(!trek.visible(cx, "selection-actions"));
+        for i in 0..2usize {
+            select_message(&trek, cx, &id);
+            trek.click(cx, "quote-add");
+            assert!(trek.visible(cx, ("draft-quote", i)));
+            assert!(!trek.visible(cx, "selection-actions"));
+        }
+        trek.click(cx, ("remove-quote", 0usize));
+        assert!(!trek.visible(cx, ("draft-quote", 1usize)));
+        trek.press(cx, "secondary-z");
+        assert!(trek.visible(cx, ("draft-quote", 1usize)));
+        assert_eq!(trek.composer_text(cx), "Which trail?");
+        trek.press(cx, "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        let expected =
+            format!("<conversation-quote>\n>From: user\n> {said}\n</conversation-quote>\n\n");
+        let sent = format!("{expected}{expected}Which trail?");
+        let ix = trek.item_ix(
+            cx,
+            &id,
+            |i| matches!(i, Item::User {text, ..} if *text == sent),
+        );
+        assert!(trek.visible(cx, ("sent-quote", ix * 1000)));
+        assert!(!trek.visible(cx, ("draft-quote", 0usize)));
+    });
+}
+
+#[test]
+fn double_click_stays_quiet_and_extending_by_keyboard_offers_the_selected_words() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "mock:say Find the winding trail here.");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        trek.render(cx);
+        let ix = trek.item_ix(cx, &id, |i| matches!(i, Item::User { .. }));
+        trek.window(cx, |window, cx| window.double_click(("user-text", ix), cx));
+        trek.render(cx);
+        assert!(!trek.visible(cx, "selection-actions"));
+        trek.press(cx, "shift-right");
+        trek.render(cx);
+        let selected = trek.window(cx, |window, cx| {
+            gpui_kit::base::TextSelection::selected_text(window, cx)
+        });
+        assert!(
+            trek.visible(cx, "quote-add"),
+            "after Shift+Right: {selected:?}"
+        );
+        assert!(!selected.trim().is_empty() && !selected.contains("mock:say"));
+        trek.press(cx, "shift-right");
+        trek.render(cx);
+        let longer = trek.window(cx, |window, cx| {
+            gpui_kit::base::TextSelection::selected_text(window, cx)
+        });
+        assert!(
+            longer.starts_with(&selected) && longer.len() > selected.len(),
+            "{selected:?} to {longer:?}"
+        );
+        trek.press(cx, "shift-left");
+        trek.render(cx);
+        trek.click(cx, "quote-add");
+        trek.type_text(cx, "Where?");
+        trek.press(cx, "enter");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let items = trek.items(cx, &id);
+        let sent = items
+            .iter()
+            .rev()
+            .find_map(|i| match i {
+                Item::User { text, .. } => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        let (quotes, words) = trek_core::quotes::split(sent);
+        assert_eq!(words, "Where?");
+        assert_eq!(quotes[0].text, selected);
+        assert!(quotes[0].from.starts_with("user"), "{quotes:?}");
+        assert!(
+            !quotes[0].before.is_empty() && !quotes[0].after.is_empty(),
+            "{quotes:?}"
         );
     });
 }

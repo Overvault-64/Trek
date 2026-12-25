@@ -32,6 +32,7 @@ use trek_core::recover::{self, Failure};
 use trek_core::settings::FollowUp;
 use trek_core::store::Item;
 use trek_core::{AgentId, RunState};
+use trek_i18n::{Said, said};
 
 /// Says whether an agent's provider can be reached now. Trek's own look (`recover::online`)
 /// when unset; tests answer for themselves.
@@ -57,9 +58,6 @@ pub(super) enum Quiet {
     /// What the agent may never have had, again, exactly as it went.
     Again,
 }
-
-/// What the thread says when the user stops the wait.
-const STOPPED_WAITING: &str = "Stopped waiting for the connection. Send a message to carry on.";
 
 /// Recovery under way for a thread's turn: kept until a turn ends without failing.
 #[derive(Debug, Clone, Default)]
@@ -95,15 +93,15 @@ impl Recovery {
 pub enum Plan {
     /// Wait for the connection, then resend: first looked at `next`.
     Offline {
-        error: String,
+        error: Said,
         since: i64,
         tries: u32,
         next: i64,
     },
     /// The agent crashed: start it again on its session, and continue.
-    Restart { error: String },
+    Restart { error: Said },
     /// The answer hit the output limit: continue.
-    Continue { error: String },
+    Continue { error: Said },
 }
 
 impl Plan {
@@ -136,7 +134,7 @@ fn waiting_row(items: &[Item]) -> Option<usize> {
 
 /// The last error the transcript's latest turn shows, or its last notice ("Interrupted"):
 /// what the turn ended on.
-pub(super) fn turn_end_reason(items: &[Item]) -> Option<String> {
+pub(super) fn turn_end_reason(items: &[Item]) -> Option<Said> {
     let mut notice = None;
     for i in items.iter().rev() {
         match i {
@@ -207,25 +205,21 @@ impl Workspace {
         // Said in place of the error: what Trek is doing about it. Given up, or nothing to do,
         // the error stays, said so the user knows what to fix.
         let note = match &plan {
-            Some(Plan::Offline { .. }) => Some(recover::offline_note(&error)),
-            Some(Plan::Restart { .. }) => Some(format!(
-                "{} · Trek restarted {agent} to carry on.",
-                error.trim().trim_end_matches('.')
-            )),
-            Some(Plan::Continue { .. }) => Some(format!(
-                "{} · Trek asked it to carry on.",
-                error.trim().trim_end_matches('.')
-            )),
+            Some(Plan::Offline { .. }) => Some(recover::offline_note(error.clone())),
+            Some(Plan::Restart { .. }) => Some(recover::restarted_note(error.clone(), &agent)),
+            Some(Plan::Continue { .. }) => Some(recover::continued_note(error.clone())),
             None => None,
         };
         let replacement = match note {
             Some(note) => Some(Item::Notice { text: note }),
             None => {
                 let fixed = match outage {
-                    true => recover::gave_up(&error),
-                    false => recover::plain(&error),
+                    true => recover::gave_up(error.clone()),
+                    false => recover::plain(error.clone()),
                 };
-                (fixed != error).then(|| Item::Error { text: fixed })
+                (fixed != error).then(|| Item::Error {
+                    text: super::permission_requests::error_text(fixed),
+                })
             }
         };
         if plan.is_none() {
@@ -302,7 +296,7 @@ impl Workspace {
         else {
             return;
         };
-        let mut pause = Pause::offline(error, since, next, tries);
+        let mut pause = Pause::offline(error.into(), since, next, tries);
         // The agent went on by itself while the thread was paused, and that turn failed too.
         let mut unsent = vec![];
         if let Some(mut old) = self.pause(id).cloned() {
@@ -645,7 +639,7 @@ impl Workspace {
         self.network_down.remove(id);
         if let Some(l) = self.live.get_mut(id) {
             l.items.push(Item::Notice {
-                text: STOPPED_WAITING.into(),
+                text: said!("notice-stopped-waiting"),
             });
             l.revision += 1;
         }
@@ -740,7 +734,7 @@ impl Workspace {
         let Some(mut pause) = self.pause(id).cloned() else {
             return;
         };
-        let text = recover::gave_up(&pause.message);
+        let text = super::permission_requests::error_text(recover::gave_up(&pause.message));
         self.mutate_thread(id, cx, |t| {
             t.paused = None;
             t.run_state = RunState::Failed;

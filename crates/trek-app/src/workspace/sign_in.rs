@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use trek_agents::AgentEvent;
 use trek_core::AgentId;
 use trek_core::detect::Availability;
+use trek_i18n::{Said, said};
 
 /// How often an agent whose login terminal is open is asked whether it's signed in.
 pub const RECHECK: Duration = Duration::from_secs(4);
@@ -420,7 +421,7 @@ impl Workspace {
                 aside: false,
             },
             Item::Error {
-                text: format!("{said}\n\n{}", sign_in_hint(&agent.display_name())),
+                text: Said::from(said).and("\n\n", sign_in_hint(&agent.display_name())),
             },
         ]);
         live.loaded = true;
@@ -478,10 +479,10 @@ impl Workspace {
         };
         let hint = sign_in_hint(&agent.display_name());
         let mut seen = false;
-        let mut add = |text: String| {
-            if signed_out(&text) && !text.contains(&hint) {
+        let mut add = |text: Said| {
+            if signed_out(&text) && !text.contains(hint.as_str()) {
                 seen = true;
-                format!("{text}\n\n{hint}")
+                text.and("\n\n", hint.clone())
             } else {
                 text
             }
@@ -524,8 +525,8 @@ pub fn signed_out(text: &str) -> bool {
 }
 
 /// What a sign-in error of `name`'s adds: where Trek signs it in again.
-pub fn sign_in_hint(name: &str) -> String {
-    format!("Sign in to {name} again in Settings › Agents & Subscriptions.")
+pub fn sign_in_hint(name: &str) -> Said {
+    said!("error-sign-in-again", agent = name)
 }
 
 /// Whether a failed turn of `agent`'s with this error offers **Sign in**: it's Claude Code or
@@ -537,28 +538,29 @@ pub fn offers_sign_in(agent: &AgentId, error: &str) -> bool {
 /// The error as shown above its **Sign in** button: without the line that says where Trek signs
 /// the agent in, which the button does. The line stays in what's kept, for where there's no
 /// button (the phone, a bot).
-pub fn without_hint(error: &str, name: &str) -> String {
-    let hint = sign_in_hint(name);
-    error
-        .strip_suffix(hint.as_str())
-        .map(|rest| rest.trim_end().to_string())
-        .unwrap_or_else(|| error.to_string())
+pub fn without_hint(error: &Said, name: &str) -> String {
+    let (shown, hint) = (error.shown(), sign_in_hint(name));
+    // An error an earlier Trek kept is in English whatever language Trek is in.
+    [&*hint.shown(), hint.as_str()]
+        .into_iter()
+        .find_map(|hint| shown.strip_suffix(hint))
+        .map_or(&*shown, str::trim_end)
+        .to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{offers_sign_in, sign_in_hint, signed_out, without_hint};
     use trek_core::AgentId;
+    use trek_i18n::Said;
 
     /// A Claude Code or Codex turn that failed on its login offers Sign in, and the line that
     /// sends the user to Settings isn't shown above the button that does it; other agents and
     /// other failures keep their words as they are.
     #[test]
     fn a_failed_sign_in_offers_the_button_in_place_of_the_hint() {
-        let said = format!(
-            "Not logged in · Please run /login\n\n{}",
-            sign_in_hint("Claude Code")
-        );
+        let said = Said::from("Not logged in · Please run /login")
+            .and("\n\n", sign_in_hint("Claude Code"));
         assert!(offers_sign_in(&AgentId::ClaudeCode, &said));
         assert!(offers_sign_in(
             &AgentId::Codex,
@@ -575,7 +577,7 @@ mod tests {
             "Not logged in · Please run /login"
         );
         assert_eq!(
-            without_hint("Invalid API key · Please run /login", "Claude Code"),
+            without_hint(&"Invalid API key · Please run /login".into(), "Claude Code"),
             "Invalid API key · Please run /login"
         );
     }

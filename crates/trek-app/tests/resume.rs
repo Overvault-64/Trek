@@ -1582,3 +1582,49 @@ fn unsent_messages_that_cant_be_read_at_all_arent_saved_over() {
         assert_eq!(left, [kept]);
     });
 }
+
+#[test]
+fn a_quote_stays_with_the_draft_after_a_relaunch() {
+    use gpui_kit::{point, px, test::TestWindowExt as _};
+    run(async |cx| {
+        let run_ = Run::new("quote");
+        let id = left_by_last_run(
+            &run_.store(),
+            &run_.project,
+            RunState::Idle,
+            Some("s1"),
+            vec![user("A winding trail")],
+        );
+        let trek = run_.launch(cx, |_| {});
+        trek.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        trek.render(cx);
+        let words = trek.bounds(cx, ("user-text", 0usize)).unwrap();
+        trek.window(cx, |window, cx| {
+            window.drag(
+                point(words.right() - px(1.), words.center().y),
+                point(words.left() + px(1.), words.center().y),
+                cx,
+            )
+        });
+        trek.render(cx);
+        trek.click(cx, "quote-add");
+        trek.type_text(cx, "Where?");
+        trek.update(cx, |ws, cx| {
+            ws.navigate(
+                Route::Draft {
+                    project: Some(trek.project.clone()),
+                },
+                cx,
+            )
+        });
+        trek.render(cx);
+        assert!(!trek.visible(cx, ("draft-quote", 0usize)));
+        trek.update(cx, |ws, _| ws.save_unsent());
+        trek.window(cx, |window, _| window.remove_window());
+        let again = run_.launch(cx, |_| {});
+        again.update(cx, |ws, cx| ws.navigate(Route::Thread(id.clone()), cx));
+        again.render(cx);
+        assert!(again.visible(cx, ("draft-quote", 0usize)));
+        assert_eq!(again.composer_text(cx), "Where?");
+    });
+}

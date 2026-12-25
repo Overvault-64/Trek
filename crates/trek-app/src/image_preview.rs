@@ -27,6 +27,7 @@ use gpui_kit::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use trek_i18n::t;
 
 /// The slim bar along the top: name, size, actions.
 const HEADER: f32 = 52.;
@@ -1022,7 +1023,7 @@ impl ImagePreview {
                         ui::icon_button(
                             "preview-open",
                             Icon::new(crate::assets::Lucide::SquareArrowOutUpRight),
-                            crate::words::words().open_in_viewer,
+                            t!("platform-open-in-viewer"),
                         )
                         .on_click(move |_, _, cx| cx.open_with_system(&open_path)),
                     )
@@ -1030,7 +1031,7 @@ impl ImagePreview {
                         ui::icon_button(
                             "preview-reveal",
                             IconName::FolderOpen,
-                            crate::words::words().reveal_in_file_manager,
+                            t!("platform-reveal-in-file-manager"),
                         )
                         .on_click(move |_, _, cx| cx.reveal_path(&reveal_path)),
                     )

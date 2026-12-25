@@ -12,6 +12,8 @@ stand-ins = []
 trek-core.workspace = true
 trek-private.workspace = true
 trek-ipc.workspace = true
+# Notices and errors, as messages of the catalog (`AgentEvent::Notice`).
+trek-i18n = { path = "../trek-i18n" }
 # The `script` tool of the Direct harness (`direct/script.rs`).
 trek-script = { path = "../trek-script" }
 anyhow.workspace = true

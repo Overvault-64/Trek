@@ -5,3 +5,4 @@
 -this-computer = このPC
 -the-computer = PC
 -tray-icon = トレイアイコン
+-credential-store = Windows資格情報マネージャー

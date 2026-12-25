@@ -15,6 +15,12 @@ t!("settings-general-agent")              // "Agent"
 t!("settings-general-settle-days", days = 3) // "3 days"
 ```
 
+A text Trek saves, a thread's notice or error, is a `Said`: `said!("notice-restarted", agent = name)`
+keeps its English beside the message, so the transcript shows it in the language Trek is in then,
+while recaps, exports, phones and earlier builds read the English. An argument can be another
+`Said`. Two follow each other with `.and(" ", …)`, and `anyhow!(said!(…))` carries one through an
+error (`Said::of` reads it back). It never says `{ -this-computer }`: another computer may show it.
+
 - **Keys** are lowercase with dashes, area first: `settings-general-agent-note`.
 - **Arguments** are named (`{ $model }`); a number picks the language's plural form.
 - **Fallback.** A key a language lacks shows in English.
@@ -64,6 +70,7 @@ Noto Devanagari installed). Layout is left to right; Fluent's bidi isolation mar
 - every `t!` key in the code is in English, given the arguments its English text uses;
 - every English key is used somewhere;
 - a translation has no key English lacks, and the same placeholders as English;
+- a message or term another one names (`{ settings-page-models }`) is in the same language;
 - the three platform files have the same terms;
 - a listed language has every key;
 - names from `NAMES.txt`, and key glyphs, come through a translation unchanged.

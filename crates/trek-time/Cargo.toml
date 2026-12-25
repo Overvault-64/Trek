@@ -12,3 +12,4 @@ test-support = []
 [dependencies]
 chrono.workspace = true
 trek-core.workspace = true
+trek-i18n = { path = "../trek-i18n" }

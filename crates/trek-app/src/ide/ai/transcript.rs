@@ -611,7 +611,7 @@ impl AiTranscript {
                         let sent = context::split(said);
                         View::User {
                             key,
-                            text: sent.said.to_string(),
+                            text: trek_core::quotes::readable(sent.said).into_owned(),
                             context: sent.context,
                             ask: sent.ask,
                             images: images.iter().map(PathBuf::from).collect(),
@@ -829,12 +829,12 @@ impl AiTranscript {
                     Block::TurnEnd(ix) => View::TurnEnd { ix: *ix, key },
                     Block::Notice(ix) => match &live.items[*ix] {
                         Item::Notice { text } => {
-                            View::Notice(text.replace("**", "").replace('`', ""))
+                            View::Notice(text.shown().replace("**", "").replace('`', ""))
                         }
                         _ => View::Notice(String::new()),
                     },
                     Block::Error(ix) => match &live.items[*ix] {
-                        Item::Error { text } => View::Error(text.clone()),
+                        Item::Error { text } => View::Error(text.shown().into_owned()),
                         _ => View::Notice(String::new()),
                     },
                     Block::Limit(ix) => match &live.items[*ix] {

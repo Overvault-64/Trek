@@ -5,6 +5,7 @@
 //! Optional fields serialize as `null` and may be missing when deserializing.
 
 use serde::{Deserialize, Serialize};
+use trek_i18n::Said;
 
 mod agent_threads;
 mod bot_chats;
@@ -2070,13 +2071,15 @@ pub enum ItemBody {
         verified: Option<TurnVerified>,
     },
     Notice {
-        text: String,
+        #[serde(flatten)]
+        text: Said,
         /// The line stands for a card of what the turn made in Paper: what's on it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<PaperShown>,
     },
     Error {
-        text: String,
+        #[serde(flatten)]
+        text: Said,
     },
     Limit {
         text: String,

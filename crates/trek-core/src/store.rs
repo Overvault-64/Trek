@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use trek_i18n::{Said, said};
 
 /// A thread's id and those of its side chats and sub-agents, theirs too, all the way down. Not one
 /// that can't be read: that row stays.
@@ -342,10 +343,12 @@ pub enum Item {
         status: ToolStatus,
     },
     Notice {
-        text: String,
+        #[serde(flatten)]
+        text: Said,
     },
     Error {
-        text: String,
+        #[serde(flatten)]
+        text: Said,
     },
     /// The agent stopped at a usage limit: what it said, and when the limit resets.
     Limit {
@@ -384,8 +387,21 @@ pub struct ResumePoint {
     pub after: Option<String>,
 }
 
-/// The notice ending a turn that Trek quit (or crashed) in the middle of.
+/// The English of `interrupted`, which a turn's end is told by.
+pub const INTERRUPTED: &str = "Interrupted";
+
+/// The notice ending a turn that was stopped.
+pub fn interrupted() -> Said {
+    said!("notice-interrupted")
+}
+
+/// The English of `interrupted_by_quit`.
 pub const INTERRUPTED_BY_QUIT: &str = "Interrupted: Trek closed before this turn finished";
+
+/// The notice ending a turn that Trek quit (or crashed) in the middle of.
+pub fn interrupted_by_quit() -> Said {
+    said!("notice-interrupted-by-quit")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1334,7 +1350,7 @@ impl Store {
                     }
                 }
                 t.push(Item::Notice {
-                    text: INTERRUPTED_BY_QUIT.into(),
+                    text: interrupted_by_quit(),
                 });
                 self.save_transcript(id, &mut t)?;
             }
@@ -4357,7 +4373,7 @@ mod tests {
             "nothing happened to an idle one"
         );
         let notice = Item::Notice {
-            text: INTERRUPTED_BY_QUIT.into(),
+            text: interrupted_by_quit(),
         };
         assert_eq!(
             s.items(&working).unwrap(),

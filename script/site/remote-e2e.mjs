@@ -11,7 +11,7 @@
 //
 // It exits non-zero when a step didn't happen. Needs a display-less Chrome (`--headless=new`).
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, openSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,7 +26,10 @@ const arg = (name, fallback) => {
   return at > 0 ? process.argv[at + 1] : fallback;
 };
 const windows = process.platform === 'win32';
-const trekBin = arg('trek', join(process.env.CARGO_TARGET_DIR || join(repo, 'target'), 'debug', windows ? 'trek.exe' : 'trek'));
+const targetDir = process.env.CARGO_TARGET_DIR || (windows ? 'target'
+  : execFileSync('sh', [join(repo, 'script/lib/target-dir.sh')], { encoding: 'utf8' }).trim());
+// The build script/lib/shot.sh and trek-dev make.
+const trekBin = arg('trek', join(resolve(repo, targetDir), 'shots', 'debug', windows ? 'trek.exe' : 'trek'));
 const browserBin =
   arg('browser') ||
   [

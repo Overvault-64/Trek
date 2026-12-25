@@ -19,6 +19,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use trek_core::catalog::{ACP_AGENTS, ModelInfo};
 use trek_core::permission_rules::{Call, PermissionRule};
 use trek_core::{AgentId, Effort, HandHolding, TokenUsage, UsageCost, detect};
+use trek_i18n::{Said, said};
 
 /// What `acp_probe` learns about an installed ACP agent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -62,10 +63,14 @@ fn launch_spec(agent: &AgentId) -> Result<(PathBuf, Vec<String>, String)> {
             // One the user added: its own command, as a path or a name on PATH.
             None => {
                 let a = trek_core::catalog::added_agent(id)
-                    .ok_or_else(|| anyhow!("Unknown ACP agent: {id}"))?;
-                let path = a
-                    .resolve()
-                    .ok_or_else(|| anyhow!("{} can't start: {}", a.name, a.missing()))?;
+                    .ok_or_else(|| anyhow!(said!("error-unknown-agent", agent = id)))?;
+                let path = a.resolve().ok_or_else(|| {
+                    anyhow!(said!(
+                        "error-cant-start",
+                        agent = &a.name,
+                        why = a.missing()
+                    ))
+                })?;
                 return Ok((path, a.args, a.name));
             }
         },
@@ -76,7 +81,13 @@ fn launch_spec(agent: &AgentId) -> Result<(PathBuf, Vec<String>, String)> {
     } else {
         detect::which(binary)
     };
-    let path = found.with_context(|| format!("{name} isn't installed ({hint})"))?;
+    let path = found.ok_or_else(|| {
+        anyhow!(said!(
+            "error-not-installed-hint",
+            agent = &name,
+            command = hint
+        ))
+    })?;
     Ok((path, args.into_iter().map(String::from).collect(), name))
 }
 
@@ -101,7 +112,7 @@ struct Agent {
     name: String,
     bin: PathBuf,
     /// What to tell the user about where OpenCode keeps this session (see `opencode::db_env`).
-    db_notice: Option<String>,
+    db_notice: Option<Said>,
     _own_db: Option<crate::opencode::OwnInUse>,
     /// Not the install Trek normally starts (OpenCode 2 beside 1.x, for a session only 2 has).
     stand_in: bool,
@@ -136,7 +147,7 @@ impl Agent {
         env.extend(db.env);
         // An agent the user added may be a `.cmd` given arguments they typed.
         if let Some(problem) = detect::batch_args_problem(&bin, &args) {
-            bail!("{name} can't start: {problem}");
+            bail!(said!("error-cant-start", agent = name, why = problem));
         }
         // A Grok account has its own home. The leader socket defaults to `~/.grok/leader.sock`
         // even then, so the account names its own or the two logins share one process.
@@ -162,8 +173,8 @@ impl Agent {
         }
         crate::strip_channel_env(&mut command);
         crate::sign_in_as_account(&mut command);
-        let mut child = crate::spawn_group(&mut command)
-            .with_context(|| format!("failed to start {}", bin.display()))?;
+        let mut child =
+            crate::spawn_group(&mut command).map_err(|e| crate::start_failed(bin.display(), e))?;
         let stderr = StderrTail::capture(child.stderr.take().unwrap(), "acp");
         let rpc = Rpc {
             stdin: child.stdin.take().unwrap(),
@@ -233,11 +244,12 @@ impl Agent {
         };
         match tokio::time::timeout(timeout, wait).await {
             Ok(r) => r,
-            Err(_) => bail!(
-                "{} didn't answer {method} in {}s",
-                self.name,
-                timeout.as_secs()
-            ),
+            Err(_) => bail!(said!(
+                "error-no-answer",
+                agent = &self.name,
+                method = method,
+                seconds = timeout.as_secs()
+            )),
         }
     }
 
@@ -327,14 +339,14 @@ fn auth_methods(init: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn auth_hint(name: &str, init: &Value) -> String {
+fn auth_hint(name: &str, init: &Value) -> Said {
     let how = init["authMethods"]
         .as_array()
         .into_iter()
         .flatten()
         .find_map(|m| m["description"].as_str().or(m["name"].as_str()))
-        .unwrap_or("sign in from its CLI");
-    format!("{name} needs you to sign in first: {how}")
+        .map_or_else(|| said!("error-sign-in-from-cli"), Said::from);
+    said!("error-needs-sign-in", agent = name, how = how)
 }
 
 /// Answers `fs/read_text_file` and `fs/write_text_file`. Writes stay inside the
@@ -720,7 +732,7 @@ struct Turn {
     interrupted: bool,
     /// The error a turn that ends with nothing to show fails with, set before it ends (none:
     /// it ends as the agent said).
-    if_empty: Option<String>,
+    if_empty: Option<Said>,
 }
 
 /// Whether a turn that ended without an error ended with nothing to show: no words, tool call,
@@ -732,18 +744,15 @@ fn ended_empty(error: Option<&str>, produced: bool, interrupted: bool) -> bool {
 
 /// What the user is told when `ended_empty`: in OpenCode's case where to look, the others get
 /// the general advice.
-fn empty_turn_error(agent: &AgentId, name: &str, model: Option<&str>) -> String {
-    match (agent, model) {
-        (AgentId::OpenCode, Some(model)) => format!(
-            "{name} ended the turn without a reply. Check that its provider is signed in: `opencode run -m {model} hi` in a terminal should answer."
-        ),
-        (AgentId::OpenCode, None) => format!(
-            "{name} ended the turn without a reply. Check that its provider is signed in: `opencode run hi` in a terminal should answer."
-        ),
-        _ => format!(
-            "{name} ended the turn without a reply. Check that {name} is signed in and can answer when run in a terminal."
-        ),
+fn empty_turn_error(agent: &AgentId, name: &str, model: Option<&str>) -> Said {
+    if *agent != AgentId::OpenCode {
+        return said!("error-empty-turn", agent = name);
     }
+    let command = match model {
+        Some(model) => format!("opencode run -m {model} hi"),
+        None => "opencode run hi".to_string(),
+    };
+    said!("error-empty-turn-opencode", agent = name, command = command)
 }
 
 impl Turn {
@@ -970,7 +979,7 @@ impl Turn {
         out
     }
 
-    fn finish(&mut self, stop: std::result::Result<&str, String>) -> Vec<AgentEvent> {
+    fn finish(&mut self, stop: std::result::Result<&str, Said>) -> Vec<AgentEvent> {
         let if_empty = self.if_empty.take();
         let mut out = Vec::new();
         self.flush_text(&mut out);
@@ -1000,12 +1009,10 @@ impl Turn {
             }
         }
         let error = match stop {
-            Ok("cancelled") => Some("Interrupted".to_string()),
-            Ok("refusal") => Some("The agent refused to continue.".to_string()),
-            Ok("max_tokens") => Some("The agent hit its output limit.".to_string()),
-            Ok("max_turn_requests") => {
-                Some("The agent hit its request limit for this turn.".to_string())
-            }
+            Ok("cancelled") => Some(trek_core::store::interrupted()),
+            Ok("refusal") => Some(said!("error-refused-to-continue")),
+            Ok("max_tokens") => Some(said!("error-output-limit")),
+            Ok("max_turn_requests") => Some(said!("error-request-limit")),
             Ok(_) => None,
             Err(msg) => Some(msg),
         };
@@ -1594,8 +1601,8 @@ pub async fn run(
                 model = Some(want.clone());
                 switched = Some(r);
             }
-            Ok(Err(e)) => refused_model = Some((want.clone(), rpc_message(&e))),
-            Err(e) => refused_model = Some((want.clone(), format!("{e:#}"))),
+            Ok(Err(e)) => refused_model = Some((want.clone(), rpc_message(&e).into())),
+            Err(e) => refused_model = Some((want.clone(), crate::error_said(&e))),
         }
     }
     // The effort levels are the model's, so they're read after it's chosen: what the agent said
@@ -1657,17 +1664,11 @@ pub async fn run(
         events.send(AgentEvent::Notice(notice)).await?;
     }
     if let Some((want, why)) = refused_model {
-        let on = model
-            .as_deref()
-            .map(|m| format!(" This session is on {m}."))
-            .unwrap_or_default();
-        events
-            .send(AgentEvent::Notice(format!(
-                "{} didn't switch to {want}: {why}.{on}",
-                agent.name,
-                why = why.trim_end_matches('.')
-            )))
-            .await?;
+        let mut notice = model_refused(&agent.name, &want, why);
+        if let Some(on) = &model {
+            notice = notice.and(" ", said!("notice-model-now", model = on));
+        }
+        events.send(AgentEvent::Notice(notice)).await?;
     }
     if let Some(notice) = agent.db_notice.take() {
         events.send(AgentEvent::Notice(notice)).await?;
@@ -1676,9 +1677,9 @@ pub async fn run(
     let commands = match config.recap.clone().filter(|_| lost) {
         Some(recap) => {
             events
-                .send(AgentEvent::Notice(format!(
-                    "{} couldn't reopen this conversation, so it continues in a new session with a recap of it.",
-                    agent.name
+                .send(AgentEvent::Notice(said!(
+                    "notice-lost-session-recap",
+                    agent = &agent.name
                 )))
                 .await?;
             crate::recap_first(commands, recap)
@@ -1730,7 +1731,7 @@ pub async fn run(
                         for path in &images {
                             match crate::load_image(path) {
                                 Ok((mime, data)) => prompt.push(json!({ "type": "image", "mimeType": mime, "data": data })),
-                                Err(e) => { let _ = events.send(AgentEvent::Notice(format!("Image left out: {e:#}"))).await; }
+                                Err(e) => { let _ = events.send(AgentEvent::Notice(said!("notice-image-left-out", why = crate::error_said(&e)))).await; }
                             }
                         }
                         prompt.push(json!({ "type": "text", "text": text }));
@@ -1787,7 +1788,7 @@ pub async fn run(
                                     latest = Some(r).filter(|r| r["configOptions"].is_array());
                                     s.model = Some(model.clone());
                                 }
-                                Err(e) => refused = Some(AgentEvent::Error(format!("{} didn't switch to {model}: {}", agent.name, rpc_message(&e)))),
+                                Err(e) => refused = Some(AgentEvent::Error(model_refused(&agent.name, &model, rpc_message(&e).into()))),
                             }
                         }
                         if let Some((method, params)) = effort_change(&ctl, &s.session_id, effort)
@@ -1865,19 +1866,28 @@ pub async fn run(
     Ok(())
 }
 
-/// Why a prompt isn't sent when plan mode is on but the agent couldn't enter it.
-fn plan_refusal(agent: &str, has_plan_mode: bool, read_only: bool) -> String {
-    let why = if has_plan_mode {
-        "didn't switch to plan mode"
-    } else {
-        "has no plan mode"
+/// Why the session isn't on the model asked for.
+fn model_refused(agent: &str, model: &str, why: Said) -> Said {
+    // The sentence has its own full stop.
+    let why = match why.strip_suffix('.') {
+        Some(bare) => bare.trim_end_matches('.').into(),
+        None => why,
     };
-    if read_only {
-        format!(
-            "{agent} {why}, so it could change files, and this task is read-only. Ask another agent for advice."
-        )
-    } else {
-        format!("{agent} {why}, so it could change files. Turn plan mode off to send this.")
+    said!(
+        "notice-model-refused",
+        agent = agent,
+        model = model,
+        why = why
+    )
+}
+
+/// Why a prompt isn't sent when plan mode is on but the agent couldn't enter it.
+fn plan_refusal(agent: &str, has_plan_mode: bool, read_only: bool) -> Said {
+    match (has_plan_mode, read_only) {
+        (true, false) => said!("error-plan-not-entered", agent = agent),
+        (true, true) => said!("error-plan-not-entered-read-only", agent = agent),
+        (false, false) => said!("error-plan-missing", agent = agent),
+        (false, true) => said!("error-plan-missing-read-only", agent = agent),
     }
 }
 
@@ -1994,7 +2004,7 @@ impl Live {
                 {
                     let mut sent = self.prompts.remove(i);
                     let stop = match v.get("error") {
-                        Some(e) => Err(rpc_message(e)),
+                        Some(e) => Err(Said::from(rpc_message(e))),
                         None => Ok(v["result"]["stopReason"].as_str().unwrap_or("end_turn")),
                     };
                     // Each prompt answered reports its own; messages that joined the turn add theirs.
@@ -2023,9 +2033,9 @@ impl Live {
                         out.extend(read);
                         self.cancelling = false;
                         // It may have had the message before the cancel reached it.
-                        out.push(AgentEvent::Notice(format!(
-                            "Trek sent your message again: {} cancelled it with the step, and may have seen it once already.",
-                            self.name
+                        out.push(AgentEvent::Notice(said!(
+                            "notice-sent-again",
+                            agent = &self.name
                         )));
                         // The first is the one it's on now, the rest join it as before.
                         for (i, mut prompt) in
@@ -2077,8 +2087,9 @@ impl Live {
                         // Others are still open: the turn goes on. A message the agent turned down
                         // didn't reach it, so the user is told.
                         let mut out = match stop {
-                            Err(e) if !dropped => vec![AgentEvent::Notice(format!(
-                                "A message sent during the turn wasn't taken: {e}"
+                            Err(e) if !dropped => vec![AgentEvent::Notice(said!(
+                                "notice-message-not-taken",
+                                why = e
                             ))],
                             Ok("cancelled") => self.turn.cut_short(),
                             _ => vec![],
@@ -2162,10 +2173,7 @@ enum Ask {
     Answer(String),
     /// A rule says no: pick this option (none says no: cancel it, which refuses it too), and
     /// note why.
-    Refuse {
-        option: Option<String>,
-        note: String,
-    },
+    Refuse { option: Option<String>, note: Said },
     User {
         title: String,
         detail: String,
@@ -2723,7 +2731,7 @@ mod tests {
                         assert_eq!(error, None);
                         break;
                     }
-                    AgentEvent::Notice(n) => notices.push(n),
+                    AgentEvent::Notice(n) => notices.push(n.to_string()),
                     AgentEvent::Error(e) => panic!("{e}"),
                     _ => {}
                 }
@@ -3192,7 +3200,7 @@ mod tests {
             h.commands.send(Command::Shutdown).await.unwrap();
             seen
         });
-        let notices: Vec<&String> = seen
+        let notices: Vec<&Said> = seen
             .iter()
             .filter_map(|e| {
                 if let AgentEvent::Notice(n) = e {
@@ -3496,7 +3504,7 @@ mod tests {
             *sent_mcp(&log, "session/new"),
             json!([{"name":"trek-computer","command":"/Applications/Trek.app/Contents/MacOS/trek-mcp","args":["computer"],"env":[{"name":"TREK_SOCKET","value":"/tmp/s"}]}])
         );
-        let notices: Vec<&String> = seen
+        let notices: Vec<&Said> = seen
             .iter()
             .filter_map(|e| {
                 if let AgentEvent::Notice(n) = e {
@@ -3865,7 +3873,7 @@ mod tests {
 
     #[test]
     fn a_turn_with_nothing_in_it_ends_with_the_error_and_one_with_something_does_not() {
-        let said = Some("X ended the turn without a reply.".to_string());
+        let said = Some(Said::from("X ended the turn without a reply."));
         let ends = |t: &mut Turn, stop| match {
             t.if_empty = said.clone();
             t.finish(stop)
@@ -3951,7 +3959,7 @@ mod tests {
         let e = rpc_message(
             &json!({"code":-32603,"message":"Internal error","data":{"message":"Rate limit reached for requests. Please try again in 20s."}}),
         );
-        let ev = Turn::default().finish(Err(e.clone()));
+        let ev = Turn::default().finish(Err(e.clone().into()));
         let [
             AgentEvent::LimitReached {
                 message,
@@ -3965,7 +3973,8 @@ mod tests {
         else {
             panic!("{ev:?}")
         };
-        assert_eq!((message, err, scope), (&e, &e, &crate::LimitScope::Other));
+        assert_eq!((message, scope), (&e, &crate::LimitScope::Other));
+        assert_eq!(*err, e);
         assert!((*at - trek_core::store::now_ms() - 20_000).abs() < 5_000);
         assert_eq!(
             Turn::default()
@@ -5282,7 +5291,7 @@ mod tests {
 fn acp_mcp_servers<'a>(
     servers: &'a [crate::McpServer],
     init: &Value,
-) -> (Value, Vec<&'a str>, Vec<String>) {
+) -> (Value, Vec<&'a str>, Vec<Said>) {
     acp_mcp_servers_with(servers, init, cfg!(windows), |name| {
         detect::which_in(detect::login_path(), name)
     })
@@ -5295,7 +5304,7 @@ fn acp_mcp_servers_with<'a>(
     init: &Value,
     windows: bool,
     resolve: impl Fn(&str) -> Option<PathBuf>,
-) -> (Value, Vec<&'a str>, Vec<String>) {
+) -> (Value, Vec<&'a str>, Vec<Said>) {
     let pairs = |p: &[(String, String)]| {
         p.iter()
             .map(|(k, v)| json!({ "name": k, "value": v }))
@@ -5318,7 +5327,7 @@ fn acp_mcp_servers_with<'a>(
                     let (command, args) = handed.unwrap_or_else(|| (command.clone(), args.clone()));
                     out.push(json!({ "name": m.name, "command": command, "args": args, "env": pairs(env) }));
                 }
-                Err(problem) => left_out.push(crate::mcp_left_out_notice(&m.name, &problem)),
+                Err(problem) => left_out.push(crate::mcp_left_out_notice(&m.name, problem)),
             },
             crate::McpTransport::Http { url, headers } if http => out.push(
                 json!({ "type": "http", "name": m.name, "url": url, "headers": pairs(headers) }),
@@ -5331,7 +5340,7 @@ fn acp_mcp_servers_with<'a>(
 
 /// What the user is told about remote MCP servers `agent` couldn't be given: once per agent and
 /// server each time Trek runs, not at every session. `None` when there's nothing new to say.
-fn skipped_mcp_notice(agent: &AgentId, name: &str, skipped: &[&str]) -> Option<String> {
+fn skipped_mcp_notice(agent: &AgentId, name: &str, skipped: &[&str]) -> Option<Said> {
     static TOLD: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
         std::sync::LazyLock::new(Default::default);
     let mut told = TOLD
@@ -5345,13 +5354,11 @@ fn skipped_mcp_notice(agent: &AgentId, name: &str, skipped: &[&str]) -> Option<S
     if new.is_empty() {
         return None;
     }
-    let (list, them) = if new.len() == 1 {
-        (new[0].to_string(), "it")
-    } else {
-        (new.join(", "), "them")
-    };
-    Some(format!(
-        "{name} can't connect to remote MCP servers, so this session runs without {list}. Claude Code and Codex can use {them}."
+    Some(said!(
+        "notice-remote-servers-left-out",
+        agent = name,
+        servers = new.join(", "),
+        count = new.len()
     ))
 }
 

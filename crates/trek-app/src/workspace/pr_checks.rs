@@ -23,6 +23,7 @@ use std::time::Duration;
 use trek_core::RunState;
 use trek_core::settings::FollowUp;
 use trek_core::store::{Item, Store, Thread, ToolStatus, now_ms};
+use trek_i18n::{Said, said};
 use trek_remote as tr;
 
 /// How many times a project that asked for it sends a PR's failures by itself.
@@ -190,32 +191,36 @@ pub struct ChecksOffer {
 }
 
 impl ChecksOffer {
-    fn names(&self) -> String {
-        match self.failing.as_slice() {
-            [] => String::new(),
-            [one] => one.clone(),
-            [first, rest @ ..] => format!("{first} and {} more", rest.len()),
-        }
-    }
-
     /// On the thread's row, beside its Send to agent: short, as the row is narrow. That Trek
     /// stopped sending is on the bar and in the transcript.
-    pub fn row_words(&self) -> String {
+    pub fn row_words(&self) -> Said {
         if self.stopped {
-            "CI still failing".to_string()
+            said!("ci-still-failing")
         } else {
-            format!("CI failed: {}", self.names())
+            said!(
+                "ci-failed-named",
+                check = self.first_failing(),
+                more = self.failing.len().saturating_sub(1)
+            )
         }
     }
 
     /// On the Inbox row, where the line is cut at its end and "Send to agent" takes room beside
     /// it: the check's name first, as that's what matters ("clippy failed").
-    pub fn inbox_words(&self) -> String {
+    pub fn inbox_words(&self) -> Said {
         if self.stopped {
-            "CI still failing".to_string()
+            said!("ci-still-failing")
         } else {
-            format!("{} failed", self.names())
+            said!(
+                "ci-check-failed",
+                check = self.first_failing(),
+                more = self.failing.len().saturating_sub(1)
+            )
         }
+    }
+
+    fn first_failing(&self) -> &str {
+        self.failing.first().map_or("", String::as_str)
     }
 
     /// Above the composer, beside "CI failed".
@@ -1002,9 +1007,7 @@ impl Workspace {
                     // A transcript not read yet would drop the note; the row says it anyway.
                     if let Some(live) = self.live.get_mut(&id).filter(|l| l.loaded) {
                         live.items.push(Item::Notice {
-                            text: format!(
-                                "CI is still failing after {AUTO_TRIES} tries. Trek won't send it again by itself."
-                            ),
+                            text: said!("notice-ci-still-failing", tries = AUTO_TRIES),
                         });
                         live.revision += 1;
                         self.persist_items(&id, cx);
