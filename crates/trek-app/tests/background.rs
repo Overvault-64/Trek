@@ -220,7 +220,7 @@ fn a_name_of_several_lines_is_drawn_on_one() {
                 .height
         };
         let one_line = row(&trek, cx);
-        for title in ["cat <<'EOF'\none\r\ntwo\rEOF", "\n\n"] {
+        for title in ["cat <<'EOF'\none\r\ntwo\rEOF", "\nmake\n\n\nmake test\n"] {
             trek.update(cx, |ws, cx| {
                 let live = ws.live.get_mut(&id).expect("live");
                 live.background[0].task.title = title.into();
