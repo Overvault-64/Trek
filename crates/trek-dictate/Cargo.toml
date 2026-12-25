@@ -28,6 +28,8 @@ objc2-speech = "0.3"
 # The ignored test that runs a recording through Speech hands its results to a queue of its own.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSOperation"] }
+# A Mac's tests build what Trek's own engine decides (src/local), which logs.
+tracing.workspace = true
 
 # Windows' own speech recognition (Windows.Media.SpeechRecognition) for a packaged Trek, and the
 # capture endpoint's meter for its waveform; the microphone through WASAPI for Trek's on-device
