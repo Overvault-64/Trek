@@ -456,6 +456,48 @@ pub trait Tip: StatefulInteractiveElement + Sized {
 
 impl<E: StatefulInteractiveElement> Tip for E {}
 
+/// One line of `text`, cut short with an ellipsis where it doesn't fit, and only then with its
+/// whole text in a tooltip.
+pub fn cut_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text: SharedString = text.into();
+    let cut = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (measured, seen) = (text.clone(), cut.clone());
+    div()
+        .id(id)
+        .relative()
+        .min_w_0()
+        .truncate()
+        .child(text.clone())
+        // Over the text, as wide as it's given: what the text would take, set in its own style.
+        .child(
+            canvas(
+                move |bounds, window, _| {
+                    let style = window.text_style();
+                    let size = style.font_size.to_pixels(window.rem_size());
+                    let run = style.to_run(measured.len());
+                    let line =
+                        window
+                            .text_system()
+                            .shape_line(measured.clone(), size, &[run], None);
+                    cut.set(line.width > bounds.size.width + px(0.5));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .tooltip(move |window, cx| {
+            if !seen.get() {
+                return cx.new(|_| EmptyView).into();
+            }
+            let text = text.clone();
+            gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
+                div().id("whole-text").test_support().child(text.clone())
+            })
+            .build(window, cx)
+        })
+}
+
 /// A plain sidebar row: icon, label, optional shortcut hint.
 pub fn nav_row(
     id: impl Into<ElementId>,

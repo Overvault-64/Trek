@@ -168,6 +168,42 @@ fn an_answer_with_a_server_left_running_is_done_not_working() {
     });
 }
 
+/// A name too long for its row shows whole under the pointer; one that fits has nothing to add.
+#[test]
+fn a_cut_name_shows_whole_in_a_tooltip() {
+    run(async |cx| {
+        let trek = open(cx);
+        let id = trek.send(cx, "mock:server");
+        trek.wait_done(cx, &id, RunState::Idle).await;
+        let hover = |trek: &Trek, cx: &mut TestAppContext| {
+            trek.render(cx);
+            let name = trek.bounds(cx, ("bg-name", 0usize)).expect("the row");
+            for position in [gpui_kit::Point::default(), name.center()] {
+                trek.window(cx, |window, cx| {
+                    window.dispatch_event(
+                        gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                            position,
+                            pressed_button: None,
+                            modifiers: Default::default(),
+                        }),
+                        cx,
+                    )
+                });
+            }
+            cx.executor().advance_clock(Duration::from_secs(1));
+            trek.render(cx);
+            trek.visible(cx, "whole-text")
+        };
+        assert!(!hover(&trek, cx), "it fits");
+        trek.update(cx, |ws, cx| {
+            let live = ws.live.get_mut(&id).expect("live");
+            live.background[0].task.title = "npm run dev -- --host 0.0.0.0 ".repeat(8);
+            cx.notify();
+        });
+        assert!(hover(&trek, cx), "it's cut");
+    });
+}
+
 #[test]
 fn background_work_that_ends_quietly_changes_nothing() {
     run(async |cx| {
