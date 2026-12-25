@@ -11,7 +11,7 @@ use gpui_kit::TestAppContext;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use trek_app::workspace::Route;
+use trek_app::workspace::{Route, Scope};
 use trek_core::catalog::ModelInfo;
 use trek_core::detect::{Availability, DetectedAgent};
 use trek_core::store::{Item, Thread};
@@ -279,6 +279,86 @@ fn a_model_named_on_the_phone_is_remembered_for_opencode() {
         assert_eq!(kept(cx).as_deref(), Some(PICKED));
         assert_eq!(phone_switches(&trek, cx, None).as_deref(), Some(PICKED));
         assert_eq!(sub_agent(&trek, cx), Ok(Some(PICKED.into())));
+    });
+}
+
+/// What a phone fills in isn't the user's choice: the default it sends with a new thread, or the
+/// first listed one an older phone sends when there's no default. What they pick there is, and so
+/// is the model they set in the phone's settings.
+#[test]
+fn only_what_the_user_picked_on_the_phone_counts_as_their_choice() {
+    let _own = OwnConfig::none();
+    run(async |cx| {
+        let trek = open(cx);
+        let kept =
+            |cx: &TestAppContext| trek.read(cx, |ws, _| ws.settings.general.opencode_model.clone());
+        let start = |cx: &mut TestAppContext, model: &str| {
+            let project_id = trek.read(cx, |ws, _| ws.workspace_projects()[0].id.clone());
+            let id = ask(&trek, cx, |reply| tr::HostRequest::NewThread {
+                req: tr::NewThreadRequest {
+                    project_id,
+                    agent: AgentId::OpenCode.key(),
+                    model: Some(model.into()),
+                    text: "Look around".into(),
+                    worktree: false,
+                    effort: None,
+                    access: None,
+                    plan: false,
+                    images: vec![],
+                    files: vec![],
+                    study: None,
+                },
+                reply,
+            })
+            .unwrap();
+            assert_eq!(thread(&trek, cx, &id).model.as_deref(), Some(model));
+        };
+        opencode_lists(&trek, cx, NONE_CHECKED);
+        assert_eq!(phone_switches(&trek, cx, Some(PAID)).as_deref(), Some(PAID));
+        assert_eq!(kept(cx), None, "the first listed, filled in");
+        opencode_lists(&trek, cx, ALL);
+        start(cx, CHECKED);
+        assert_eq!(kept(cx), None, "the default, filled in");
+        start(cx, PICKED);
+        assert_eq!(kept(cx).as_deref(), Some(PICKED));
+
+        trek.update(cx, |ws, _| {
+            ws.settings.general.default_agent = AgentId::OpenCode.key();
+        });
+        ask(&trek, cx, |reply| tr::HostRequest::SetSettings {
+            change: tr::SettingsChange {
+                default_model: Some(CONFIGURED.into()),
+                ..Default::default()
+            },
+            reply,
+        })
+        .unwrap();
+        assert_eq!(kept(cx).as_deref(), Some(CONFIGURED));
+    });
+}
+
+/// A thread put back on its agent's default (a bot set to "Its default model") goes on the model
+/// that is, rather than staying on the paid one it had while it shows another.
+#[test]
+fn back_on_the_default_a_thread_is_given_that_model() {
+    let _own = OwnConfig::none();
+    run(async |cx| {
+        let trek = open(cx);
+        opencode_lists(&trek, cx, ALL);
+        let id = trek.quiet_thread(cx);
+        let back = |cx: &mut TestAppContext| {
+            is_on(&trek, cx, &id, AgentId::OpenCode, PAID);
+            let scope = Scope::Thread(id.clone());
+            trek.update(cx, |ws, cx| {
+                let mut prefs = ws.prefs_in(&scope);
+                prefs.model = None;
+                ws.set_prefs_in(&scope, prefs, cx);
+            });
+            thread(&trek, cx, &id).model
+        };
+        assert_eq!(back(cx).as_deref(), Some(CHECKED));
+        opencode_lists(&trek, cx, NONE_CHECKED);
+        assert_eq!(back(cx), None);
     });
 }
 

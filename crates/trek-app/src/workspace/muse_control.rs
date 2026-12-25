@@ -958,6 +958,11 @@ impl Workspace {
             self.staff_on_word(word, |ws| ws.remote_request(req, cx));
             return Ok(());
         }
+        // Muse's pick of a model is for that thread: it isn't the user's choice for OpenCode.
+        if let tr::HostRequest::SetPrefs { req, reply } = req {
+            let _ = reply.send(self.remote_set_prefs(req, cx));
+            return Ok(());
+        }
         self.remote_request(req, cx);
         Ok(())
     }

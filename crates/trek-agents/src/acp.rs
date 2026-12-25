@@ -1530,8 +1530,6 @@ pub async fn run(
     let mut opened = None;
     // The saved conversation can't be reopened: the session starts over, and the user is told.
     let mut lost = false;
-    // The session reopened has a conversation in it, so the model it's on is that one's.
-    let mut talked = false;
     if let Some(id) = &config.resume {
         if init["agentCapabilities"]["loadSession"] == true {
             let params = json!({ "sessionId": id, "cwd": cwd, "mcpServers": mcp });
@@ -1540,7 +1538,6 @@ pub async fn run(
                 .await?
             {
                 Ok(r) => {
-                    talked = backlog.iter().any(is_conversation);
                     drop_replay(&mut backlog);
                     opened = Some((id.clone(), r));
                 }
@@ -1615,8 +1612,9 @@ pub async fn run(
     let mut model = ctl.current_model.clone();
     let mut switched = None;
     // OpenCode starts a session nobody named a model for on one of its own choosing, maybe a paid
-    // one: it goes on the user's choice or a checked free one instead, or nothing is sent.
-    let unnamed = config.model.is_none() && is_opencode(&config.agent) && !talked;
+    // one: it goes on the user's choice or a checked free one instead, or nothing is sent. One
+    // reopened too: a thread that came from OpenCode names the model it was on.
+    let unnamed = config.model.is_none() && is_opencode(&config.agent);
     let wanted = match unnamed {
         true => {
             let own = crate::opencode::own_model();
@@ -1683,10 +1681,12 @@ pub async fn run(
     // Plan mode was asked for and isn't on: prompts are refused rather than run with edits allowed.
     let no_plan = (plan && !planning)
         .then(|| plan_refusal(&agent.name, ctl.plan_mode.is_some(), config.read_only));
+    // The thread keeps the model it was put on; never OpenCode's own pick, which nothing is sent to.
+    let started_on = (model.clone()).filter(|on| !unnamed || wanted.as_ref() == Some(on));
     events
         .send(AgentEvent::Started {
             native_id: session_id.clone(),
-            model: model.clone(),
+            model: started_on,
         })
         .await?;
     let mut told_efforts = None;
@@ -1702,7 +1702,8 @@ pub async fn run(
     let mut unset = match &wanted {
         None if unnamed => Some(ModelUnset {
             why: said!("error-no-model-to-start-on"),
-            gone: true,
+            // The next message looks again: the user may have chosen one since.
+            gone: false,
         }),
         _ => ModelUnset::of(
             is_opencode(&config.agent),
@@ -2003,14 +2004,6 @@ fn plan_refusal(agent: &str, has_plan_mode: bool, read_only: bool) -> Said {
         (false, false) => said!("error-plan-missing", agent = agent),
         (false, true) => said!("error-plan-missing-read-only", agent = agent),
     }
-}
-
-/// `v` is a message of the conversation `session/load` replays.
-fn is_conversation(v: &Value) -> bool {
-    matches!(
-        v["params"]["update"]["sessionUpdate"].as_str(),
-        Some("user_message_chunk" | "agent_message_chunk")
-    )
 }
 
 /// `session/load` replays the conversation as updates; the transcript already has it. Session
@@ -3412,8 +3405,12 @@ mod tests {
     }
 
     /// The model a session on OpenCode opens on when nobody named one, for what OpenCode `offers`
-    /// (paid ones first, and on one), and how its first turn ends.
-    fn opencode_unnamed(tag: &str, offers: &[&str]) -> (Option<String>, String) {
+    /// (paid ones first, and on one), and how its first turn ends. `resume`: a session of before.
+    fn opencode_unnamed(
+        tag: &str,
+        offers: &[&str],
+        resume: Option<&str>,
+    ) -> (Option<String>, String) {
         trek_test_fixtures::bin("fake-acp");
         let dir = std::env::temp_dir().join(format!("trek-acp-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3431,7 +3428,7 @@ mod tests {
             hand_holding: HandHolding::Auto,
             plan: false,
             read_only: false,
-            resume: None,
+            resume: resume.map(String::from),
             resume_at: None,
             fork: false,
             recap: None,
@@ -3481,11 +3478,16 @@ mod tests {
             "opencode/big-pickle",
             "opencode/hy4-flash-free",
         ];
-        let (on, end) = opencode_unnamed("unnamed-checked", &checked);
+        let (on, end) = opencode_unnamed("unnamed-checked", &checked, None);
+        assert_eq!(on.as_deref(), Some("opencode/hy4-flash-free"));
+        assert!(!end.contains("wasn't sent"), "{end}");
+        // A session reopened isn't left on it either.
+        let (on, end) = opencode_unnamed("unnamed-reopened", &checked, Some("fake-9"));
         assert_eq!(on.as_deref(), Some("opencode/hy4-flash-free"));
         assert!(!end.contains("wasn't sent"), "{end}");
         let unread = ["opencode/gpt-5", "opencode/deepseek-v5-free"];
-        let (_, end) = opencode_unnamed("unnamed-none", &unread);
+        let (on, end) = opencode_unnamed("unnamed-none", &unread, None);
+        assert_eq!(on, None, "OpenCode's own pick isn't the thread's model");
         assert!(crate::opencode_free::nothing_to_start_on(&end), "{end}");
     }
 

@@ -5434,6 +5434,8 @@ impl Workspace {
         {
             return self.machine_set_prefs(&id, prefs, cx);
         }
+        // Back on its agent's default (a bot's, say): for OpenCode that's a model to name.
+        let prefs = self.with_opencode_model(prefs);
         match self.thread_id_in(scope).map(str::to_string) {
             Some(id) => {
                 let before = self.thread(&id).cloned();
@@ -5509,8 +5511,14 @@ impl Workspace {
                     // resume), and running ones once their turn is over. One with work running in
                     // the background can't restart (it would end that work, and its sub-agents
                     // would never report): it's told the new settings as it runs.
+                    // OpenCode with no model to go to can't stay on the one it had: a new session
+                    // of its own asks the user for one.
+                    let unnamed = prefs.agent == AgentId::OpenCode
+                        && prefs.model.is_none()
+                        && before.model.is_some();
                     let at_launch = fast_changed
                         || plan_changed
+                        || unnamed
                         || (prefs.agent == AgentId::ClaudeCode && before.effort != prefs.effort);
                     let relaunch = at_launch && live.free_to_relaunch();
                     let in_place = at_launch && !relaunch && live.turn_started.is_none();
@@ -5784,7 +5792,7 @@ impl Workspace {
     }
 
     /// `prefs` with OpenCode's model named when nobody did, so the thread says what it runs on.
-    fn with_opencode_model(&self, mut prefs: Prefs) -> Prefs {
+    pub(crate) fn with_opencode_model(&self, mut prefs: Prefs) -> Prefs {
         if prefs.agent == AgentId::OpenCode && prefs.model.is_none() {
             prefs.model = self.default_model_for(&prefs.agent).map(|m| m.id);
         }
@@ -7296,9 +7304,9 @@ impl Workspace {
             }
             None => (thread.native_id.clone(), None, false, None),
         };
-        // A new session of OpenCode's nobody named a model for (one moved to it, say).
-        if resume.is_none()
-            && thread.model.is_none()
+        // A session of OpenCode's nobody named a model for: one moved to it, say, or one Trek left
+        // to OpenCode's own pick before it had this rule (an imported one names the one it was on).
+        if thread.model.is_none()
             && thread.agent == AgentId::OpenCode
             && let Some(m) = self.default_model_for(&thread.agent)
         {
@@ -7725,6 +7733,8 @@ impl Workspace {
         let mut started = false;
         // It's another session than the thread's: its points so far are unknown.
         let mut new_session = false;
+        // The model a session that started is on.
+        let mut started_on = None;
         let current_native = self.thread(id).and_then(|t| t.native_id.clone());
         // `gh`/`git` command calls may move a PR/release card (`pr_card`); its side-effects
         // (watchers, remeasures) are collected and applied once `live` is free.
@@ -8109,6 +8119,7 @@ impl Workspace {
                     }
                     AgentEvent::Started { native_id, model } => {
                         started = true;
+                        started_on = model.clone();
                         live.session_model = model.or(live.session_model.take());
                         if !native_id.is_empty() {
                             if current_native.as_ref() != Some(&native_id) {
@@ -8696,6 +8707,14 @@ impl Workspace {
                         .is_some_and(|n| t.native_id.as_ref() != Some(n))
                     || run_state.is_some_and(|s| t.run_state != s)
             });
+        // OpenCode's list wasn't known when it was sent, so the session found its model.
+        if let Some(on) = started_on
+            && self
+                .thread(id)
+                .is_some_and(|t| t.agent == AgentId::OpenCode && t.model.is_none())
+        {
+            self.mutate_thread(id, cx, |t| t.model = Some(on));
+        }
         // The agent moved to another session than the thread's (it couldn't cut its own back, or
         // started over): the one left behind isn't this thread's any more, and mustn't come
         // back as an imported thread of its own.

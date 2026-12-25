@@ -99,6 +99,10 @@ impl Workspace {
                 )));
             }
             s.general.default_model = Some(model.clone()).filter(|m| !m.is_empty());
+            // A choice for OpenCode, as in Settings here, also once another agent is the default.
+            if agent == AgentId::OpenCode && s.general.default_model.is_some() {
+                s.general.opencode_model = s.general.default_model.clone();
+            }
         }
         if let Some(effort) = &change.default_effort {
             s.general.default_effort = trek_core::Effort::parse(effort)
