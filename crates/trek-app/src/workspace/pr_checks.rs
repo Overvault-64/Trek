@@ -1558,10 +1558,14 @@ impl Workspace {
     }
 }
 
-/// Whether a connection to `host` can be made at all. No request goes through it.
+/// Whether a connection to `host`, or `host:port`, can be made at all. No request goes through it.
 fn can_connect(host: &str) -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
-    let Ok(mut addrs) = (host, 443).to_socket_addrs() else {
+    let (host, port) = host
+        .rsplit_once(':')
+        .and_then(|(host, port)| Some((host, port.parse().ok()?)))
+        .unwrap_or((host, 443));
+    let Ok(mut addrs) = (host, port).to_socket_addrs() else {
         return false;
     };
     addrs
@@ -1619,6 +1623,18 @@ mod tests {
             120_000,
         );
         assert_eq!(host(&p), "api.github.com");
+    }
+
+    #[test]
+    fn a_host_with_a_port_of_its_own_is_reached_there() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = api_host(&format!(
+            "https://{}/a/b/pull/7",
+            server.local_addr().unwrap()
+        ));
+        assert!(can_connect(&host), "{host}");
+        drop(server);
+        assert!(!can_connect(&host), "{host}");
     }
 
     fn card(oid: &str, checks: Vec<Check>) -> Card {
