@@ -150,6 +150,22 @@ pub fn opened_by(tab: u64, opener: u64) {
     went_to(tab, address(opener));
 }
 
+/// Each tab whose page runs on `manager`: the tab, its view, the address of the page it shows, and
+/// its panel.
+pub fn pages_on(
+    manager: &webkit2gtk::UserContentManager,
+) -> Vec<(u64, webkit2gtk::WebView, String, async_channel::Sender<Msg>)> {
+    PAGES.with_borrow(|p| {
+        p.iter()
+            .filter_map(|p| {
+                let view = p.view.upgrade()?;
+                (view.user_content_manager().as_ref() == Some(manager))
+                    .then(|| (p.tab, view, p.at.clone(), p.tx.clone()))
+            })
+            .collect()
+    })
+}
+
 /// Tab `tab`'s view is gone.
 pub fn forget(tab: u64) {
     PAGES.with_borrow_mut(|p| p.retain(|p| p.tab != tab));
@@ -215,16 +231,13 @@ fn listen(manager: &webkit2gtk::UserContentManager, init: Option<&str>) {
 /// A message from Trek's script in a page on `manager`, which a page shares with the popups it
 /// opened: to the panel, as from the tab it came from.
 fn heard(manager: &webkit2gtk::UserContentManager, body: &str) {
-    let pages: Vec<(u64, String, String, async_channel::Sender<Msg>)> = PAGES.with_borrow(|p| {
-        p.iter()
-            .filter_map(|p| {
-                let view = p.view.upgrade()?;
-                let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
-                (view.user_content_manager().as_ref() == Some(manager))
-                    .then(|| (p.tab, uri, p.at.clone(), p.tx.clone()))
-            })
-            .collect()
-    });
+    let pages: Vec<(u64, String, String, async_channel::Sender<Msg>)> = pages_on(manager)
+        .into_iter()
+        .map(|(tab, view, at, tx)| {
+            let uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
+            (tab, uri, at, tx)
+        })
+        .collect();
     let addresses: Vec<(&str, &str)> = pages
         .iter()
         .map(|(_, uri, at, _)| (uri.as_str(), at.as_str()))

@@ -10719,6 +10719,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "dbus-secret-service",
  "directories",
  "flate2",
  "futures",

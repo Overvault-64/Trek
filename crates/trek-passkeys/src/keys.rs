@@ -69,7 +69,7 @@ pub fn set_stand_in(allows: bool) {
 }
 
 /// The authenticator this process uses, or `None` where Trek has none of its own (Windows, where
-/// WebView2 has Windows Hello; Linux).
+/// WebView2 has Windows Hello). Linux's confirms that it's the user and makes no keys (`polkit`).
 pub fn platform() -> Option<Arc<dyn Authenticator>> {
     if trek_core::paths::isolated() {
         return Some(Arc::new(StandIn));
@@ -78,7 +78,11 @@ pub fn platform() -> Option<Arc<dyn Authenticator>> {
     {
         Some(Arc::new(crate::enclave::Mac))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        Some(Arc::new(crate::polkit::Polkit))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         None
     }

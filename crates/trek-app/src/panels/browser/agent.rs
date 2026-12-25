@@ -462,9 +462,9 @@ impl BrowserPanel {
 
     /// The tab in front and the document in it.
     fn shown_now(&self) -> Shown {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         let document = self.document_of(self.active).filter(|born| *born != 0);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let document = None;
         Shown {
             tab: self.active,
@@ -2563,7 +2563,7 @@ impl Run<'_> {
     /// Whether tab `tab`'s page holds something Trek filled in, by the page's own account too; with
     /// `beside`, or another tab that a script in it could reach.
     async fn holds_a_fill(&mut self, tab: u64, beside: bool) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let asked = self
                 .this
@@ -2576,7 +2576,7 @@ impl Run<'_> {
                 return true;
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = tab;
         self.this
             .update(self.cx, |p, _| {

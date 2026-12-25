@@ -212,7 +212,17 @@ impl std::fmt::Display for VaultError {
         match self {
             VaultError::KeyMissing => write!(
                 f,
-                "Trek's saved passwords can't be opened: their key is no longer in the system's keychain."
+                "Trek's saved passwords can't be opened: their key is no longer in the system's {}.",
+                if cfg!(target_os = "linux") {
+                    "keyring"
+                } else {
+                    "keychain"
+                }
+            ),
+            // There it's the keyring itself that is locked, or whose question was closed.
+            VaultError::KeyLocked if cfg!(target_os = "linux") => write!(
+                f,
+                "Your desktop's keyring is locked, and it holds the key to Trek's saved passwords. Unlock it to use them."
             ),
             VaultError::KeyLocked => write!(
                 f,
@@ -248,6 +258,12 @@ impl Vault {
         self.path.with_extension("vault.bak")
     }
 
+    /// Whether opening the list now would have the desktop ask for the keyring's password first
+    /// (Linux). Not for the main thread.
+    pub fn is_shut(&self) -> bool {
+        self.path.exists() && trek_core::keychain::would_ask(&self.key_account)
+    }
+
     /// The key, if one is saved.
     fn key(&self) -> Result<Option<Zeroizing<Vec<u8>>>, VaultError> {
         use trek_core::keychain::{self, Lookup};
@@ -276,7 +292,12 @@ impl Vault {
         getrandom::fill(&mut k).map_err(|e| VaultError::Io(e.to_string()))?;
         let text = Zeroizing::new(b64(&k));
         trek_core::keychain::write(&self.key_account, &text).map_err(|e| {
-            VaultError::Io(format!("the system's keychain didn't take the key ({e})"))
+            let place = if cfg!(target_os = "linux") {
+                "keyring"
+            } else {
+                "keychain"
+            };
+            VaultError::Io(format!("the system's {place} didn't take the key ({e})"))
         })?;
         Ok(k)
     }

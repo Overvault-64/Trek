@@ -29,6 +29,9 @@ the user says yes, uses it, and drops it.
 - A reference may appear in the transcript and the audit log. It never goes in a usage event:
   vault and item names can say something.
 
+On Linux the system's secret store is the desktop's keyring (GNOME Keyring, KWallet). It keeps passwords
+and keys safe while it's locked; once it's unlocked, other programs you run can read what's in it.
+
 ## How an agent uses one
 
 Trek's own tools. The first three are offered in every session:

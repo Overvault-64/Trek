@@ -46,7 +46,8 @@ mod file_gate;
 pub(crate) mod owed;
 #[cfg(target_os = "macos")]
 mod passkeys;
-#[cfg(target_os = "macos")]
+// Elsewhere its tests alone, which need no page.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod passwords;
 // An approved Link purchase filled into a checkout (macOS; elsewhere it says so).
 pub(crate) mod payments;
@@ -1030,10 +1031,10 @@ enum Msg {
         main_frame: bool,
         body: String,
     },
-    /// Tab `tab`'s page, or a frame in it (`frame`: its document's key), at `origin` by WebKit's
-    /// account, said something about its sign-in fields or what the user sent (`passwords.rs`).
+    /// Tab `tab`'s page, or a frame in it (`frame`: its document's key), at `origin` by the
+    /// engine's account, said something about its sign-in fields or what the user sent (`passwords.rs`).
     /// `body` may hold a password.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Password {
         tab: u64,
         origin: String,
@@ -1428,7 +1429,7 @@ pub struct BrowserPanel {
     passkeys: Vec<passkeys::PasskeyAsk>,
     /// What tabs' pages said about their sign-in fields, and the saved-password bar
     /// (`passwords.rs`).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     passwords: passwords::State,
     /// The page area, as last laid out (a popup's sheet is sized to fit it).
     area: Rc<std::cell::Cell<Bounds<Pixels>>>,
@@ -1479,9 +1480,19 @@ pub fn set_passkeys(on: bool) {
 
 /// Saved passwords in the Browser on or off (Settings › Passwords & Keys), for tabs opened
 /// from now on.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn set_passwords(on: bool) {
     passwords::set_enabled(on);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use passwords::{asks_an_administrator as password_asks_an_administrator, waits};
+
+/// Why this computer can't have saved passwords, in plain words; `None` where it can. Not on the
+/// main thread.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn passwords_off_here() -> Option<String> {
+    passwords::why_off()
 }
 
 /// Open `url` in Safari, for a site that won't work in an embedded view (one that wants a
@@ -2361,7 +2372,7 @@ impl BrowserPanel {
             prompt: None,
             #[cfg(target_os = "macos")]
             passkeys: Vec::new(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             passwords: passwords::State::of_this_run(),
             area: Rc::default(),
             downloads: HashMap::new(),
@@ -2462,21 +2473,21 @@ impl BrowserPanel {
     /// Whether the page in front holds a password Trek filled in (`passwords.rs`): an agent's
     /// script there asks the user every time.
     fn filled_password_in_front(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             self.password_filled(self.active)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         false
     }
 
     /// Whether a script in the page in front could reach another tab's page that holds one.
     fn filled_password_beside(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             self.password_filled_beside(self.active)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         false
     }
 
@@ -2520,9 +2531,9 @@ impl BrowserPanel {
         if let Some(t) = self.tabs.iter().find(|t| t.id == tab) {
             self.checkouts.script_ran(&t.page.url);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         return self.password_agent_script(tab, cx);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = cx;
             None
@@ -2531,19 +2542,19 @@ impl BrowserPanel {
 
     /// The fields in front that Trek filled for an agent: each ref, and the reference it came from.
     fn filled_fields(&self) -> Vec<(String, String)> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             self.agent_filled_fields()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         vec![]
     }
 
     /// An agent tool's answer with every password Trek filled in taken out.
     fn redact_filled(&self, result: &mut Result<serde_json::Value, String>) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         self.password_redact(result);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = result;
     }
 
@@ -2878,6 +2889,8 @@ impl BrowserPanel {
                     )
                 })
             };
+            // Before the first page: its script runs at each document's start.
+            passwords::install(&built, id, tx.clone());
             webkitgtk::hook(&built, id, tx, (!site).then_some(INIT_JS), make);
             if !is_popup {
                 webkitgtk::loading(id, &to_view(url));
@@ -3127,9 +3140,10 @@ impl BrowserPanel {
         let (tx, vars) = (self.tx.clone(), self.page_vars.clone());
         let dark = self.wants_dark(cx);
         // The view, and the popups its pages open, answer passkeys as the setting says now.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let browser = &self.workspace.read(cx).settings.browser;
+            #[cfg(target_os = "macos")]
             passkeys::set_enabled(!browser.passkeys_off);
             passwords::set_enabled(!browser.passwords_off);
         }
@@ -3196,7 +3210,7 @@ impl BrowserPanel {
         if popup.is_some_and(|(opener, _)| self.agent_unseen.contains(&opener)) {
             self.agent_unseen.insert(id);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some((opener, _)) = popup {
             self.password_popup(opener, id);
         }
@@ -3411,6 +3425,7 @@ impl BrowserPanel {
         }
         #[cfg(target_os = "linux")]
         {
+            self.passwords_gone(id, true, cx);
             browser_adblock::page::remove(id);
             webkitgtk::forget(id);
             // Popups it opened that haven't shown yet have no tab to show over.
@@ -3599,7 +3614,7 @@ impl BrowserPanel {
             return None;
         }
         // A form sent with its password in the address (a page's mistake) isn't written down.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.password_in_address(&url) {
             return None;
         }
@@ -3913,6 +3928,9 @@ impl BrowserPanel {
                 #[cfg(target_os = "macos")]
                 if !finished {
                     self.passkeys_gone(id, cx);
+                }
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                if !finished {
                     self.passwords_gone(id, false, cx);
                 }
                 if finished {
@@ -4104,10 +4122,9 @@ impl BrowserPanel {
                 // on its way (Touch ID up) reaches nobody, so a passkey being made must not take
                 // an older one's place.
                 #[cfg(target_os = "macos")]
-                {
-                    self.passkeys_gone(id, cx);
-                    self.passwords_gone(id, false, cx);
-                }
+                self.passkeys_gone(id, cx);
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                self.passwords_gone(id, false, cx);
                 let Some(tab) = self.tab_mut(id) else { return };
                 let again = tab
                     .crashed
@@ -4162,7 +4179,7 @@ impl BrowserPanel {
                 main_frame,
                 body,
             } => self.passkey_message(tab, id, origin, main_frame, body, cx),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Msg::Password {
                 tab,
                 origin,
@@ -5638,8 +5655,8 @@ impl BrowserPanel {
                     },
                 ))
             })
-            // The passwords and passkeys it signs in with (macOS): the lists are in Settings.
-            .when(cfg!(target_os = "macos"), |el| {
+            // The passwords (and, on macOS, passkeys) it signs in with: the lists are in Settings.
+            .when(cfg!(any(target_os = "macos", target_os = "linux")), |el| {
                 el.child(row(
                     "browser-passkeys",
                     Icon::new(crate::icons::Mark::Passwords),
@@ -5903,13 +5920,13 @@ impl BrowserPanel {
             .into_any_element()
     }
 
-    /// The toolbar's key for saved passwords (macOS).
+    /// The toolbar's key for saved passwords (macOS and Linux).
     fn password_offer_key(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             self.password_offer_button(cx)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = cx;
             None
@@ -6194,15 +6211,15 @@ impl BrowserPanel {
                     _ => anyhow::bail!("browser passkey yes [n]|no"),
                 }
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             "passkey-uv" => trek_passkeys::set_stand_in(arg != "deny"),
-            // Saved passwords (macOS): `password offer` presses the toolbar's key, `password yes
+            // Saved passwords: `password offer` presses the toolbar's key, `password yes
             // [n]|no` answers the bar (`n`: which account, from 0).
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             "password" => self.password_shots(arg, cx)?,
             // `passwords-add <origin> <user name> <password>`: keep a password as a save in the
             // Browser does, without the page and the bar (a check's seed).
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             "passwords-add" => {
                 let mut parts = arg.splitn(3, ' ');
                 let (Some(origin), Some(username), Some(password)) =
@@ -6222,7 +6239,7 @@ impl BrowserPanel {
                 crate::settings_view::passwords::list_changed();
             }
             // `passwords-clear`: forget every saved password (a check's clean start).
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             "passwords-clear" => {
                 trek_core::keychain::stays(trek_core::keychain::Stays::Driver, || {
                     trek_passkeys::vault::Vault::default().destroy()
@@ -6576,11 +6593,11 @@ impl BrowserPanel {
     }
 
     fn shots_passwords(&self) -> serde_json::Value {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             self.passwords_state()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         serde_json::Value::Null
     }
 
@@ -7452,7 +7469,9 @@ impl Render for BrowserPanel {
         let ask_bar = self.ask_bar(window, cx);
         #[cfg(target_os = "macos")]
         let passkey_bar = self.passkey_bar(cx).or_else(|| self.password_bar(cx));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        let passkey_bar = self.password_bar(cx);
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let passkey_bar: Option<AnyElement> = None;
         let area = self.area.clone();
         v_flex()

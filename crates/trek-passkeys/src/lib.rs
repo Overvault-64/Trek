@@ -29,6 +29,8 @@ pub mod ceremony;
 #[cfg(target_os = "macos")]
 mod enclave;
 pub mod keys;
+#[cfg(target_os = "linux")]
+pub mod polkit;
 pub mod rp;
 pub mod store;
 pub mod text;

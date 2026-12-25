@@ -32,7 +32,7 @@
 //! each card's state and frame, and the window's frame on screen, to `artifacts.json`.
 //!
 //! The Browser tool (open it with `tools browser`; its page is a native view, so `shot` doesn't
-//! show it): `browser go <address>|back|forward|reload`, `browser state` (the page, the native
+//! show it; on Linux `screen <name>` pictures the display as it is, page and all): `browser go <address>|back|forward|reload`, `browser state` (the page, the native
 //! view's rectangle beside the panel's and which window has the keys, to `browser.json`),
 //! `browser focus|unfocus` (the page takes the keys, or gives them back), `browser eval <js>` (the
 //! page's answer, as JSON, to `browser-eval.json`), `browser press <keys>` (macOS: a real key
@@ -137,6 +137,7 @@ pub fn init(workspace: Entity<Workspace>, cx: &mut App) {
                 let result = match verb {
                     "wait" => wait(&workspace, arg, cx).await,
                     "shot" => shot(&workspace, &dir, arg, cx).await,
+                    "screen" => screen(&workspace, &dir, arg, cx).await,
                     "browser" => browser(&workspace, &dir, arg, false, cx).await,
                     // `muse <what>`: the same on Muse's page in Bots, which the tool panel (and so
                     // `browser`, and the agents' tools) never holds.
@@ -1165,6 +1166,37 @@ async fn shot(
         })
         .await?;
     tracing::info!("shot: {}", path.display());
+    Ok(())
+}
+
+/// `screen <name>` (Linux, X11): the display of the check's own (`script/linux/headless.sh`), web
+/// pages included, cut to what's on it, as ImageMagick's `import` takes it.
+async fn screen(
+    ws: &Entity<Workspace>,
+    dir: &Path,
+    arg: &str,
+    cx: &mut AsyncApp,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(cfg!(target_os = "linux"), "screen is for Linux: use shot");
+    anyhow::ensure!(!arg.is_empty(), "screen needs a name");
+    settle(ws, cx).await;
+    let path = dir.join(format!("{arg}.png"));
+    let to = path.clone();
+    let took = cx
+        .background_executor()
+        .spawn(async move {
+            std::process::Command::new("import")
+                .args(["-window", "root", "-trim", "+repage"])
+                .arg(to)
+                .output()
+        })
+        .await?;
+    anyhow::ensure!(
+        took.status.success(),
+        "screen: {}",
+        String::from_utf8_lossy(&took.stderr).trim()
+    );
+    tracing::info!("screen: {}", path.display());
     Ok(())
 }
 

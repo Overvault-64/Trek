@@ -1,11 +1,14 @@
-//! Settings › Passwords & Keys › Website passwords and Passkeys (macOS): what Trek's Browser
-//! signs in with.
+//! Settings › Passwords & Keys › Website passwords (macOS and Linux) and Passkeys (macOS): what
+//! Trek's Browser signs in with.
 //!
 //! - **Website passwords**: the switch, and once there are any: search, and for each Show, Copy, Edit and Delete. Show, Copy and Edit
-//!   (which shows the password in its field) ask for Touch ID or the password first; a shown
+//!   (which shows the password in its field) ask for Touch ID or the password first (Linux: the
+//!   computer's password, each time); a shown
 //!   password hides itself again after [`SHOWN_FOR`], and a copied one is marked concealed (so
 //!   clipboard managers leave it) and cleared from the clipboard after [`COPIED_FOR`] if it's
-//!   still there.
+//!   still there (Trek can't mark it on Linux, so the page says a clipboard manager may keep it).
+//!   Where the computer has no safe place for them, or no way to ask that it's the user, the
+//!   switch is off and its row says why.
 //! - **Export**: every saved password as CSV, after Touch ID, to a file only the user can read.
 //! - **Passkeys**: the list, once there are any, with where each key is kept, and Delete. Whether
 //!   the Browser makes them is its own setting (Tools › Browser).
@@ -13,6 +16,7 @@
 //! Nothing here reaches an agent: the page is Trek's own, and no tool or transcript reads it.
 
 use super::SettingsView;
+use crate::panels::browser::{password_asks_an_administrator, waits};
 use crate::scale::text;
 use crate::time::in_a_sentence;
 use crate::ui;
@@ -35,7 +39,11 @@ use zeroize::Zeroizing;
 /// How long a password shown in the list stays shown.
 const SHOWN_FOR: Duration = Duration::from_secs(30);
 /// How long a copied password stays on the clipboard.
+#[cfg(target_os = "macos")]
 const COPIED_FOR: Duration = Duration::from_secs(60);
+/// What a Linux keyring does and doesn't keep safe: it doesn't tell one of the user's programs from
+/// another, as a Mac's Keychain does.
+pub(super) const KEYRING: &str = "Your computer's keyring keeps passwords and keys safe while it's locked; once it's unlocked, other programs you run can read what's in it.";
 /// The most rows the list draws; a search narrows the rest.
 const ROWS: usize = 200;
 
@@ -59,6 +67,8 @@ pub(super) struct Page {
     editing: Option<Editing>,
     /// An entry Touch ID is up for, and for what.
     verifying: Option<String>,
+    /// Why this computer can't have them (`passwords::why_off`), as last asked.
+    off: Option<String>,
     /// What the last action said (an export's file, an error).
     said: Option<(String, bool)>,
     /// `CHANGED` when the list was read.
@@ -84,6 +94,7 @@ impl Page {
             shown: None,
             editing: None,
             verifying: None,
+            off: None,
             said: None,
             read_after: 0,
         }
@@ -103,9 +114,16 @@ impl Page {
     }
 }
 
+/// Put `text` on the clipboard, and clear it after `COPIED_FOR` if it's still the one there.
+#[cfg(target_os = "linux")]
+fn copy_concealed(text: &str, cx: &mut App) {
+    super::copy_for_a_minute(text, cx);
+}
+
 /// Mark `text` concealed on the clipboard (clipboard managers and Universal Clipboard leave it
 /// alone), and clear it after `COPIED_FOR` if it's still the one there.
-pub(crate) fn copy_concealed(text: &str) {
+#[cfg(target_os = "macos")]
+pub(crate) fn copy_concealed(text: &str, _: &mut App) {
     use objc2_app_kit::NSPasteboard;
     use objc2_foundation::NSString;
     // AppKit's general pasteboard, from the main thread. This Mac only (never Universal
@@ -147,10 +165,16 @@ impl SettingsView {
     pub(super) fn passwords_refresh(&mut self, cx: &mut Context<Self>) {
         self.passwords.read_after = CHANGED.load(Ordering::Relaxed);
         let task = cx.spawn(async move |this, cx| {
-            let list = cx
-                .background_spawn(async move { Vault::default().list().map_err(|e| e.to_string()) })
-                .await;
+            // The user came for the list, so the desktop may ask for the keyring's password.
+            let read = waits(|| {
+                let off = crate::panels::browser::passwords_off_here();
+                (off, Vault::default().list().map_err(|e| e.to_string()))
+            });
+            let Ok((off, list)) = read.recv().await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
+                this.passwords.off = off;
                 this.passwords.list = Some(list);
                 this.passwords.reading = None;
                 cx.notify();
@@ -185,7 +209,11 @@ impl SettingsView {
             let found = match rx.recv().await {
                 Ok(Ok(())) => {
                     let read = cx.background_spawn(async move { read(&Vault::default()) });
-                    Some(read.await)
+                    Some(read.await.map_err(|e| e.to_string()))
+                }
+                // A Mac's prompt says itself what's wrong.
+                Ok(Err(trek_passkeys::KeyError::Failed(why))) if cfg!(target_os = "linux") => {
+                    Some(Err(format!("Trek can't confirm it's you: {why}")))
                 }
                 _ => None,
             };
@@ -193,7 +221,13 @@ impl SettingsView {
                 this.passwords.verifying = None;
                 match found {
                     Some(Ok(found)) => then(this, found, cx),
-                    Some(Err(e)) => this.passwords.said = Some((e.to_string(), true)),
+                    Some(Err(why)) => {
+                        this.passwords.said = Some((why, true));
+                        // They may be off by what was just found out.
+                        if cfg!(target_os = "linux") {
+                            this.passwords_refresh(cx);
+                        }
+                    }
                     None => {}
                 }
                 cx.notify();
@@ -241,11 +275,16 @@ impl SettingsView {
             entry.site()
         );
         let read = move |vault: &Vault| vault.password(&id);
-        self.passwords_verified(&entry.id.clone(), reason, cx, read, move |this, pw, _| {
+        self.passwords_verified(&entry.id.clone(), reason, cx, read, move |this, pw, cx| {
             if let Some(pw) = pw {
-                copy_concealed(&pw);
+                copy_concealed(&pw, cx);
                 this.passwords.said = Some((
-                    "Password copied. It leaves the clipboard in a minute.".into(),
+                    if cfg!(target_os = "linux") {
+                        "Password copied. It leaves the clipboard in a minute, but a clipboard manager may keep it in its history."
+                    } else {
+                        "Password copied. It leaves the clipboard in a minute."
+                    }
+                    .into(),
                     false,
                 ));
             }
@@ -415,14 +454,19 @@ impl SettingsView {
         {
             self.passwords_refresh(cx);
         }
-        let on = !s.browser.passwords_off;
+        let off = self.passwords.off.clone();
+        let on = !s.browser.passwords_off && off.is_none();
         let (about, list) = match &self.passwords.list {
             None => ("Reading…".to_string(), vec![]),
+            Some(list) if off.is_some() => (
+                off.clone().unwrap_or_default(),
+                list.clone().unwrap_or_default(),
+            ),
             Some(Err(_)) => ("Trek couldn't read them.".to_string(), vec![]),
             Some(Ok(list)) => (about_saved(on, list.len()), list.clone()),
         };
         let failed = match &self.passwords.list {
-            Some(Err(why)) => Some(
+            Some(Err(why)) if off.is_none() => Some(
                 div()
                     .id("passwords-error")
                     .pt(px(4.))
@@ -448,12 +492,22 @@ impl SettingsView {
                     self.switch("browser-passwords", on, |s, v| {
                         s.browser.passwords_off = !v;
                         crate::panels::browser::set_passwords(v);
-                    }),
+                    })
+                    .disabled(off.is_some()),
                     cx,
                 )],
                 cx,
             ),
         ];
+        if cfg!(target_os = "linux") && off.is_none() {
+            out.push(
+                div()
+                    .id("passwords-keyring")
+                    .pt(px(10.))
+                    .child(Self::note(KEYRING, cx))
+                    .into_any_element(),
+            );
+        }
         // What an export or a delete just said stays, the list empty by now or not.
         let said = self.passwords.said.as_ref().map(|(said, bad)| {
             div()
@@ -692,7 +746,14 @@ fn about_saved(on: bool, n: usize) -> String {
     };
     if on {
         format!(
-            "{kept}. Trek fills one only on the site it belongs to, after Touch ID or your password. They stay on {}.",
+            "{kept}. Trek fills one only on the site it belongs to, after {}. They stay on {}.",
+            if password_asks_an_administrator() {
+                "an administrator's password"
+            } else if cfg!(target_os = "linux") {
+                "you give your computer's password"
+            } else {
+                "Touch ID or your password"
+            },
             crate::words::words().this_computer
         )
     } else {

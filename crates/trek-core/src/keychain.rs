@@ -77,7 +77,7 @@ fn called(what: &str, account: &str) {
 pub const SERVICE: &str = "dev.trek.Trek";
 
 /// The account for the key the Browser's saved passwords are sealed under (`trek_passkeys::vault`).
-/// Here rather than there so a reset can name it on every platform: the vault is the Mac's alone,
+/// Here rather than there so a reset can name it on every platform: Windows has no vault yet,
 /// and removing an account nothing wrote does nothing.
 pub const BROWSER_PASSWORDS_KEY: &str = "browser passwords key";
 
@@ -965,6 +965,26 @@ pub fn read(account: &str) -> Lookup {
     })
 }
 
+/// Whether this computer has somewhere to keep a secret now: a Linux session without a keyring has
+/// nowhere. Finds out by a read, which puts up no question; not for the main thread.
+pub fn has_place() -> bool {
+    #[cfg(target_os = "linux")]
+    if !crate::paths::isolated() {
+        return platform::answers();
+    }
+    true
+}
+
+/// Whether reading `account` now would have the desktop ask for the keyring's password (Linux, whose
+/// keyring is one for every program and may be locked). Not for the main thread.
+pub fn would_ask(_account: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if !crate::paths::isolated() {
+        return platform::shut(_account);
+    }
+    false
+}
+
 /// Whether [`read`] truly asks the owner nothing, also when the store is locked. Linux's keyrings
 /// may put up their own question for a locked one.
 pub fn reads_quietly() -> bool {
@@ -1538,6 +1558,30 @@ mod platform {
     /// What saving a secret says on Linux when no keyring answers.
     #[cfg(target_os = "linux")]
     const NO_KEYRING: &str = "No keyring answered: Trek keeps keys in your desktop's keyring (GNOME Keyring or KWallet, through the Secret Service), and none is running in this session. Start one, or export the key in the shell Trek starts from";
+
+    /// Whether a keyring answers, for a name nothing is kept under.
+    #[cfg(target_os = "linux")]
+    pub(super) fn answers() -> bool {
+        let nothing = keyring::Entry::new(super::SERVICE, "is-there-a-keyring");
+        !matches!(
+            nothing.and_then(|e| e.get_password()),
+            Err(keyring::Error::PlatformFailure(_))
+        )
+    }
+
+    /// Whether the keyring holds `account` locked. Looks without opening anything, by what `keyring`
+    /// files an item under.
+    #[cfg(target_os = "linux")]
+    pub(super) fn shut(account: &str) -> bool {
+        use dbus_secret_service::{EncryptionType, SecretService};
+        let its =
+            std::collections::HashMap::from([("service", super::SERVICE), ("username", account)]);
+        SecretService::connect(EncryptionType::Plain).is_ok_and(|keyring| {
+            keyring
+                .search_items(its)
+                .is_ok_and(|found| found.unlocked.is_empty() && !found.locked.is_empty())
+        })
+    }
 
     /// The store of one service (`SERVICE`).
     pub(super) struct Platform(pub &'static str);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Browser's saved passwords check (macOS), against isolated Trek (browser.md,
+"""The Browser's saved passwords check (macOS and Linux), against isolated Trek (browser.md,
 "Passwords"). Run from the checkout after `trek-dev start`, with a thread on screen (`trek-dev
 send "hello"`: Settings covers the Browser, and real clicks land nowhere) and `trek-dev open
 tool:browser`:
@@ -12,7 +12,8 @@ http://localhost: fills a saved password through the toolbar's key and the bar, 
 after a sign-in (one step and two), saves and fills a sign-in in a frame from another origin under
 that origin (none of the page's passwords offered there, nothing the page around it can read) and
 one in shadow roots, and has an agent fill one by reference (`browser_fill_secret`) after the
-user's card.
+user's card. On Linux a sign-in in a frame is offered nothing and an agent has none filled, so those
+steps are left out for what holds there instead (`on_linux`).
 Ends with "Browser passwords: all N checks passed." or the ones that failed (exit 1).
 
 The isolated app's authenticator is the stand-in: `control browser passkey-uv allow|deny` stands
@@ -29,6 +30,7 @@ import time
 sys.argv, ARGV = sys.argv[:1], sys.argv[1:]
 from check import HERE, check, control, dev, js, results, state, wait  # noqa: E402
 
+LINUX = sys.platform.startswith("linux")
 PORT = int(ARGV[0]) if ARGV else 47617
 SITE = f"http://localhost:{PORT}"
 OTHER = f"http://127.0.0.1:{PORT}"
@@ -81,10 +83,13 @@ def main():
 
 
 def run():
-    control("passkeys", "on")
+    if not LINUX:  # It has no passkeys to mix with.
+        control("passkeys", "on")
+        control("passkey-delete", "localhost")
     control("passkey-uv", "allow")
-    control("passkey-delete", "localhost")
     control("passwords-clear")
+    if LINUX:
+        control("password", "ask-again")
 
     ada, grace, eve = fake_password(), fake_password(), fake_password()
 
@@ -171,17 +176,112 @@ def run():
 
     # 6. A frame from another origin (as Apple's sign-in sits inside App Store Connect), and a
     # sign-in built of web components (as Reddit's is).
-    frames()
+    on_linux(ada) if LINUX else frames()
     shadow()
 
     # 7. Another origin of the same host is not this one.
     load(f"{OTHER}/passwords.html")
     t = wait("fields", lambda: (lambda t: t if t and t.get("password_field") else None)(front_tab()))
     check("passwords for localhost aren't offered on 127.0.0.1 (only those kept for it in the frame step)",
-          t and sorted(o["username"] for o in t.get("offers") or []) == ["pre@example.test", "zoe@example.test"], t)
+          t and sorted(o["username"] for o in t.get("offers") or [])
+          == ([] if LINUX else ["pre@example.test", "zoe@example.test"]), t)
 
     # 8. An agent on a page Trek filled: its outline shows dots, its script asks the user.
     agent(ada)
+
+
+def on_linux(ada):
+    """What is Linux's own: a confirmed fill holds for the next ones for a few minutes; a page and the
+    window it opened share a message handler, and each is still told apart; a frame's sign-in is
+    offered nothing; and nothing is offered where the computer has nowhere to keep a password."""
+    value = "document.getElementById('password').value"
+
+    def offered():
+        return wait("offers", lambda: (lambda t: t if t and t.get("offers") else None)(front_tab()))
+
+    def pick_ada():
+        control("password", "offer")
+        bar("fill")
+        names = (pw_state().get("bar") or {}).get("yes") or []
+        control("password", f"yes {next((i for i, n in enumerate(names) if n.startswith('ada@')), 0)}")
+
+    load(f"{SITE}/passwords.html?again")
+    offered()
+    control("passkey-uv", "deny")
+    pick_ada()
+    check("a fill right after a confirmed one asks for nothing more",
+          wait("filled", lambda: js(f"{value} === {json.dumps(ada)}"), 15), "")
+    control("password", "ask-again")
+    load(f"{SITE}/passwords.html?later")
+    offered()
+    pick_ada()
+    time.sleep(1.5)
+    check("…and once those minutes are over it asks again", js(value) == "", "")
+    control("passkey-uv", "allow")
+
+    check("the page has nothing of Trek's script",
+          js("[typeof __trekFill, typeof __trekIs, typeof (window.webkit && webkit.messageHandlers && webkit.messageHandlers.trekPasswords)].join()")
+          == "undefined,undefined,undefined", "")
+
+    load(f"{SITE}/passwords.html?opens")
+    offered()
+    home = state()["active"]
+    js(f"window.__w = window.open('{SITE}/passwords.html?opened', 'w'); 1")
+    other = wait("the window", lambda: (lambda a: a if a != home else None)(state()["active"]))
+    t = offered()
+    check("a window at the same site is offered its passwords too", t and t["tab"] == other, t)
+    pick_ada()
+    check("…and the fill goes into that window",
+          wait("filled", lambda: js(f"{value} === {json.dumps(ada)}"), 30), "")
+    tabs = {t["tab"]: t for t in pw_state().get("tabs") or []}
+    check("…alone", js(f"opener.{value}") == "" and tabs.get(other, {}).get("filled") is True
+          and tabs.get(home, {}).get("filled") is False, tabs)
+    js(f"location.href = '{OTHER}/passwords.html'; 1")
+    wait("the other site", lambda: js("location.origin") == OTHER)
+    t = wait("fields", lambda: (lambda t: t if t and t.get("origin") == OTHER and t.get("password_field") else None)(front_tab()))
+    check("the window at another site is offered none of them", t and not t.get("offers"), t)
+    tabs = {t["tab"]: t for t in pw_state().get("tabs") or []}
+    check("…and the page that opened it still is", tabs.get(home, {}).get("origin") == SITE
+          and tabs.get(home, {}).get("offers"), tabs)
+    js("setTimeout(() => window.close(), 0), true")
+    wait("closed", lambda: state()["active"] == home)
+
+    # A window whose page a script of the site made: the site's own origin by its script's word,
+    # and nothing it says is the page's that opened it.
+    load(f"{SITE}/passwords.html?makes")
+    offered()
+    js("window.__w = window.open(URL.createObjectURL(new Blob(['<title>made</title><p>made'], { type: 'text/html' })), 'w'); 1")
+    wait("the made window", lambda: state()["active"] != home and js("location.protocol") == "blob:")
+    time.sleep(1.5)
+    tabs = {t["tab"]: t for t in pw_state().get("tabs") or []}
+    check("a page a script made in a window says nothing for the page that opened it",
+          tabs.get(home, {}).get("password_field") and tabs.get(home, {}).get("offers"), tabs)
+    js("setTimeout(() => window.close(), 0), true")
+    wait("closed", lambda: state()["active"] == home)
+
+    # A locked keyring: no page brings up the desktop's question, the user's own click does.
+    control("password", "shut")
+    load(f"{SITE}/passwords.html?shut")
+    t = wait("shut", lambda: (lambda t: t if t and t.get("shut") else None)(front_tab()))
+    check("with the keyring locked a page is offered nothing", t and not t.get("offers"), t)
+    control("password", "unlock")
+    check("…and once the user unlocks it, its passwords", offered(), front_tab())
+
+    load(f"{OTHER}/passwords.html?frame={SITE}")
+    time.sleep(3)
+    t = front_tab() or {}
+    check("a sign-in in a frame is offered nothing", not t.get("frames") and not t.get("offered"), t)
+
+    control("password", "nowhere Nowhere here.")
+    load(f"{SITE}/passwords.html?nowhere")
+    t = wait("fields", lambda: (lambda t: t if t and t.get("password_field") else None)(front_tab()))
+    time.sleep(1.5)
+    check("nothing is offered on a computer with nowhere to keep a password", not (front_tab() or {}).get("offers"), t)
+    js("document.getElementById('email').value = 'lou@example.test', document.getElementById('password').value = %s, true" % json.dumps(fake_password()))
+    click("go")
+    time.sleep(2)
+    check("…nor to save one", not pw_state().get("bar"), pw_state().get("bar"))
+    control("password", "nowhere")
 
 
 def frame_of(t, origin):
@@ -359,7 +459,8 @@ def answer_after(mark, words):
 
 def agent(password):
     status = json.loads(dev("status"))
-    project = os.path.join(os.path.dirname(os.path.dirname(status["runtime_dir"])), "trek-passwords-check")
+    beside = os.path.dirname(status["runtime_dir"])
+    project = os.path.join(beside if LINUX else os.path.dirname(beside), "trek-passwords-check")
     os.makedirs(project, exist_ok=True)
     load(f"{SITE}/passwords.html")
     wait("fields", lambda: (front_tab() or {}).get("offers"))
@@ -413,15 +514,16 @@ def agent(password):
         control("passkey-uv", "allow")
         return asked, wait("answer", lambda: answer_after(mark, "The page now:"), 30) or ""
 
-    asked, said = fill("deny", "allow")
-    check("an agent's fill waits on the user's card", asked, "")
-    check("…and, refused there, fills nothing", "Fill refused" in said and js(value) == "", said[:300])
-    _, said = fill("allow", "deny")
-    check("…nor when Touch ID doesn't confirm it", "Fill refused" in said and js(value) == "", said[:300])
-    _, said = fill("allow", "allow")
-    check("allowed, the page has the password", "Fill done" in said and js(f"{value} === {json.dumps(password)}"), said[:300])
-    check("…and nothing the agent got has it", said and password not in said, "")
-    check("…and Trek marks the tab filled", (front_tab() or {}).get("filled") is True, front_tab())
+    if not LINUX:  # An agent has none filled there.
+        asked, said = fill("deny", "allow")
+        check("an agent's fill waits on the user's card", asked, "")
+        check("…and, refused there, fills nothing", "Fill refused" in said and js(value) == "", said[:300])
+        _, said = fill("allow", "deny")
+        check("…nor when Touch ID doesn't confirm it", "Fill refused" in said and js(value) == "", said[:300])
+        _, said = fill("allow", "allow")
+        check("allowed, the page has the password", "Fill done" in said and js(f"{value} === {json.dumps(password)}"), said[:300])
+        check("…and nothing the agent got has it", said and password not in said, "")
+        check("…and Trek marks the tab filled", (front_tab() or {}).get("filled") is True, front_tab())
 
     # 11. A page a script made has the site's own origin (`blob:`): nobody fills it, the agent by
     # reference or the user by the key.
@@ -443,8 +545,9 @@ def agent(password):
     time.sleep(1)
     t = front_tab() or {}
     check("the user isn't offered a password for it", not t.get("password_field") and not t.get("offers"), t)
-    said = ask_to_fill()
-    check("…and an agent's fill there is refused", "Fill refused" in said and js("document.title") == "made", said[:300])
+    if not LINUX:
+        said = ask_to_fill()
+        check("…and an agent's fill there is refused", "Fill refused" in said and js("document.title") == "made", said[:300])
 
     # 12. A window the page opened, with an agent's script in it, reaches back into the page
     # however often that reloads: the page is filled once that window is closed.
@@ -460,16 +563,27 @@ def agent(password):
     control("tab", str(home))
     control("reload")
     wait("fields", lambda: state()["active"] == home and (front_tab() or {}).get("offers"))
-    said = ask_to_fill()
-    check("a page is not filled while a window it opened has had an agent's script",
-          "Fill refused" in said and "reach into" in said and js(value) == "", said[:400])
+    if not LINUX:
+        said = ask_to_fill()
+        check("a page is not filled while a window it opened has had an agent's script",
+              "Fill refused" in said and "reach into" in said and js(value) == "", said[:400])
     control("password", "offer")
     b = bar("reload")
-    check("…nor by the key, which says to close that window", b and "other windows" in b.get("headline", "") and not b.get("yes"), b)
+    check("a page isn't filled by the key while a window it opened has had an agent's script: it says to close that window", b and "other windows" in b.get("headline", "") and not b.get("yes"), b)
     control("password", "no")
     control("tab", str(other))
     js("setTimeout(() => window.close(), 0), true")
     wait("closed", lambda: state()["active"] == home)
+    if LINUX:
+        control("password", "offer")
+        check("…and, once that's closed, to reload first", (bar("reload") or {}).get("yes") == ["Reload"], pw_state().get("bar"))
+        control("password", "yes")
+        time.sleep(2)
+        wait("fields", lambda: (front_tab() or {}).get("offers"))
+        control("password", "offer")
+        check("…and then it fills again", bar("fill"), pw_state().get("bar"))
+        control("password", "no")
+        return
     said = ask_to_fill()
     check("…and still not as it stands once that's closed", "Fill refused" in said and js(value) == "", said[:400])
     control("reload")

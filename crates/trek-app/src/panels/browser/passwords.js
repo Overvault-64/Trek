@@ -1,12 +1,15 @@
-// Saved passwords in Trek's Browser (macOS): this script runs in a content world of Trek's own
+// Saved passwords in Trek's Browser (macOS and Linux): this script runs in a content world of Trek's own
 // (`TrekPasswords`), so the page's scripts can't see it, call it, or replace what it uses. The
-// page's DOM is shared; nothing else is. It runs in every frame. It reads the document it is in,
+// page's DOM is shared; nothing else is. It runs in every frame (Linux: the page's own document
+// alone). It reads the document it is in,
 // and the open shadow roots in it (a sign-in built of web components keeps its fields there); a
 // closed shadow root is the page's alone.
 //
 // It tells Trek three things, as text, through the one handler that exists in this world
-// (`trekPasswords`; WebKit says which frame and origin each message came from, so nothing here
-// is believed about where it runs):
+// (`trekPasswords`). On a Mac WebKit says which frame and origin each message came from, so
+// nothing here is believed about where it runs. WebKitGTK says neither: there the page adds `at`,
+// its own origin, and `document`, a key of this document's (`__trekIs`), which Trek holds against
+// the pages its views show; only this world can say either:
 //   {kind: "fields", password, username}  the page has a password field (or a user-name field
 //                                          of a sign-in) the user can see: Trek may offer to fill
 //   {kind: "username", username}           a sign-in's first step, the account without the
@@ -38,14 +41,17 @@
   const handler = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.trekPasswords;
   if (!handler) return;
   const top = window.top === window;
-  // A frame's document's own key: Trek names it when it fills this frame.
-  const key = top ? '' : Array.from(crypto.getRandomValues(new Uint32Array(4)),
+  // This document's own key. A frame's is what Trek names when it fills this frame.
+  const doc = Array.from(crypto.getRandomValues(new Uint32Array(4)),
     (n) => n.toString(16).padStart(8, '0')).join('');
+  const key = top ? '' : doc;
+  // Whether this is the document whose key `d` is.
+  globalThis.__trekIs = (d) => (d === doc ? 'yes' : 'no');
   // The origins of the frames around this one, its parent's first and the page's last: Trek
   // hears a frame only with no other site's frame between it and the page.
   const ancestors = top ? [] : Array.from(location.ancestorOrigins || [], String);
   const post = (m) => {
-    if (!top) { m.frame = key; m.ancestors = ancestors; }
+    if (top) { m.at = self.origin; m.document = doc; } else { m.frame = key; m.ancestors = ancestors; }
     try { handler.postMessage(JSON.stringify(m)); } catch (_) {}
   };
   // Taken now, from this world's own prototypes: the page can't swap them in this world.

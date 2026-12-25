@@ -16,6 +16,7 @@
 //! (`trek_passkeys::Authenticator`). The bar is Trek's, not the page's: no script, and no agent's
 //! browser tool, can press it.
 
+use super::asks::{BAR_HEIGHT, BAR_SETTLES};
 use super::owed::Owed;
 use super::{BrowserPanel, Msg, agent_core as core};
 use crate::scale::{text, to_rems};
@@ -245,18 +246,9 @@ pub(super) struct BarWords {
     pub yes: Vec<String>,
 }
 
-/// The bar's height, whatever it says. The page's view is laid out under the bar, so a page
-/// can measure how tall it is: one height for every request means the measurement says only
-/// that a request is on the bar, which the page that made it knows already, and never whether
-/// Trek keeps a passkey for it.
-pub(super) const BAR_HEIGHT: f32 = 96.;
-
 /// The no-passkey bar's button, when Trek keeps a password the page could take: the
 /// saved-password bar.
 const USE_PASSWORD: &str = "Use Saved Password";
-
-/// How long the bar's buttons ignore clicks after what it asks changes.
-pub(super) const BAR_SETTLES: Duration = Duration::from_millis(400);
 
 /// What a page is told when a request ends without a credential, whatever ended it (the user's
 /// Cancel, no passkey to use, a refused Touch ID, the page gone): one answer, so it says nothing
@@ -530,15 +522,6 @@ impl BrowserPanel {
         }
         self.passkeys.push(ask);
         cx.notify();
-    }
-
-    /// The thread whose agent a request arriving now is put down to (`Driver::passkey_thread`):
-    /// one whose call is under way or just ended, or whose turn is still running, however long
-    /// ago its last call was (a page can wait before it asks).
-    pub(super) fn passkey_agent(&self, cx: &App) -> Option<String> {
-        let workspace = self.workspace.read(cx);
-        self.agent
-            .passkey_thread(|thread| workspace.browser_turn_running(thread))
     }
 
     /// Put `card` on `thread`'s approval card and wait for the user there: the card's request
