@@ -5,7 +5,7 @@
 //! every platform's tests run; `local` runs Whisper over what these choose.
 
 use super::audio::RATE;
-use super::logic::unspaced;
+use crate::segments::unspaced;
 use std::ops::Range;
 
 /// A frame of loudness: 20 ms.

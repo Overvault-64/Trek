@@ -4,7 +4,7 @@ indexnow.py [--dry-run] [--changed COMMIT] [--wait SECONDS] [URL ...]
 
 With no URLs it sends every page in site/sitemap.xml. With --changed it sends only the pages of the
 sitemap whose words or markup differ from that commit, with the pages that left the sitemap since,
-and nothing if there are none: a new version stamp on a stylesheet is not a change. The engines fetch
+and nothing if there are none (with URLs too, only those among them): a new version stamp on a stylesheet is not a change. The engines fetch
 the pages at once, so a page must be live before it is sent: --wait looks at trekdesktop.com until it
 serves these files, and leaves out the pages that it doesn't serve within that time. .github/workflows/indexnow.yml runs it after a push to main.
 
@@ -47,19 +47,20 @@ def at(commit, file):
     return None if old.returncode else old.stdout
 
 
-def changed_since(commit, urls):
+def changed_since(commit, now):
+    """The pages of the sitemap `now` that differ from a commit, and those that left it since."""
     before = at(commit, "site/sitemap.xml")
     if before is None:   # a first push, or a history that was rewritten
         print(f"no sitemap at {commit}, so every page counts as changed")
-        return urls
-    changed = [u for u in urls if words(at(commit, page_file(u)) or "") != words((ROOT / page_file(u)).read_text())]
-    return changed + [u for u in sitemap(before) if u not in urls]
+        return now
+    changed = [u for u in now if words(at(commit, page_file(u)) or "") != words((ROOT / page_file(u)).read_text())]
+    return changed + [u for u in sitemap(before) if u not in now]
 
 
-def is_live(url):
+def is_live(url, timeout):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; site-deploy-check)", "Cache-Control": "no-cache"})
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             if not (ROOT / page_file(url)).exists():
                 return r.url.split("#")[0] != url   # a page that went must lead elsewhere
             return words(r.read().decode()) == words((ROOT / page_file(url)).read_text())
@@ -73,8 +74,15 @@ def wait_until_live(urls, seconds):
     """The addresses still not live when the time is up."""
     end = time.monotonic() + seconds
     while True:
-        urls = [u for u in urls if not is_live(u)]
-        if not urls or time.monotonic() >= end:
+        late = []
+        for i, url in enumerate(urls):
+            left = end - time.monotonic()
+            if left <= 0:
+                return late + urls[i:]
+            if not is_live(url, min(20, left)):
+                late.append(url)
+        urls = late
+        if not urls:
             return urls
         time.sleep(min(20, max(0, end - time.monotonic())))
 
@@ -91,9 +99,10 @@ def main():
     if len(keys) != 1:
         sys.exit(f"expected one IndexNow key file in {SITE}, found {len(keys)}")
     key = keys[0].stem
-    urls = args.urls or sitemap((SITE / "sitemap.xml").read_text())
+    now = sitemap((SITE / "sitemap.xml").read_text())
+    urls = args.urls or now
     if args.changed:
-        urls = changed_since(args.changed, urls)
+        urls = [u for u in changed_since(args.changed, now) if u in urls or not args.urls]
         if not urls:
             print("no page changed, nothing to send")
             return
