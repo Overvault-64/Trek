@@ -335,8 +335,8 @@ Or download it yourself:
 - Trek runs as an X11 window, in a Wayland session through Xwayland, so the desktop frames it and the Browser can work; `TREK_WAYLAND=1` opts into native Wayland, without them.
 - A tray icon where the desktop shows them (Ubuntu does; GNOME elsewhere needs the AppIndicator extension). No menu bar: the palette (Ctrl+K), Settings and context menus have every command.
 - Keys are kept in your desktop's keyring (GNOME Keyring or KWallet).
-- Not on Linux: dictation, the iOS Simulator and iPhone tools, and the Browser's ad blocker and extensions. Computer use works in X11 sessions, in front. Snapshots use the desktop's screenshot portal or X11.
-- Agents can watch videos on Linux as elsewhere; a transcript of the audio needs `whisper` installed (`pipx install openai-whisper`).
+- Dictation runs on the computer with an on-device speech model (141 MB): the first click of the mic asks before downloading it, and what you say never leaves the computer. It records through PipeWire or PulseAudio.
+- Not on Linux: the iOS Simulator and iPhone tools, and the Browser's ad blocker and extensions. Computer use works in X11 sessions, in front. Snapshots use the desktop's screenshot portal or X11.
 - Every feature, platform by platform: [docs/PARITY.md](docs/PARITY.md).
 
 </details>

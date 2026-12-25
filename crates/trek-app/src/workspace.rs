@@ -14218,7 +14218,8 @@ fn video_server(bin: &str) -> McpServer {
             trek_core::media_tools::dir().display().to_string(),
         ),
     ];
-    // Where dictation keeps a speech model of its own (Windows), the watcher transcribes with it.
+    // Where dictation keeps a speech model of its own (Windows, Linux), the watcher
+    // transcribes with it.
     if let Some(models) = crate::dictate::model_dir_in(&trek_core::paths::local_data_dir()) {
         env.push((
             trek_core::media::ENV_DICTATION_DIR.to_string(),
@@ -14485,8 +14486,8 @@ mod tests {
                     )),
                     "{env:?}"
                 );
-                // Dictation's speech model, where it has one (Windows): transcripts without
-                // whisper are made with it. Nothing on a Mac, whose Speech framework has its own.
+                // Dictation's speech model, where it has one (Windows, Linux): transcripts
+                // without whisper are made with it. Nothing on a Mac, whose Speech framework has its own.
                 let models = env
                     .iter()
                     .find(|(k, _)| k == "TREK_DICTATION_DIR")

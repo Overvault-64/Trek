@@ -2463,6 +2463,9 @@ impl Composer {
     /// Move voice mode on (`voice::Voice::step`) and do what that calls for.
     pub fn voice_step(&mut self, event: voice::Event, window: &mut Window, cx: &mut Context<Self>) {
         let effect = self.voice.step(event);
+        if effect.agree {
+            dictate::agree();
+        }
         if effect.ask {
             self.ask_to_dictate(window, cx);
         }
@@ -2672,12 +2675,17 @@ impl Composer {
         names
     }
 
-    /// Ask for the mic and speech recognition (on Windows that loads the speech model and opens
-    /// the mic, so the mic spins until it listens; the first time, the model downloads, and the
-    /// voice row shows how far it's got); once allowed, open the take. A take given up while it
+    /// Ask for the mic and speech recognition (on Windows and Linux that loads the speech model and
+    /// opens the mic, so the mic spins until it listens; the first time, the model downloads, and
+    /// the voice row shows how far it's got, on Linux once the row's own question is answered with
+    /// yes); once allowed, open the take. A take given up while it
     /// started (another draft, the composer closed) is abandoned instead, so whatever was opened
     /// for it lets go of the mic.
     fn ask_to_dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(model) = dictate::offer() {
+            self.voice_step(voice::Event::Offer(model.bytes), window, cx);
+            return;
+        }
         let take = self.voice.take;
         self.ready_to_dictate(cx);
         let (tx, rx) = async_channel::bounded(1);
@@ -2943,6 +2951,12 @@ impl Composer {
     #[cfg(any(test, feature = "test-support"))]
     pub fn voice_preparing_text(&self) -> Option<String> {
         self.voice.preparing()
+    }
+
+    /// What the voice row asks before a download, and its button.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn voice_offering_text(&self) -> Option<(String, String)> {
+        self.voice.offering()
     }
 
     /// A note for the user (dictation problems, mostly) up as a workspace toast.
@@ -5720,9 +5734,11 @@ impl Render for Composer {
         });
         let mic = mic.or(elsewhere);
         // Voice mode: the waveform, ✕ and ✓ in place of the toolbar. While dictation gets ready
-        // (its speech model downloading, the first time on Windows), the same row says how far
-        // it's got over the waveform's dotted line, filling as it goes, with ✓ spinning.
+        // (its speech model downloading, the first time on Windows and Linux), the same row says
+        // how far it's got over the waveform's dotted line, filling as it goes, with ✓ spinning.
+        // Before that, on Linux, it asks: ✓ is a button with the download's size.
         let voice_row = self.voice.row().then(|| {
+            let (offering, download) = self.voice.offering().unzip();
             let preparing = self.voice.preparing();
             let finishing = self.voice.phase == voice::Phase::Finishing || preparing.is_some();
             // "Send it" was said: ✓ is the send button, which it does.
@@ -5730,7 +5746,7 @@ impl Render for Composer {
             let sends = sending || self.voice.asks_send;
             // The strip moves while there's a voice to follow, or a wait to count down.
             let still = crate::motion::reduced(cx);
-            if !still && !finishing {
+            if !still && !finishing && offering.is_none() {
                 window.request_animation_frame();
             }
             // `#EDEDED`, a shade darker under the pointer. Night's rest is already firmer than 0.12,
@@ -5751,6 +5767,8 @@ impl Render for Composer {
                 .hover(move |s| s.bg(hover))
                 .tip(crate::keys::shared(if sending {
                     "Keep editing (esc)" // keys::shared
+                } else if offering.is_some() {
+                    "Not now (esc)" // keys::shared
                 } else {
                     "Discard (esc)" // keys::shared
                 }))
@@ -5796,6 +5814,8 @@ impl Render for Composer {
                 .bg(fill)
                 .tip(crate::keys::shared(if finishing {
                     waiting
+                } else if download.is_some() {
+                    "Download it, then listen"
                 } else if sending {
                     "Send now (↩)" // keys::shared
                 } else if sends {
@@ -5808,6 +5828,13 @@ impl Render for Composer {
                         .xsmall()
                         .color(on_fill)
                         .into_any_element()
+                } else if let Some(download) = download.clone() {
+                    div()
+                        .whitespace_nowrap()
+                        .text_size(px(look::LABEL))
+                        .text_color(on_fill)
+                        .child(download)
+                        .into_any_element()
                 } else {
                     Icon::new(if sends {
                         IconName::ArrowUp
@@ -5818,12 +5845,18 @@ impl Render for Composer {
                     .text_color(on_fill)
                     .into_any_element()
                 })
+                .when(download.is_some(), |el| el.w_auto().px(px(12.)))
                 // At full strength from the start: it takes the send button's place, so there's
                 // nothing for a fade to bring in.
                 .when(!finishing, |el| {
                     el.cursor_pointer()
                         .hover(move |s| s.bg(fill_hover))
-                        .on_click(cx.listener(|this, _, window, cx| {
+                        .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                            // The button that agrees to a download comes up where the mic was: a
+                            // double click on the mic isn't a yes to it.
+                            if this.voice.phase == voice::Phase::Offering && ev.click_count() > 1 {
+                                return;
+                            }
                             this.voice_step(voice::Event::Confirm, window, cx)
                         }))
                 });
@@ -5839,6 +5872,16 @@ impl Render for Composer {
                 })
             });
             let strip = match told {
+                None if offering.is_some() => div()
+                    .id("voice-offering")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(look::LABEL))
+                    .text_color(theme.muted_foreground)
+                    .children(offering)
+                    .into_any_element(),
                 Some(said) => {
                     let fraction = if !sending {
                         self.voice.progress.map_or(0., |p| p.fraction())
@@ -5888,6 +5931,7 @@ impl Render for Composer {
                     .child(
                         div()
                             .id("voice-clock")
+                            .test_support()
                             .flex_none()
                             .text_size(px(look::LABEL))
                             .text_color(theme.muted_foreground)
@@ -6365,8 +6409,8 @@ impl Render for Composer {
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // ⌥↩ sends the other way from the default while a turn runs (steer ⇄ queue).
                 let k = &ev.keystroke;
-                // Voice mode: esc is ✕ and ↩ is ✓ (and while dictation gets ready, esc gives up;
-                // ↩ is the composer's own, as its text is still typed).
+                // Voice mode: esc is ✕ and ↩ is ✓ (and while dictation asks for its download or
+                // gets ready, esc gives up; ↩ is the composer's own, as its text is still typed).
                 // A message about to be sent because it was asked for: ↩ sends it now, esc keeps
                 // it, and typing (or anything else) goes on with the text.
                 if this.voice.phase == voice::Phase::Sending {
@@ -6385,7 +6429,10 @@ impl Render for Composer {
                     }
                 }
                 if (this.voice.active()
-                    || this.voice.phase == voice::Phase::Preparing && k.key == "escape")
+                    || matches!(
+                        this.voice.phase,
+                        voice::Phase::Offering | voice::Phase::Preparing
+                    ) && k.key == "escape")
                     && !k.modifiers.modified()
                     && matches!(k.key.as_str(), "escape" | "enter")
                 {

@@ -37,6 +37,9 @@ x11rb = { version = "0.13", features = ["xtest"] }
 # GPUI's Linux platform, the desktop portal's crate and the notifications are on, already in the
 # lockfile.
 zbus = "5"
+# `watch_video`'s transcripts without a whisper install: Whisper on the computer, with the speech
+# model dictation downloaded (the folder Trek names in TREK_DICTATION_DIR).
+trek-dictate = { path = "../trek-dictate" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = { version = "0.24", features = ["highsierra", "elcapitan"] }
