@@ -14646,7 +14646,9 @@ mod tests {
 
     #[test]
     fn a_thread_that_started_takes_only_what_it_was_sent_with() {
+        let on = |account: &str| Some((AgentId::ClaudeCode, None, Some(account.to_string())));
         let sent = DraftPicks {
+            agent: on("work"),
             effort: Some(Effort::High),
             worktree: Some(true),
             ..Default::default()
@@ -14656,6 +14658,7 @@ mod tests {
         assert_eq!(now, DraftPicks::default());
         // Picked while it was on its way: that one is for the next thread, the rest isn't.
         let mut now = DraftPicks {
+            agent: on("home"),
             worktree: Some(false),
             hand_holding: Some(HandHolding::default()),
             ..sent.clone()
@@ -14664,6 +14667,7 @@ mod tests {
         assert_eq!(
             now,
             DraftPicks {
+                agent: on("home"),
                 worktree: Some(false),
                 hand_holding: Some(HandHolding::default()),
                 ..Default::default()
