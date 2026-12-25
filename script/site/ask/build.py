@@ -31,7 +31,7 @@ TITLE = "Trek ADE: run Claude Code, Codex and more side by side"
 DESC = ("Trek ADE is a free, open-source desktop app for Mac, Windows and Linux that runs Claude Code, Codex "
         "and your other coding agents side by side, with one inbox.")
 OG_DESC = "A free, open-source desktop app that runs Claude Code, Codex and your other coding agents side by side, in one window with one inbox."
-OG_ALT = "Can I run Claude Code and Codex side by side? Yes. In one window, with one inbox. Beside it, Trek on a Mac with Claude Code and Codex threads."
+OG_ALT = "Run your coding agents side by side, with the icons of Claude Code, Codex and Grok Build. Below, Trek on a Mac with one thread waiting in the Inbox."
 
 
 # ---- who Trek is, on every page ----
