@@ -88,6 +88,8 @@ pub struct BotsState {
     reply_generation: HashMap<String, u64>,
     /// The last thing that went wrong with each, until the next success.
     pub errors: HashMap<String, String>,
+    /// Bots with a run that's due and can't start yet, by why: said once, not every tick.
+    pub(super) run_waits: HashMap<String, String>,
     /// External bots their platform says are at work (a Manus agent running).
     pub working: HashSet<String>,
     /// What a send that failed said, by bot: the page puts it back in the composer.
@@ -1034,7 +1036,9 @@ impl Workspace {
                     self.bot_note(id, "Was given a task", false);
                 }
                 None => {
-                    self.bot_start_thread(id, &text, files, false, cx);
+                    if self.bot_start_thread(id, &text, files, false, cx).is_none() {
+                        self.bots.unsent.insert(id.to_string(), text);
+                    }
                 }
             }
             cx.notify();
@@ -1217,7 +1221,9 @@ impl Workspace {
     ) {
         let text = text.trim().to_string();
         if !text.is_empty() || !files.is_empty() {
-            self.bot_start_thread(id, &text, files, false, cx);
+            if self.bot_start_thread(id, &text, files, false, cx).is_none() {
+                self.bots.unsent.insert(id.to_string(), text);
+            }
             cx.notify();
         }
     }
@@ -1332,10 +1338,33 @@ impl Workspace {
         }
     }
 
+    /// The agent a Trek bot runs on: its own, else the default one.
+    pub(super) fn bot_agent(&self, trek: &TrekBot) -> AgentId {
+        (trek.agent.as_deref().map(AgentId::from_key))
+            .unwrap_or_else(|| self.draft_prefs.agent.clone())
+    }
+
+    /// Why the agent a Trek bot is set to can't run now (it isn't installed, signed in or turned
+    /// on). `None`: it can, or the bot has none of its own.
+    fn bot_agent_missing(&self, trek: &TrekBot) -> Option<String> {
+        let agent = AgentId::from_key(trek.agent.as_deref()?);
+        (!self.ready_agents().contains(&agent)).then(|| {
+            format!(
+                "{} isn't ready here. Set it up in Settings, or pick another agent for this bot.",
+                agent.display_name()
+            )
+        })
+    }
+
+    /// The first look for agents since Trek opened isn't over: one that's missing may be found.
+    fn agents_still_unknown(&self) -> bool {
+        self.detecting && !self.looked
+    }
+
     /// The agent, model and effort a new thread of Trek bot `id` starts on: its own, else the
-    /// default ones; never a Google agent on a personal plan, which no bot may drive
-    /// (`trek_core::google`): then it says why, and there's none. Its access level is always its
-    /// own (`trek_core::bots::access`), never the composer's.
+    /// default ones; never another in place of its own, nor a Google agent on a personal plan,
+    /// which no bot may drive (`trek_core::google`): then it says why, and there's none. Its
+    /// access level is always its own (`trek_core::bots::access`), never the composer's.
     pub(super) fn bot_thread_prefs(
         &mut self,
         id: &str,
@@ -1343,10 +1372,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<super::Prefs> {
         let mut prefs = self.draft_prefs.clone();
-        if let Some(agent) = trek.agent.as_deref().map(AgentId::from_key)
-            && self.ready_agents().contains(&agent)
-        {
-            prefs.agent = agent;
+        if trek.agent.is_some() {
+            prefs.agent = self.bot_agent(trek);
             prefs.model = trek.model.clone();
         }
         if let Some(e) = trek.effort.as_deref().and_then(Effort::parse) {
@@ -1355,7 +1382,9 @@ impl Workspace {
         prefs.worktree = trek.worktree && trek.project.is_some();
         prefs.plan = false;
         prefs.hand_holding = self.bot_level(&trek.access.clone().unwrap_or_default());
-        if let Some(why) = Self::bot_refusal(&prefs.agent, trek.project.as_deref()) {
+        let missing = || (self.bot_agent_missing(trek)).filter(|_| !self.agents_still_unknown());
+        if let Some(why) = Self::bot_refusal(&prefs.agent, trek.project.as_deref()).or_else(missing)
+        {
             self.bot_failed(id, why, cx);
             return None;
         }
@@ -1717,6 +1746,58 @@ impl Workspace {
         }));
     }
 
+    /// Whether bot `id`'s run that's due starts now: its agent can run, and `ran` (which sets when
+    /// it last ran, and gives what that was) is on disk, so it never happens twice. If not, the
+    /// run waits, and the bot says why once. One that starts is had whatever comes of it: a bot
+    /// that may not run on its agent says so once, not every tick until the next.
+    pub(super) fn bot_run_is_had(
+        &mut self,
+        id: &str,
+        now: i64,
+        ran: impl Fn(&mut TrekBot, Option<i64>) -> Option<i64>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(trek) = self.bot(id).and_then(|b| b.trek.as_ref()) else {
+            return false;
+        };
+        let refused = Self::bot_refusal(&self.bot_agent(trek), trek.project.as_deref());
+        if refused.is_none()
+            && let Some(why) = self.bot_agent_missing(trek)
+        {
+            if !self.agents_still_unknown() {
+                self.bot_run_waits(id, format!("Its run waits: {why}"), cx);
+            }
+            return false;
+        }
+        let Some(before) =
+            (self.bot_mut(id).and_then(|b| b.trek.as_mut())).map(|t| ran(t, Some(now)))
+        else {
+            return false;
+        };
+        if let Err(e) = self.bots_saved() {
+            if let Some(t) = self.bot_mut(id).and_then(|b| b.trek.as_mut()) {
+                ran(t, before);
+            }
+            let why =
+                format!("Its run is due, but Trek couldn't write that down, so it waits: {e}");
+            self.bot_run_waits(id, why, cx);
+            return false;
+        }
+        if let Some(why) = self.bots.run_waits.remove(id)
+            && self.bots.errors.get(id) == Some(&why)
+        {
+            self.bots.errors.remove(id);
+        }
+        true
+    }
+
+    fn bot_run_waits(&mut self, id: &str, why: String, cx: &mut Context<Self>) {
+        if self.bots.run_waits.get(id) != Some(&why) {
+            self.bots.run_waits.insert(id.to_string(), why.clone());
+            self.bot_failed(id, why, cx);
+        }
+    }
+
     /// Read every bot that receives messages, and run the Trek bots whose schedule is due (the
     /// watch does this every `TICK`).
     pub fn bots_tick(&mut self, cx: &mut Context<Self>) {
@@ -1735,12 +1816,10 @@ impl Workspace {
             })
             .collect();
         for id in due {
-            // This run is had, whether or not it starts: one that can't (its agent is refused)
-            // says so once, not every tick until the next.
-            if let Some(t) = self.bot_mut(&id).and_then(|b| b.trek.as_mut()) {
-                t.last_run = Some(now);
+            let ran = |t: &mut TrekBot, at| std::mem::replace(&mut t.last_run, at);
+            if !self.bot_run_is_had(&id, now, ran, cx) {
+                continue;
             }
-            self.bots_save();
             let routine = self
                 .bot(&id)
                 .and_then(|b| b.trek.as_ref())

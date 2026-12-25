@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use trek_core::bots::access::{self, Access, Grant};
-use trek_core::bots::store::Weekly;
+use trek_core::bots::store::{TrekBot, Weekly};
 use trek_core::desk::{self, Desk, Draft, Kind, Wanted, facts, github, mail, page, store};
 use trek_core::settings::McpServerConfig;
 use trek_core::staff::{self, Outward};
@@ -770,15 +770,13 @@ impl Workspace {
             })
             .collect();
         for (id, profile) in due {
-            // This run is had, whether or not it starts, as a routine's is.
-            if let Some(w) = self
-                .bot_mut(&id)
-                .and_then(|b| b.trek.as_mut())
-                .and_then(|t| t.weekly.as_mut())
-            {
-                w.last = now;
+            let ran = |t: &mut TrekBot, at: Option<i64>| {
+                let w = t.weekly.as_mut()?;
+                Some(std::mem::replace(&mut w.last, at?))
+            };
+            if !self.bot_run_is_had(&id, now, ran, cx) {
+                continue;
             }
-            self.bots_save();
             self.bot_note(&id, "Its weekly check", false);
             self.bot_start_thread(&id, &desk::weekly_ask(profile), vec![], false, cx);
         }

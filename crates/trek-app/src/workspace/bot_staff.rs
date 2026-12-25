@@ -274,12 +274,7 @@ impl Workspace {
         let Some(t) = &bot.trek else {
             return Some("The lead is one of Trek's own bots.".into());
         };
-        let agent = t
-            .agent
-            .as_deref()
-            .map(AgentId::from_key)
-            .filter(|a| self.ready_agents().contains(a))
-            .unwrap_or_else(|| self.draft_prefs.agent.clone());
+        let agent = self.bot_agent(t);
         let held = match &agent {
             AgentId::ClaudeCode | AgentId::Codex => true,
             AgentId::Direct(p) => trek_core::catalog::is_mock(p),
