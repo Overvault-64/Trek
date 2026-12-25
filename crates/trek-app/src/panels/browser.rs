@@ -1645,8 +1645,17 @@ fn reply_to_page(id: u64, reply: &Reply) {
     let _ = (id, reply);
 }
 
+/// `url`'s scheme and what follows its `://`; `None` for an address without a host's place
+/// (`about:blank`, `data:`). A document a page made is at its site's address (`blob:https://…`).
+fn split_scheme(url: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let name = scheme.strip_prefix("blob:").unwrap_or(scheme);
+    let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.');
+    (!name.is_empty() && name.bytes().all(named)).then_some((scheme, rest))
+}
+
 fn host_of(url: &str) -> Option<String> {
-    let rest = url.split_once("://")?.1;
+    let (_, rest) = split_scheme(url)?;
     let host = rest.split(['/', '?', '#']).next()?;
     let host = host.rsplit_once('@').map(|(_, h)| h).unwrap_or(host);
     (!host.is_empty()).then(|| host.strip_prefix("www.").unwrap_or(host).to_string())
@@ -1654,7 +1663,7 @@ fn host_of(url: &str) -> Option<String> {
 
 /// Scheme, host and port of `url` (everything before its path); `None` when it has no authority.
 fn origin_of(url: &str) -> Option<&str> {
-    let (scheme, rest) = url.split_once("://")?;
+    let (scheme, rest) = split_scheme(url)?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     Some(&url[..scheme.len() + 3 + end])
 }
@@ -2871,6 +2880,7 @@ impl BrowserPanel {
             };
             webkitgtk::hook(&built, id, tx, (!site).then_some(INIT_JS), make);
             if !is_popup {
+                webkitgtk::loading(id, &to_view(url));
                 let _ = built.load_url(&to_view(url));
             }
         }
@@ -3699,6 +3709,19 @@ impl BrowserPanel {
         tab.page.url.clone()
     }
 
+    /// The address in the bar for tab `tab`. Linux: the page on show's, until Trek's error page
+    /// takes its place.
+    fn bar_address(tab: &Tab) -> String {
+        #[cfg(target_os = "linux")]
+        if tab.page.failed.is_some() {
+            let shown = Self::shown_address(tab);
+            if !shown.is_empty() && !shown.starts_with("trek://") {
+                return shown;
+            }
+        }
+        tab.page.address()
+    }
+
     /// The user answered the ask at `ix` (`self.asks`).
     fn answer_ask(&mut self, ix: usize, reply: Reply, cx: &mut Context<Self>) {
         if ix >= self.asks.len() {
@@ -3764,6 +3787,8 @@ impl BrowserPanel {
             return;
         };
         file_gate::allow(id, &url);
+        #[cfg(target_os = "linux")]
+        webkitgtk::loading(id, &to_view(&url));
         let (id, seq) = (tab.id, tab.page.navigating());
         let sent = tab.view.read(cx).raw().load_url(&to_view(&url));
         // WebView2 turns an address it can't parse down at once, and then reports nothing.
@@ -5950,7 +5975,7 @@ impl BrowserPanel {
                 }))
                 .into_any_element();
         }
-        let address = tab.map(|t| t.page.address()).unwrap_or_default();
+        let address = tab.map(Self::bar_address).unwrap_or_default();
         let content: AnyElement = if address.is_empty() {
             // Cut with an ellipsis in a narrow panel, not mid-letter.
             h_flex()
@@ -5966,13 +5991,13 @@ impl BrowserPanel {
                 )
                 .into_any_element()
         } else {
-            // Of the page on show: not of an address still on its way.
+            // Of the page on show.
             let secure = address.starts_with("https://")
                 && tab.is_some_and(|t| {
                     !cfg!(target_os = "linux") || same_origin(&address, &Self::shown_address(t))
                 });
             let failed = tab.is_some_and(|t| t.page.failed.is_some());
-            let (host, rest) = match address.split_once("://") {
+            let (host, rest) = match split_scheme(&address) {
                 Some((_, after)) => match after.find(['/', '?', '#']) {
                     Some(i) => (after[..i].to_string(), after[i..].to_string()),
                     None => (after.to_string(), String::new()),
@@ -8944,5 +8969,18 @@ mod tests {
             host_of("http://localhost:3000"),
             Some("localhost:3000".into())
         );
+        assert_eq!(
+            host_of("blob:https://example.com/1-2"),
+            Some("example.com".into())
+        );
+        for none in [
+            "about:blank?://example.com/",
+            "data:text/html,https://example.com/",
+            "blob:null/1-2#://example.com/",
+            "example.com",
+        ] {
+            assert_eq!(host_of(none), None, "{none}");
+            assert_eq!(super::origin_of(none), None, "{none}");
+        }
     }
 }

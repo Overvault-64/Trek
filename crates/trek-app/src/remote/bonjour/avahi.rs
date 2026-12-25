@@ -136,6 +136,8 @@ enum Change {
     Again,
     /// Another service on the network has the name.
     Rename,
+    /// Avahi went.
+    Gone,
 }
 
 /// Announce `service` on `bus` until `stopped` closes, then take it back. `unheard`: whether Avahi
@@ -163,10 +165,13 @@ async fn announce(
                 if !std::mem::replace(&mut said, true) {
                     not_announced(&e);
                 }
+                unheard.store(!refused(&e), Ordering::Relaxed);
                 None
             }
         };
-        unheard.store(group.is_none(), Ordering::Relaxed);
+        if group.is_some() {
+            unheard.store(false, Ordering::Relaxed);
+        }
         let change = loop {
             match select(stopped.as_mut(), signals.next()).await {
                 Either::Left(_) | Either::Right((None, _)) => break None,
@@ -176,6 +181,7 @@ async fn announce(
                     });
                     match change {
                         Change::Nothing => {}
+                        Change::Gone => unheard.store(true, Ordering::Relaxed),
                         Change::Rename if service.renamed >= NAMES_MAX => {}
                         change => break Some(change),
                     }
@@ -232,7 +238,8 @@ fn change(message: &Message, group: Option<ObjectPath<'_>>) -> Change {
     };
     match header.interface().map(|i| i.as_str()) {
         Some("org.freedesktop.DBus") => match message.body().deserialize::<(&str, &str, &str)>() {
-            Ok((AVAHI, _, owner)) if !owner.is_empty() => Change::Again,
+            Ok((AVAHI, _, "")) => Change::Gone,
+            Ok((AVAHI, ..)) => Change::Again,
             _ => Change::Nothing,
         },
         Some(SERVER) if state().0 == SERVER_RUNNING => Change::Again,
@@ -322,6 +329,11 @@ async fn rename(bus: &Connection, service: &mut Service) -> zbus::Result<()> {
         .body()
         .deserialize()?;
     Ok(())
+}
+
+/// Whether it's Avahi itself that said no.
+fn refused(e: &zbus::Error) -> bool {
+    matches!(e, zbus::Error::MethodError(name, ..) if name.as_str().starts_with("org.freedesktop.Avahi."))
 }
 
 fn name_taken(e: &zbus::Error) -> bool {

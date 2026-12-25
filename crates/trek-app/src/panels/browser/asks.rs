@@ -68,7 +68,10 @@ impl Ask {
     /// handed elsewhere stays the user's to answer while the tab is on the site that asked (a page
     /// often goes on by itself behind that question).
     pub fn ends_on(&self, site: &str) -> bool {
-        !self.kind.is_link() || site.is_empty() || self.site != site
+        // `app.example.com` and `example.com` are one site here.
+        let within = |a: &str, b: &str| a.strip_suffix(b).is_some_and(|sub| sub.ends_with('.'));
+        let same = self.site == site || within(&self.site, site) || within(site, &self.site);
+        !self.kind.is_link() || site.is_empty() || self.site.is_empty() || !same
     }
 
     /// The bar's line.
@@ -566,7 +569,8 @@ mod tests {
             url: "zoommtg://x".into(),
             app: None,
         });
-        assert!(!app.ends_on("example.com"));
+        assert!(!app.ends_on("example.com") && !app.ends_on("www2.example.com"));
+        assert!(app.ends_on("notexample.com"));
         assert!(app.ends_on("example.org") && app.ends_on(""));
         app.site.clear();
         assert!(app.ends_on(""), "a page without a site is any page");

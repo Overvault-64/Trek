@@ -499,11 +499,10 @@ impl BrowserPanel {
     /// The tab in front's page, as an agent reads it.
     fn agent_page(&self) -> Option<PageNow> {
         let tab = self.active_tab()?;
-        let url = tab
-            .page
-            .failed
-            .clone()
-            .unwrap_or_else(|| tab.page.url.clone());
+        let url = match tab.page.failed {
+            Some(_) => Self::bar_address(tab),
+            None => tab.page.url.clone(),
+        };
         let (url, title) = self.for_agent(url, tab.page.label());
         Some(PageNow {
             tab: tab.id,

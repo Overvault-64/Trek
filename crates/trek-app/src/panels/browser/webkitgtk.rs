@@ -24,8 +24,8 @@
 //!   goes to the page it came from (`heard`). Trek's own pages reach Trek through it too.
 //! - What Trek says of a page (the site that asks, where a message is from, a popup's header) goes
 //!   by the page the view shows (`address`).
-//! - A link only another app opens is asked about when the user's own click or key led to it
-//!   (`Msg::External`): WebKitGTK would fail the load.
+//! - A link only another app opens is asked about when the user led there, by a click, a key or an
+//!   address Trek loads for them (`Msg::External`): WebKitGTK would fail the load.
 //! - A download says which tab it came from (`downloads`).
 //! - A picture of the page is WebKitGTK's own snapshot (`capture_png`).
 
@@ -63,6 +63,8 @@ struct Page {
     /// The address of the document the view shows: of its last load that committed. Before a
     /// popup's first, its opener's, whose blank document it is.
     at: String,
+    /// The address Trek is loading here for the user, until a page commits.
+    loading: Option<String>,
     tx: async_channel::Sender<Msg>,
 }
 
@@ -89,8 +91,35 @@ fn went_to(tab: u64, at: String) {
     });
 }
 
-/// The address of the page a load just put in `view`. The view's own address can by then be the
-/// next one, asked for meanwhile, so it's the page's own request that says.
+/// Trek loads `url` in tab `tab` for the user.
+pub fn loading(tab: u64, url: &str) {
+    set_loading(tab, Some(url.to_string()));
+}
+
+fn set_loading(tab: u64, url: Option<String>) {
+    PAGES.with_borrow_mut(|p| {
+        if let Some(page) = p.iter_mut().find(|p| p.tab == tab) {
+            page.loading = url;
+        }
+    });
+}
+
+/// Whether the user led tab `tab` to `target`, another app's address: by their own click or key,
+/// or with an address Trek is loading for them (itself, or what it redirects to).
+fn users_own(tab: u64, target: &str, action: &mut webkit2gtk::NavigationAction) -> bool {
+    let loading = PAGES.with_borrow(|p| {
+        let page = p.iter().find(|p| p.tab == tab);
+        page.and_then(|p| p.loading.clone())
+    });
+    let own = action.is_user_gesture()
+        || loading.is_some_and(|url| url == target || action.is_redirect());
+    if !own {
+        tracing::info!("browser: tab {tab}'s page went to an app's address by itself: not asked");
+    }
+    own
+}
+
+/// The address of the page a load just put in `view`, from the page's own request.
 fn committed(view: &webkit2gtk::WebView) -> String {
     use webkit2gtk::WebResourceExt as _;
     let page = view.main_resource().and_then(|page| page.uri());
@@ -331,6 +360,7 @@ pub fn hook(
             tab,
             view: view.downgrade(),
             at: String::new(),
+            loading: None,
             tx: tx.clone(),
         });
         shared
@@ -338,6 +368,7 @@ pub fn hook(
     view.connect_load_changed(move |view, event| {
         if event == webkit2gtk::LoadEvent::Committed {
             went_to(tab, committed(view));
+            set_loading(tab, None);
         }
     });
     let opens = tx.clone();
@@ -351,7 +382,7 @@ pub fn hook(
         match popup_goes(&url) {
             // An address another app opens gets no view: the bar asks about it.
             PopupGoes::App => {
-                if action.is_user_gesture() {
+                if users_own(tab, &url, &mut action.clone()) {
                     let _ = opens.try_send(Msg::External { tab, url });
                 }
                 return None;
@@ -460,7 +491,7 @@ pub fn hook(
         if kind != PolicyDecisionType::NavigationAction {
             return false;
         }
-        let Some(action) = decision
+        let Some(mut action) = decision
             .downcast_ref::<webkit2gtk::NavigationPolicyDecision>()
             .and_then(|d| d.navigation_action())
         else {
@@ -479,12 +510,11 @@ pub fn hook(
             let _ = guarded.try_send(Msg::LocalFile { tab, url: target });
             return true;
         }
-        // An address another app opens (`mailto:`): the bar asks, when the user's own click or key
-        // led there (a sign-in's redirects included). WebKitGTK doesn't say whether the page or a
-        // frame in it goes there.
+        // An address another app opens (`mailto:`): the bar asks, when the user led there (a
+        // sign-in's redirects included).
         if link_kind(&target) == LinkKind::App {
             decision.ignore();
-            if action.is_user_gesture() {
+            if users_own(tab, &target, &mut action) {
                 let _ = guarded.try_send(Msg::External { tab, url: target });
             }
             return true;
@@ -527,6 +557,13 @@ pub fn hook(
     let failures = tx.clone();
     view.connect_load_failed(move |_, _, url, error| {
         let (domain, code) = as_webkit_error(error.domain().as_str(), error_code(error));
+        PAGES.with_borrow_mut(|p| {
+            let page = p.iter_mut().find(|p| p.tab == tab);
+            // One cancelled may have made way for the load Trek has since begun.
+            if let Some(page) = page.filter(|p| code != -999 || p.loading.as_deref() == Some(url)) {
+                page.loading = None;
+            }
+        });
         // WebKitGTK's own error page stays away: Trek's says why instead (or nothing, for a load
         // that was only cancelled or replaced).
         failures
@@ -884,7 +921,6 @@ mod tests {
         assert_eq!(from(&[same(start), same(b)], start), [0]);
         assert!(from(&[same(a)], start).is_empty());
         assert!(from(&[same(start)], a).is_empty());
-        // Trek's page on its way to another address isn't that page yet.
         assert_eq!(from(&[(b, start), same(b)], b), [1]);
         // One that doesn't say where it is is nobody's.
         assert!(senders(&two, r#"{"t":"servers"}"#).is_empty());
@@ -896,7 +932,6 @@ mod tests {
     fn a_page_is_at_the_address_its_own_load_asked_for() {
         let view = || "https://example.com/a#part".to_string();
         assert_eq!(landed(Some("https://example.com/a"), view()), view());
-        // The view already has the next address.
         assert_eq!(
             landed(Some("https://example.org/b"), view()),
             "https://example.org/b"
