@@ -5179,11 +5179,12 @@ impl Workspace {
                         store.items_with_ids(&tid).unwrap_or_default(),
                         spend_data,
                         store.sub_logs(&tid).unwrap_or_default(),
+                        store.context(&tid).unwrap_or_default(),
                     )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (id, checkpointed, lines, rows, spend_data, sub_logs) = read;
+                let (id, checkpointed, lines, rows, spend_data, sub_logs, context) = read;
                 if let Some((own, subs, theirs)) = spend_data {
                     let sub_threads = theirs
                         .iter()
@@ -5225,6 +5226,7 @@ impl Workspace {
                 live.checkpointed = checkpointed;
                 live.lines = lines;
                 live.keep_sub_logs(sub_logs);
+                live.context = live.context.or(context);
                 // Anything that arrived while it was read (a message held for it, a notice) goes
                 // after the history, still to be saved.
                 let arrived = std::mem::replace(&mut live.items, Transcript::stored(rows));
@@ -5281,6 +5283,9 @@ impl Workspace {
             .collect();
         live.lines = self.store.tool_lines(id).unwrap_or_default();
         live.keep_sub_logs(self.store.sub_logs(id).unwrap_or_default());
+        if live.context.is_none() {
+            live.context = self.store.context(id).unwrap_or_default();
+        }
         live.items.mark_edited(0);
         let rows = self.store.items_with_ids(id).unwrap_or_default();
         self.tell_unread(cx);
@@ -8306,7 +8311,13 @@ impl Workspace {
                         additions,
                         deletions,
                     } => diff = Some((additions, deletions)),
-                    AgentEvent::Context { used, window } => live.context = Some((used, window)),
+                    AgentEvent::Context { used, window } => {
+                        // Kept for after a restart, when only the store has it.
+                        if let Err(e) = self.store.set_context(id, used, window) {
+                            tracing::warn!("save context: {e}");
+                        }
+                        live.context = Some((used, window));
+                    }
                     AgentEvent::CompactsAt(at) => live.compacts_at = at,
                     AgentEvent::Usage {
                         model,
