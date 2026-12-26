@@ -328,6 +328,7 @@ impl Workspace {
                     images: vec![],
                     consult: None,
                     files: vec![],
+                    shows_steers: false,
                 },
                 cx,
             )?;

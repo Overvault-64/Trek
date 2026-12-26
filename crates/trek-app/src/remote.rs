@@ -1667,7 +1667,10 @@ impl Workspace {
         self.commit_switch_in(&scope, &req.text, cx);
         // Typed on the phone as on the Mac: waiting on an approval or a plan, the words decline
         // it and go now, rather than wait behind the very card they answer.
+        // Another computer has a row for what waits, as this one has; not every phone does.
+        self.from_phone = !req.shows_steers;
         self.send_typed_to(&req.thread_id, text, images, follow, cx);
+        self.from_phone = false;
         Ok(None)
     }
 
@@ -1752,11 +1755,12 @@ impl Workspace {
         }
         // Held, as the Mac's composer holds a pick of another agent: it moves with the next
         // message (with nothing said yet, it moves now). Unheld, as phones always moved it: now.
+        // Either way it's the user's pick, for one of this computer's threads.
         if req.hold {
-            self.choose_prefs_in(&scope, prefs, cx);
+            self.pick_prefs_in(&scope, prefs, cx);
             self.threads_gen += 1;
         } else {
-            self.set_prefs_in(&scope, prefs, cx);
+            self.pick_prefs_now_in(&scope, prefs, cx);
         }
         Ok(())
     }

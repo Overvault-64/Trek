@@ -2535,6 +2535,7 @@ impl Workspace {
             images,
             consult: None,
             files,
+            shows_steers: true,
         });
         cx.spawn(async move |this, cx| {
             let reply = client.request(req).await;

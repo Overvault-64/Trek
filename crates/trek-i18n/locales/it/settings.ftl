@@ -67,6 +67,8 @@ settings-general-language-system-is = Come il sistema ({ $language })
 
 settings-general-agent = Agente
 settings-general-agent-note = I nuovi thread partono con questo agente. Dal composer puoi scegliere qualsiasi agente installato.
+settings-general-agent-last = Ultimo selezionato
+settings-general-agent-last-note = I nuovi thread partono con l’agente, l’account, il modello e il livello di ragionamento selezionati per ultimi nel composer.
 settings-general-model = Modello
 settings-general-model-note = Lascia il modello predefinito per seguire le raccomandazioni dell’agente.
 settings-general-model-default = Predefinito dell’agente
