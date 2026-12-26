@@ -114,7 +114,8 @@ ropey = "2.0.0-beta.1"
 trek-test-fixtures = { workspace = true, optional = true }
 # gpui-kit 0.7 compiles these grammars in without their highlight queries (they parse and colour
 # nothing); src/languages.rs registers the queries the grammar crates carry. The versions
-# gpui-component already uses.
+# gpui-component already uses, but for C# and JavaScript: of JavaScript only the queries are used,
+# which are the same in both versions.
 tree-sitter-c = "0.24.2"
 tree-sitter-c-sharp = "0.24.0"
 tree-sitter-cmake = "0.7.5"
