@@ -368,6 +368,14 @@ browser-extension-manifest-changes = modifiche al suo manifest: { $keys }
 browser-extension-update-waits = La versione { $version } è disponibile e chiede altro: { $asks }. Per consentirlo, installala di nuovo dallo store.
 browser-extension-folder-gone = La sua cartella non esiste più.
 browser-extension-unreadable = WebKit non è riuscito a leggerla.
+browser-extension-translated-part = Il suo manifest contiene un testo tradotto per «{ $part }»: è ammesso solo in ciò che viene mostrato.
+browser-extension-background-outside = Il suo script in background è fuori dalla sua cartella.
+browser-extension-background-unreadable = Il suo script in background non è leggibile ({ $error }).
+browser-extension-background-odd = Il suo script in background non si avvia come previsto da Trek. Rimuovi l’estensione e installala di nuovo.
+browser-extension-asks-other-pages = Chiede di funzionare nelle pagine di altre estensioni.
+browser-extension-folder-unreadable = La sua cartella non è leggibile ({ $error }).
+browser-extension-manifest-unreadable = WebKit non è riuscito a leggere il suo manifest.
+browser-extension-not-cleared = Non è stato possibile eliminare i dati salvati prima della rimozione. Disattivala e riattivala per riprovare.
 browser-extensions-need-macos = Le estensioni richiedono macOS 15.4 o successivo.
 browser-extension-sign-in = { $name }: accesso
 
@@ -402,6 +410,7 @@ browser-extensions-old-webview2 = Questa versione di WebView2 non può eseguire 
 browser-extensions-not-listed = WebView2 non ha restituito nessun elenco.
 browser-extension-not-added = WebView2 non ha aggiunto nulla.
 browser-extension-gone = L’estensione non esiste più.
+browser-extension-from-store = { $name } proviene da uno store di estensioni. Per installarla da qui, prima rimuovila.
 browser-extensions-no-view = Apri prima una pagina nel browser.
 browser-extensions-none-here = Questo browser non supporta le estensioni.
 browser-extensions-summary = Estensioni del Chrome Web Store nel browser. Le trovi, installi e gestisci nella pagina «{ settings-extensions }» (anche dal menu ⋯ del browser).
@@ -438,6 +447,12 @@ browser-extension-installed = Installata
 browser-extension-install-ask = Installare { $name }?
 browser-extension-asks-nothing = Non chiede autorizzazioni.
 browser-extension-will = Potrà:
+browser-extension-apart = Non può leggere le altre estensioni, così non vede il gestore di password e simili. Sui siti funziona comunque, ma alcune funzioni potrebbero averne bisogno.
+browser-extension-let-read = Consenti di leggere altre estensioni
+browser-extension-reads-others = Può leggere le altre estensioni, perché lo hai consentito. Revoca l’autorizzazione se preferisci che non veda il gestore di password e simili.
+browser-extension-stop-reading = Non consentire più di leggere altre estensioni
+browser-extension-let-read-ask = Consenti di leggere le altre estensioni
+browser-extension-let-read-note = Potrebbe leggere ciò che fai nelle pagine delle altre estensioni, compreso il gestore di password. Se non ti fidi, lascia l’opzione disattivata: sui siti funziona comunque.
 browser-extension-ads-note = { -os.kind ->
     [windows] Questo accesso le permette di nascondere la pubblicità dentro le pagine, oltre a impedirne il caricamento. La blocca nella modalità consigliata (Optimal) su tutti i siti, dalla prossima pagina che apri.
    *[other] Questo accesso le permette di nascondere la pubblicità dentro le pagine, oltre a impedirne il caricamento. La blocca nella modalità consigliata (Optimal) su tutti i siti, dalla prossima pagina che apri. Il suo pulsante accanto all’indirizzo cambia la modalità per un sito.
