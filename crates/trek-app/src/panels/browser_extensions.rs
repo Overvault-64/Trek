@@ -1980,7 +1980,9 @@ impl ExtensionsPage {
                                 .checked(p.allow_scripting)
                                 .small()
                                 .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                    if let Some(p) = this.pending.as_mut() {
+                                    if this.takes_click()
+                                        && let Some(p) = this.pending.as_mut()
+                                    {
                                         p.allow_scripting = *on;
                                     }
                                     cx.notify();
