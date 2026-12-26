@@ -1343,10 +1343,11 @@ impl Workspace {
 
     /// The agent a bot of Trek's takes its next message on.
     fn muse_bot_runs(&self, bot: &bots::TrekBot) -> AgentId {
-        let set = (bot.agent.as_deref().map(AgentId::from_key))
-            .filter(|a| self.ready_agents_found().contains(a));
-        set.or_else(|| self.muse_bot_thread(bot).map(|t| t.agent.clone()))
-            .unwrap_or_else(|| self.draft_prefs.agent.clone())
+        match (&bot.agent, self.muse_bot_thread(bot)) {
+            // Its own, or none at all while that isn't ready.
+            (None, Some(t)) => t.agent.clone(),
+            _ => self.bot_agent(bot),
+        }
     }
 
     /// Where the card for `deed` goes: on the thread it's about, or on one made for it when that
@@ -1421,9 +1422,10 @@ impl Workspace {
         let request = request.to_string();
         if let Step::Tell { bot, message } = &deed.step {
             let class = self.muse_class_of(&deed.step);
-            let done = match class > most {
-                true => Err("That needs a yes in Trek first.".into()),
-                false => {
+            let done = match (class > most, self.bot_cant_take(bot, false)) {
+                (true, _) => Err("That needs a yes in Trek first.".into()),
+                (_, Some(why)) => Err(why),
+                (false, None) => {
                     self.bot_send(bot, None, control::from_muse(message), vec![], cx);
                     Ok(Came::default())
                 }
