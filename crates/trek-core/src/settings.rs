@@ -2479,7 +2479,11 @@ pub mod secrets {
             // Saved, or signed out of, while this waited: read below.
             let text = unsaved().get(server).cloned();
             if let Some(text) = text {
-                if save_mcp_sign_in(server, &text).is_ok() {
+                // Nobody asked for this save: it never has the desktop ask for the keyring's
+                // password, and waits until the keyring is open.
+                if !keychain::save_would_ask(&mcp_sign_in_account(server, 0))
+                    && save_mcp_sign_in(server, &text).is_ok()
+                {
                     unsaved().remove(server);
                     tracing::info!("the sign-in {server} is saved now");
                 }
@@ -2489,7 +2493,7 @@ pub mod secrets {
         saved_mcp_sign_in(server)
     }
 
-    /// Save every sign-in that couldn't be, if it can be now. Off the main thread: it waits for
+    /// Save every sign-in that couldn't be, if it can be now without asking the user anything. Off the main thread: it waits for
     /// the Keychain.
     pub fn save_unsaved() {
         let servers: Vec<String> = unsaved().keys().cloned().collect();
@@ -3251,6 +3255,33 @@ keep_in_tray = false
         secrets::delete_mcp_sign_in("full");
         crate::keychain::refuse_saves(&account(0), false);
         assert_eq!(secrets::mcp_sign_in("full"), None);
+    }
+
+    /// While the keyring is locked, a renewed sign-in waits in memory: nothing is read or saved, so no
+    /// window asks for the keyring's password. Once it's open, it's saved, and once only.
+    #[test]
+    fn a_locked_keyring_isnt_opened_to_save_a_renewed_sign_in() {
+        let account = secrets::mcp_sign_in_account("shut", 0);
+        crate::keychain::refuse_saves(&account, true);
+        assert!(secrets::set_renewed_mcp_sign_in("shut", "renewed").is_err());
+        crate::keychain::refuse_saves(&account, false);
+
+        crate::keychain::follow_keyring(&account, true);
+        secrets::save_unsaved();
+        secrets::save_unsaved();
+        // An agent that asks for it meanwhile gets it, with no window either.
+        assert_eq!(secrets::mcp_sign_in("shut").as_deref(), Some("renewed"));
+        let locked = crate::keychain::follow_keyring(&account, false);
+        assert_eq!((locked.windows, locked.saves), (0, 0));
+
+        secrets::save_unsaved();
+        secrets::save_unsaved();
+        assert_eq!(secrets::mcp_sign_in("shut").as_deref(), Some("renewed"));
+        let open = crate::keychain::follow_keyring(&account, false);
+        assert_eq!((open.windows, open.saves), (0, 1));
+        let kept = crate::keychain::read(&account).found();
+        assert_eq!(kept.as_deref(), Some("1\nrenewed"));
+        secrets::delete_mcp_sign_in("shut");
     }
 
     /// A sign-in is kept in parts small enough for Windows' Credential Manager, follows a

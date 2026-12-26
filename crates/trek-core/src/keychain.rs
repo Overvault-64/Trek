@@ -1010,14 +1010,24 @@ pub fn would_ask(_account: &str) -> bool {
     false
 }
 
-/// Whether the keyring new secrets go to is locked (Linux), so that writing one, or reading one the
-/// kernel has no copy of, would have the desktop ask for its password. Not for the main thread.
+/// Whether the keyring new secrets go to is locked (Linux), so that writing one, or reading one,
+/// would have the desktop ask for its password. Not for the main thread.
 pub fn is_shut() -> bool {
     #[cfg(target_os = "linux")]
     if !crate::paths::isolated() {
         return platform::all_shut();
     }
     false
+}
+
+/// Whether saving `account` now would have the desktop ask for the keyring's password (Linux): what
+/// Trek saves by itself, with nobody waiting for it, is left for later then. Not for the main thread.
+pub fn save_would_ask(account: &str) -> bool {
+    #[cfg(test)]
+    if memory::shut(account) {
+        return true;
+    }
+    is_shut() || would_ask(account)
 }
 
 /// Whether [`read`] truly asks the owner nothing, also when the store is locked. Linux's keyrings
@@ -1155,7 +1165,43 @@ mod memory {
     #[cfg(test)]
     pub(super) static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+    /// What was asked of an account a test follows (`follow_keyring`).
+    #[cfg(test)]
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct Followed {
+        /// It's in a locked keyring.
+        pub shut: bool,
+        /// How often the desktop would have put up its window.
+        pub windows: usize,
+        pub saves: usize,
+    }
+
+    #[cfg(test)]
+    pub(super) static FOLLOWED: Mutex<BTreeMap<String, Followed>> = Mutex::new(BTreeMap::new());
+
+    #[cfg(test)]
+    pub(super) fn shut(account: &str) -> bool {
+        let followed = FOLLOWED.lock().unwrap_or_else(PoisonError::into_inner);
+        followed.get(account).is_some_and(|f| f.shut)
+    }
+
+    /// Whether a locked keyring keeps `_account` from being read or saved (`save`), counting it.
+    fn stopped(_account: &str, _save: bool) -> bool {
+        #[cfg(test)]
+        if let Some(f) = FOLLOWED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(_account)
+        {
+            f.windows += usize::from(f.shut);
+            f.saves += usize::from(_save);
+            return f.shut;
+        }
+        false
+    }
+
     fn refused(_account: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(!stopped(_account, true), "the keyring is locked");
         #[cfg(test)]
         anyhow::ensure!(
             !(REFUSED.lock().unwrap_or_else(PoisonError::into_inner)).contains(_account),
@@ -1218,6 +1264,9 @@ mod memory {
         }
 
         fn read(&self, account: &str, access: Access) -> Read {
+            if stopped(account, false) {
+                return Read::Locked;
+            }
             match self.items().iter().flatten().find(|(k, _)| *k == account) {
                 None => Read::Missing,
                 Some((_, Item::Ours(v))) => Read::Value(v.clone()),
@@ -1321,6 +1370,20 @@ pub(crate) fn refuse_saves(account: &str, refuse: bool) {
         true => refused.insert(account.to_string()),
         false => refused.remove(account),
     };
+}
+
+/// In a test, put `account` in a keyring that is locked (`shut`) or open, and say what was asked of it
+/// since the last call.
+#[cfg(test)]
+pub(crate) fn follow_keyring(account: &str, shut: bool) -> memory::Followed {
+    let mut followed = (memory::FOLLOWED.lock()).unwrap_or_else(PoisonError::into_inner);
+    let now = memory::Followed {
+        shut,
+        ..Default::default()
+    };
+    followed
+        .insert(account.to_string(), now)
+        .unwrap_or_default()
 }
 
 /// In an isolated process, let Trek read `account` from now on, without telling it: what allowing
