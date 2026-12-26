@@ -625,6 +625,11 @@ pub struct LiveThread {
     /// conversation again, and nothing it says as it starts that the thread has shown is shown
     /// twice.
     pub reaped: bool,
+    /// Its session is starting because the user typed (`Workspace::warm_thread`): the errors it
+    /// gave, shown (`warmed`) once it's up or anything is asked of it. They're nobody's answer yet.
+    warming: Option<Vec<Said>>,
+    /// When a session last ended by itself between turns: typing on doesn't start the next at once.
+    warm_failed: Option<Instant>,
     /// Its session is one started again after `reaped`: the notes an agent gives as a session
     /// starts (an MCP server left out, say) are in the transcript already.
     revived: bool,
@@ -1800,6 +1805,14 @@ impl LiveThread {
         kind.map(|k| (k, asked.unwrap_or_else(now_ms)))
     }
 
+    /// Its session, started as the user typed, is up or has been asked something: what goes wrong
+    /// is theirs to see, and what already did.
+    fn warmed(&mut self) {
+        for text in self.warming.take().unwrap_or_default() {
+            self.items.push(Item::Error { text });
+        }
+    }
+
     /// Drop prompts offered after their turn: a new message answers them instead.
     fn drop_after_turn(&mut self) {
         let stale: Vec<String> = self
@@ -2296,6 +2309,10 @@ pub const RESTART_GRACE: Duration = Duration::from_secs(10);
 /// How long after one alert from a turn an agent took by itself (a watcher or a monitor woke it),
 /// the next such turn ends without another.
 const WOKE_ALERT_GAP: Duration = Duration::from_secs(10 * 60);
+
+/// How long after a session started as the user typed didn't start, typing on starts another
+/// (`Workspace::warm_thread`).
+const WARM_AGAIN: Duration = Duration::from_secs(30);
 
 /// How long an agent has to act on a stop before Trek ends the turn itself (`force_stop`):
 /// longer than any of them takes to wind a tool down.
@@ -5591,6 +5608,7 @@ impl Workspace {
                     let in_place = at_launch && !relaunch && live.turn_started.is_none();
                     live.relaunch |= at_launch && !relaunch && !in_place;
                     if in_place && before.agent == prefs.agent {
+                        live.warmed();
                         let _ = tx.try_send(Command::SetModes {
                             plan: prefs.plan,
                             fast: fast_tier,
@@ -5609,6 +5627,7 @@ impl Workspace {
                         }
                         if before.model != prefs.model || before.effort != prefs.effort {
                             if let Some(m) = prefs.model.clone() {
+                                live.warmed();
                                 let _ = tx.try_send(Command::SetModel {
                                     model: m,
                                     effort: prefs.effort,
@@ -6711,7 +6730,9 @@ impl Workspace {
             None if !warm => {}
             // Use the session that was started while the message was being typed, if it still fits.
             None => match self.warm.take() {
-                Some((k, handle, _)) if k == key => {
+                // One that has ended (it couldn't start, say) would only fail the message with
+                // what went wrong then.
+                Some((k, handle, _)) if k == key && !handle.commands.is_closed() => {
                     // A new session, given the project notes the key says.
                     let notes = k.7.filter(|_| {
                         !self
@@ -7052,6 +7073,7 @@ impl Workspace {
         }
         let live = self.live.entry(id.clone()).or_default();
         live.drop_after_turn();
+        live.warmed();
         // What was sent into the turn before and wasn't read goes ahead of this one.
         if !running
             && live.steers_turn_begins()
@@ -7497,6 +7519,7 @@ impl Workspace {
         live.stderr = Some(handle.log);
         live.reopens = handle.reopens;
         live.relaunch = false;
+        live.warming = None;
         live.last_active = Some(cx.background_executor().now());
         // A new process says how it's billed again (the login may have changed since). One
         // opened again after an idle stop keeps what it had until it says: nothing on screen
@@ -7706,7 +7729,19 @@ impl Workspace {
         let now = cx.background_executor().now();
         match self.live.get_mut(id).filter(|l| l.commands.is_some()) {
             Some(live) => live.last_active = Some(now),
-            None => self.ensure_session(id, cx),
+            None => {
+                // This runs for every key pressed. Whatever kept the last one from starting is
+                // likely still so, and each try costs a process and its servers' connections: a
+                // message, when it goes, starts one all the same.
+                let failed = self.live.get(id).and_then(|l| l.warm_failed);
+                if failed.is_some_and(|at| now.duration_since(at) < WARM_AGAIN) {
+                    return;
+                }
+                self.ensure_session(id, cx);
+                if let Some(live) = self.live.get_mut(id).filter(|l| l.commands.is_some()) {
+                    live.warming = Some(vec![]);
+                }
+            }
         }
     }
 
@@ -7977,6 +8012,7 @@ impl Workspace {
                         .stopped_out
                         .is_some_and(|at| at.elapsed() < STOPPED_ECHO);
                     live.self_started = true;
+                    live.warmed();
                     live.turn_started = Some(Instant::now());
                     if live.steers_turn_begins()
                         && let Some(ipc) = &self.ipc
@@ -8213,6 +8249,7 @@ impl Workspace {
                     }
                     AgentEvent::Started { native_id, model } => {
                         started = true;
+                        live.warmed();
                         started_on = model.clone();
                         live.session_model = model.or(live.session_model.take());
                         if !native_id.is_empty() {
@@ -8558,6 +8595,9 @@ impl Workspace {
                     // Shown, and that's all: agents report trouble that ends nothing this way too
                     // (an image they couldn't read, a model change they turned down). A turn that
                     // fails says so as it completes, or its session ends (`Exited`).
+                    AgentEvent::Error(e) if live.warming.is_some() => {
+                        live.warming.get_or_insert_default().push(e);
+                    }
                     AgentEvent::Error(e) => {
                         live.streaming = None;
                         live.reasoning = None;
@@ -8566,6 +8606,14 @@ impl Workspace {
                     }
                     AgentEvent::Exited => {
                         continue_queue = false;
+                        // Started ahead of a message that never came: nothing the user did
+                        // failed, so nothing is said. One Trek ended itself may start again.
+                        if live.commands.is_some() && live.turn_started.is_none() {
+                            live.warm_failed = Some(cx.background_executor().now());
+                        }
+                        for e in live.warming.take().unwrap_or_default() {
+                            tracing::info!("the session warmed up for {id} didn't start: {e}");
+                        }
                         live.commands = None;
                         live.process_gone(says || reads && live.turn_started.is_some());
                         // What it ran in the background went with it.
@@ -10176,6 +10224,7 @@ impl Workspace {
         {
             self.ensure_session(id, cx);
             if let Some(live) = self.live.get_mut(id).filter(|l| l.commands.is_some()) {
+                live.warmed();
                 live.turn_started = Some(Instant::now());
                 live.tasks.retain(|t| t.done.is_none());
                 if live.steers_turn_begins()

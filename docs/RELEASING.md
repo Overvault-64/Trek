@@ -868,9 +868,12 @@ checking that the GNU build ID (Ubuntu's linker adds one; it matches a `.debug` 
 dSYM) is the same in both. The AppImage, .deb and tarball get the stripped ones. `trek.debug` and
 `trek-mcp.debug` go into `Trek-<version>-linux-<arch>.debug.tar.gz`, on the release (publish-linux
 uploads it with the packages) and as `trek-symbols-<version>-linux-<arch>`; "Every platform
-released" wants it. `agent-cli symbolicate` reads Mac reports only: for a Linux backtrace,
-`addr2line -e trek.debug -f -i -C <offset>…` (the offsets from the backtrace's addresses minus the
-load address in `/proc/<pid>/maps`), or `gdb trek` with the `.debug` beside it.
+released" wants it. `agent-cli symbolicate` reads Mac reports only: for a Linux one,
+`addr2line -e trek.debug -f -i -C <offset>…`, or `gdb trek` with the `.debug` beside it. A freeze file
+has the offsets themselves (`trek+0x52d1a4`); a panic's backtrace has addresses, whose offsets are
+what's left after the load address in the line above them (`Trek 0.4.64 (x86_64), trek <build ID> at
+0x…`). That build ID is `readelf -n trek.debug`'s. An innermost frame's offset is where the thread
+was; the others are where a call returns to, so one less names the line of the call.
 
 ## Sentry
 

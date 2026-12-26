@@ -190,6 +190,14 @@ predict-why-unavailable = Apple's on-device model isn't available.
 predict-why-or-a-server = { $why } A model server works too: start Ollama, LM Studio or llama.cpp, then turn this on.
 predict-why-a-server = To have one, start Ollama, LM Studio or llama.cpp, then turn this on.
 
+settings-scan-again = Scan again
+settings-shortcuts-refused-ok = OK
+settings-browser-keep-tabs = Keep tabs between launches
+settings-adblock-import = Import uBlock Origin…
+settings-extensions-open = Extensions…
+settings-extensions = Extensions
+settings-keys-removing = Removing…
+
 ## Agent updates
 
 settings-check-now = Check now
