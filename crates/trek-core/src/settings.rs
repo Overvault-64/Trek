@@ -1435,6 +1435,12 @@ pub struct General {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opencode_model: Option<String>,
     pub default_effort: Effort,
+    /// The default agent's account, by id, while `last_selected` is on. Unset: its normal login.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_account: Option<String>,
+    /// The four above follow the composer: what's selected there becomes the default
+    /// (`Workspace::note_picked`). Setting one of them elsewhere turns it off (`fix_default`).
+    pub last_selected: bool,
     pub hand_holding: HandHolding,
     /// What Enter does while the agent is running.
     pub follow_up: FollowUp,
@@ -1519,6 +1525,12 @@ impl General {
     pub fn compact_claude_at(&self) -> Option<u64> {
         (self.compact_claude_at > 0).then_some(self.compact_claude_at)
     }
+
+    /// The default no longer follows the composer: a fixed one has no account of its own.
+    pub fn fix_default(&mut self) {
+        self.last_selected = false;
+        self.default_account = None;
+    }
 }
 
 impl Default for General {
@@ -1529,6 +1541,8 @@ impl Default for General {
             default_model: None,
             opencode_model: None,
             default_effort: Effort::Medium,
+            default_account: None,
+            last_selected: false,
             hand_holding: HandHolding::AutoAcceptEdits,
             follow_up: FollowUp::Steer,
             send_with_cmd_enter: false,

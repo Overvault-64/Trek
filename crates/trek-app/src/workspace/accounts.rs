@@ -124,6 +124,17 @@ impl Workspace {
         account.filter(|id| self.account(id).is_some_and(|a| a.agent == agent.key()))
     }
 
+    /// `account_on`, for a new thread that starts on it unasked: one that's signed out leaves the
+    /// agent on its normal login.
+    pub(super) fn account_to_start_on(
+        &self,
+        agent: &AgentId,
+        account: Option<String>,
+    ) -> Option<String> {
+        self.account_on(agent, account)
+            .filter(|id| !self.account_signed_out(id))
+    }
+
     /// The account a thread started by `parent` runs on: its own, if it runs the same agent.
     pub(super) fn account_after(
         &self,
@@ -201,6 +212,13 @@ impl Workspace {
             Some(s) => s.logged_in || s.account.is_some(),
             None => self.accounts.cached.contains_key(id),
         }
+    }
+
+    /// Added account `id` said it's signed out. One that hasn't been asked yet, or couldn't be
+    /// (no network), isn't known to be.
+    fn account_signed_out(&self, id: &str) -> bool {
+        (self.accounts.status.get(id))
+            .is_some_and(|s| !s.logged_in && s.account.is_none() && s.error.is_none())
     }
 
     /// `account_choices` for `agent`, the one `scope`'s menus show (a switch waiting included).
@@ -336,6 +354,10 @@ impl Workspace {
             tracing::warn!("forget account: {e:#}");
         }
         self.settings.accounts.retain(|a| a.id != id);
+        let default = &mut self.settings.general.default_account;
+        if default.as_deref() == Some(id) {
+            *default = None;
+        }
         self.save_settings(cx);
         for prefs in [
             &mut self.draft_prefs,
@@ -638,6 +660,21 @@ impl Workspace {
                 asked <= l.news_from || !trek_agents::limits::shows_room(said, &l.scope, below)
             });
         }
+    }
+
+    /// "Continue on <account>", pressed by the user: it's a pick of that account, as one in the
+    /// composer is (`note_picked`).
+    pub fn pick_continue_on_account(
+        &mut self,
+        id: &str,
+        account: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let scope = Scope::Thread(id.to_string());
+        let before = self.prefs_in(&scope);
+        self.continue_on_account(id, account, cx);
+        let after = self.prefs_in(&scope);
+        self.note_picked(&before, &after, cx);
     }
 
     /// "Continue on <account>": `id` moves there and carries on now, in a new session started from
